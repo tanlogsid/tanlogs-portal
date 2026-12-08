@@ -117,7 +117,8 @@ async function start() {
   if (starting) return
   starting = true
   try {
-    const { data: prof, error } = await sb.from('profiles').select('*').maybeSingle()
+    const { data: { user } } = await sb.auth.getUser()
+    const { data: prof, error } = await sb.from('profiles').select('*').eq('id', user?.id).maybeSingle()
     if (error || !prof || !prof.active) {
       await sb.auth.signOut({ scope: 'local' })
       $('#lg-err').textContent = 'Akun belum aktif. Hubungi TANLOGS.'

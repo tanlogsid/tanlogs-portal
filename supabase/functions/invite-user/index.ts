@@ -1,4 +1,4 @@
-// Edge Function: undang akun klien / grup (khusus master dengan 2FA).
+// Edge Function: undang akun klien / grup (khusus master).
 // Kunci service_role tersedia otomatis di server Supabase dan TIDAK pernah
 // dikirim ke browser.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
@@ -20,14 +20,12 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 
-  // 1) Pastikan pemanggil adalah master aktif yang sudah lolos 2FA.
+  // 1) Pastikan pemanggil adalah master aktif.
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
   const { data: u } = await admin.auth.getUser(token)
   if (!u?.user) return json(401, { error: 'Belum login' })
-  let aal = ''
-  try { aal = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).aal ?? '' } catch { /* abaikan */ }
   const { data: me } = await admin.from('profiles').select('role, active').eq('id', u.user.id).maybeSingle()
-  if (!me || me.role !== 'master' || !me.active || aal !== 'aal2') return json(403, { error: 'Khusus master dengan 2FA' })
+  if (!me || me.role !== 'master' || !me.active) return json(403, { error: 'Khusus akun master' })
 
   // 2) Validasi isi permintaan.
   let b: Record<string, string>

@@ -1,5 +1,5 @@
 // TANLOGS Admin (area master)
-// Akses data master hanya terbuka setelah login + 2FA (aal2), dijaga oleh RLS.
+// Akses data master hanya untuk akun berperan master yang aktif, dijaga oleh RLS.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
 import { readSheet } from 'read-excel-file/browser'
@@ -48,8 +48,7 @@ const LION = {
 const S = { me: null, clients: [], groups: [], pricing: {}, aliases: {}, shipments: [], profiles: [], invoices: [], payments: [], bookings: [], tickets: [] }
 const cname = (id) => S.clients.find((c) => c.id === id)?.name ?? id
 
-// ---------- login + 2FA ------------------------------------------------------
-let factorId = null
+// ---------- login --------------------------------------------------------------
 const busy = (on) => { const b = $('#f-login button'); b.disabled = on; b.textContent = on ? 'Memproses...' : 'Masuk' }
 $('#f-login').onsubmit = async (e) => {
   e.preventDefault()
@@ -70,18 +69,7 @@ $('#f-login').onsubmit = async (e) => {
   }
 }
 
-$('#f-mfa').onsubmit = async (e) => {
-  e.preventDefault()
-  $('#mfa-err').textContent = ''
-  const code = $('#mfa-code').value.trim()
-  $('#mfa-code').value = ''
-  const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code })
-  if (error) return ($('#mfa-err').textContent = 'Kode salah atau kedaluwarsa. Coba kode terbaru.')
-  start()
-}
-
 $('#logout').onclick = () => sb.auth.signOut()
-$('#mfa-out').onclick = () => sb.auth.signOut({ scope: 'local' })
 
 sb.auth.onAuthStateChange((event, session) => {
   if (!session) return stop()
@@ -98,7 +86,6 @@ function stop() {
   ;['#hd', '#nav'].forEach((s) => show($(s), false))
   show($('#lg'), true)
   show($('#f-login'), true)
-  show($('#f-mfa'), false)
 }
 
 // Pengecekan login terbaru selalu menang; pengecekan lama berhenti sendiri.
@@ -109,7 +96,6 @@ const runGate = () => {
   gate(() => my === gateSeq).catch((err) => {
     if (my !== gateSeq) return
     $('#lg-err').textContent = 'Gagal memeriksa akun: ' + (err?.message ?? err)
-    $('#mfa-err').textContent = 'Gagal: ' + (err?.message ?? err)
   })
 }
 
@@ -117,7 +103,7 @@ async function gate(current) {
   const { data: { session } } = await sb.auth.getSession()
   if (!current()) return
   if (!session) return stop()
-  const { data: prof, error: pErr } = await sb.from('profiles').select('*').maybeSingle()
+  const { data: prof, error: pErr } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
   if (pErr || !prof || prof.role !== 'master' || !prof.active) {
     await sb.auth.signOut({ scope: 'local' })
     $('#lg-err').textContent = pErr ? `Profil tidak bisa dibaca: ${pErr.message}` : !prof ? 'Profil master belum dibuat untuk akun ini.'
@@ -126,33 +112,7 @@ async function gate(current) {
   }
   if (!current()) return
   S.me = prof
-  const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel()
-  if (aal?.currentLevel === 'aal2') return start()
-
-  const { data: f } = await sb.auth.mfa.listFactors()
-  if (!current()) return
-  const verified = (f?.totp ?? []).find((x) => x.status === 'verified')
-  show($('#f-login'), false)
-  show($('#f-mfa'), true)
-  if (verified) {
-    factorId = verified.id
-    show($('#mfa-setup'), false)
-    return
-  }
-  // Belum punya 2FA: hapus pendaftaran lama yang belum selesai, lalu daftar baru.
-  for (const x of (f?.all ?? []).filter((x) => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: x.id })
-  const enroll = () => sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'TANLOGS', friendlyName: 'TANLOGS Master ' + Date.now() })
-  let { data: en, error } = await enroll()
-  if (error && /bearer|jwt|session/i.test(error.message)) {
-    await sb.auth.refreshSession()
-    ;({ data: en, error } = await enroll())
-  }
-  if (!current()) return
-  if (error) return ($('#mfa-err').textContent = 'Gagal menyiapkan 2FA: ' + error.message + '. Keluar lalu login ulang.')
-  factorId = en.id
-  $('#mfa-qr').src = en.totp.qr_code
-  $('#mfa-secret').textContent = en.totp.secret
-  show($('#mfa-setup'), true)
+  start()
 }
 
 async function start() {

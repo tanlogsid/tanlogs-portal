@@ -122,9 +122,6 @@ reset role;
 -- ---------- Master -------------------------------------------------------
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
-set request.jwt.claims = '{"aal":"aal1"}';
-select pg_temp.check('master tanpa 2FA tidak melihat kiriman', (select count(*) from public.shipments) = 0);
-set request.jwt.claims = '{"aal":"aal2"}';
 select pg_temp.check('master melihat semua kiriman', (select count(*) from public.shipments) = 291);
 select pg_temp.check('master melihat biaya & margin', (select count(*) from public.shipment_costs) = 291);
 select public.verify_payment((select id from public.payments limit 1), true);

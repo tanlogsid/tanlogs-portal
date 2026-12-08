@@ -19,24 +19,12 @@
         <button class="btn" style="width:100%">Masuk</button>
       </form>
 
-      <form id="f-mfa" class="hidden">
-        <div id="mfa-setup" class="hidden">
-          <p>Aktifkan 2FA: scan kode QR ini dengan aplikasi Google Authenticator atau Microsoft Authenticator di HP Anda.</p>
-          <img id="mfa-qr" alt="Kode QR 2FA" style="width:200px;height:200px;background:#fff;padding:8px;border-radius:8px">
-          <p class="muted" style="font-size:12px">Tidak bisa scan? Masukkan kode ini manual: <code id="mfa-secret"></code></p>
-        </div>
-        <p id="mfa-ask">Masukkan 6 angka dari aplikasi authenticator.</p>
-        <input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
-        <div class="err" id="mfa-err"></div>
-        <button class="btn" style="width:100%">Verifikasi</button>
-        <p><button type="button" class="link" id="mfa-out">Keluar dan login ulang</button></p>
-      </form>
     </div>
   </div>
 
   <header class="hidden" id="hd">
     <div class="logo">TANLOGS Admin</div>
-    <div class="cl"><b id="who"></b><span class="lock">Master · 2FA aktif</span></div>
+    <div class="cl"><b id="who"></b><span class="lock">Master</span></div>
     <button class="btn s" id="logout">Keluar</button>
   </header>
   <nav id="nav" class="hidden"></nav>

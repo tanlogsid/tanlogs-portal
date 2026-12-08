@@ -11,13 +11,13 @@ menerima datanya sendiri dari server. Rencana lengkap ada di dokumen
 | `supabase/migrations/0001_schema.sql` | Tabel, aturan akses (RLS), fungsi persetujuan invoice dan verifikasi bayar, bucket file privat |
 | `supabase/seed.sql` | Data dari dashboard lama: 14 klien, 2 grup, 50 alias, 291 kiriman. Dibuat otomatis, jangan diedit manual |
 | `scripts/extract_dashboard.py` | Membuat `seed.sql` dari `dashboard/index.html` |
-| `tests/rls_test.sql` | 26 uji hak akses: klien, grup, akun nonaktif, master dengan dan tanpa 2FA, pengunjung tanpa login |
+| `tests/rls_test.sql` | 25 uji hak akses: klien, grup, akun nonaktif, master, pengunjung tanpa login |
 
 ## Yang sudah diperiksa
 
 - Harga klien, titipan, dan keuntungan dari 291 kiriman sama persis dengan
   hitungan dashboard lama (0 selisih; total harga klien Rp21.394.898).
-- Semua 26 uji hak akses lulus di PostgreSQL 16 dengan tiruan skema auth dan
+- Semua 25 uji hak akses lulus di PostgreSQL 16 dengan tiruan skema auth dan
   storage Supabase. Uji yang sama dijalankan lagi di Supabase sungguhan sebelum
   launching.
 
@@ -84,9 +84,10 @@ Memulihkan backup: unduh artifact, lalu
 
 ## Area master (`web/admin.html`)
 
-Dibuka di `/admin.html`. Wajib login + 2FA (aplikasi authenticator); tanpa 2FA,
-RLS menolak semua data master (`0003_master_mfa.sql`). Kode master ada di bundle
-terpisah, tidak dimuat portal klien.
+Dibuka di `/admin.html`. Login email + password akun berperan master
+(2FA dimatikan atas keputusan pemilik, `0005_master_no_mfa.sql`). Kode master ada
+di bundle terpisah, tidak dimuat portal klien. Sesi admin dan portal disimpan
+terpisah di browser.
 
 Menu: Ringkasan (omzet, biaya vendor, keuntungan), Klien & Akun (undang akun,
 nonaktifkan akun, email PIC, service charge), Kiriman (dengan kolom internal),
@@ -107,6 +108,7 @@ khusus HKM perlu diisi manual sampai contoh laporan vendor lengkap tersedia.
 ```
 psql -f tests/supabase_stubs.sql
 psql -f supabase/migrations/0001_schema.sql -f supabase/migrations/0002_ping.sql \
-     -f supabase/seed.sql -f supabase/migrations/0003_master_mfa.sql
-psql -f tests/rls_test.sql     # 26 baris harus berakhir "OK"
+     -f supabase/seed.sql -f supabase/migrations/0003_master_mfa.sql \
+     -f supabase/migrations/0004_grants.sql -f supabase/migrations/0005_master_no_mfa.sql
+psql -f tests/rls_test.sql     # 25 baris harus berakhir "OK"
 ```
