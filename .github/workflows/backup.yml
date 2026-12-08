@@ -1,7 +1,7 @@
 # Backup harian database Supabase (pengganti backup bawaan paket Pro).
 # Hasil dump dienkripsi lalu disimpan sebagai artifact GitHub selama 30 hari.
 # Secrets yang dibutuhkan (diisi di GitHub > Settings > Secrets, BUKAN di chat):
-#   SUPABASE_DB_URL     : connection string "Session pooler" dari Supabase
+#   SUPABASE_DB_URL     : connection string "Session pooler" dari Supabase (dengan password database)
 #   BACKUP_PASSPHRASE   : kata sandi untuk mengenkripsi file backup
 name: backup
 on:
