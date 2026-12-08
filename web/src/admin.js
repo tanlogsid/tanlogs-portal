@@ -72,10 +72,11 @@ $('#f-mfa').onsubmit = async (e) => {
 }
 
 $('#logout').onclick = () => sb.auth.signOut()
+$('#mfa-out').onclick = () => sb.auth.signOut()
 
 sb.auth.onAuthStateChange((event, session) => {
   if (!session) return stop()
-  if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') setTimeout(gate, 0)
+  if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') setTimeout(runGate, 0)
 })
 
 let lastActive = Date.now()
@@ -91,7 +92,16 @@ function stop() {
   show($('#f-mfa'), false)
 }
 
+// Hanya satu proses pengecekan login yang berjalan pada satu waktu.
+let gating = null
+const runGate = () => {
+  if ($('#lg').classList.contains('hidden')) return // sudah di dalam aplikasi
+  gating ??= gate().finally(() => { gating = null })
+}
+
 async function gate() {
+  const { data: { session } } = await sb.auth.getSession()
+  if (!session) return stop()
   const { data: prof, error: pErr } = await sb.from('profiles').select('*').maybeSingle()
   if (pErr || !prof || prof.role !== 'master' || !prof.active) {
     await sb.auth.signOut()
@@ -114,8 +124,13 @@ async function gate() {
   }
   // Belum punya 2FA: hapus pendaftaran lama yang belum selesai, lalu daftar baru.
   for (const x of (f?.all ?? []).filter((x) => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: x.id })
-  const { data: en, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'TANLOGS Master ' + Date.now() })
-  if (error) return ($('#mfa-err').textContent = 'Gagal menyiapkan 2FA: ' + error.message)
+  const enroll = () => sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'TANLOGS', friendlyName: 'TANLOGS Master ' + Date.now() })
+  let { data: en, error } = await enroll()
+  if (error && /bearer|jwt|session/i.test(error.message)) {
+    await sb.auth.refreshSession()
+    ;({ data: en, error } = await enroll())
+  }
+  if (error) return ($('#mfa-err').textContent = 'Gagal menyiapkan 2FA: ' + error.message + '. Keluar lalu login ulang.')
   factorId = en.id
   $('#mfa-qr').src = en.totp.qr_code
   $('#mfa-secret').textContent = en.totp.secret
