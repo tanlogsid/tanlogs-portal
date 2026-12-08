@@ -45,7 +45,10 @@ jobs:
               print(f"export {k}={shlex.quote(v)}")
           PY
           )"
-          echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
+          # Buang spasi atau baris baru yang ikut tertempel di secret
+          PGPASSWORD="$(printf '%s' "$PGPASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          export PGPASSWORD
+          echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER (panjang password: ${#PGPASSWORD})"
           /usr/lib/postgresql/17/bin/pg_dump --format=custom \
             --schema=public --schema=auth --schema=storage --no-owner --no-privileges -f "$f"
           gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
