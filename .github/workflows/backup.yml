@@ -1,0 +1,41 @@
+# Backup harian database Supabase (pengganti backup bawaan paket Pro).
+# Hasil dump dienkripsi lalu disimpan sebagai artifact GitHub selama 30 hari.
+# Secrets yang dibutuhkan (diisi di GitHub > Settings > Secrets, BUKAN di chat):
+#   SUPABASE_DB_URL     : connection string "Session pooler" dari Supabase
+#   BACKUP_PASSPHRASE   : kata sandi untuk mengenkripsi file backup
+name: backup
+on:
+  schedule:
+    - cron: "43 19 * * *"  # setiap hari 02:43 WIB
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install PostgreSQL client 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Dump dan enkripsi
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          f="tanlogs-$(date -u +%Y%m%d).dump"
+          /usr/lib/postgresql/17/bin/pg_dump "$SUPABASE_DB_URL" --format=custom \
+            --schema=public --schema=auth --schema=storage --no-owner --no-privileges -f "$f"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+            --symmetric --cipher-algo AES256 -o "$f.gpg" "$f"
+          rm "$f"
+          echo "FILE=$f.gpg" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: db-backup
+          path: ${{ env.FILE }}
+          retention-days: 30

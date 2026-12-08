@@ -65,3 +65,20 @@ npm run build           # hasil di web/dist untuk Cloudflare Pages
 Catatan: `npm audit` melaporkan celah tingkat sedang di `minimatch`, dependensi
 bagian Node dari `write-excel-file`. Bagian itu tidak ikut ke browser.
 Area master belum dibuat; akun master ditolak di portal klien.
+
+## Paket Supabase Free: keep-alive dan backup
+
+Proyek memakai paket Free. Dua workflow GitHub Actions (gratis untuk repository
+privat sampai 2.000 menit per bulan) menutup kekurangannya:
+
+| Workflow | Jadwal | Fungsi |
+| --- | --- | --- |
+| `keep-alive.yml` | Setiap hari 08:17 WIB | Memanggil `ping()` agar proyek tidak dijeda |
+| `backup.yml` | Setiap hari 02:43 WIB | `pg_dump` terenkripsi AES-256, disimpan 30 hari sebagai artifact |
+
+Secrets di GitHub > Settings > Secrets and variables > Actions:
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_DB_URL`, `BACKUP_PASSPHRASE`.
+Simpan `BACKUP_PASSPHRASE` juga di tempat aman lain; tanpa itu backup tidak bisa dibuka.
+
+Memulihkan backup: unduh artifact, lalu
+`gpg -d tanlogs-YYYYMMDD.dump.gpg > db.dump` dan `pg_restore -d <DB_URL> db.dump`.
