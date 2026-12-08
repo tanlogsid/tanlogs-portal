@@ -261,9 +261,9 @@ V.mk = () => `<div class="note">Area internal TANLOGS: seluruh klien dan laporan
   const a = x.reduce((s, d) => s + d.vc, 0), b = x.reduce((s, d) => s + d.cost, 0), t = x.reduce((s, d) => s + d.tt, 0), f = x.reduce((s, d) => s + d.pf, 0), kk = x.reduce((s, d) => s + d.ko, 0), o = b - t, base = MB === 'HARGA KLIEN' ? o : a
   return `<tr><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td>${acc.map((p_) => `${e(p_.email || '–')}${p_.active ? '' : ' <span class="b er">nonaktif</span>'}`).join('<br>') || '<span style="color:var(--mu)">Belum diundang</span>'}</td><td>${c.grp ? e(c.grp) + ' · ' + e(gname(c.grp)) : '-'}</td><td><span class="b ${c.status === 'AKTIF' ? 'ok' : 'wa'}">${c.status === 'SLEEP' ? 'SLEEP (tanpa kiriman)' : e(c.status === 'AKTIF' ? 'Aktif' : c.status)}</span></td><td>${e(c.cut)}</td><td>${c.top} hari kalender</td><td>${c.npwp ? 'YA' : 'TIDAK'}</td><td><small>${e(p.price_basis || '')}<br>Markup: ${e(p.markup_note || '–')}<br>Cashback: ${e(p.cashback_type || '')}${p.cashback_value ? ' ' + e(p.cashback_value) : ''}</small></td><td>${x.length || '–'}</td>${x.length ? `<td>${rp(a)}</td><td>${rp(b)}</td><td>${rp(t)}</td><td>${kk ? '−' + rp(kk) : '–'}</td><td><b>${rp(f)}</b> (${(base ? (f / base) * 100 : 0).toFixed(1)}%)</td>` : '<td>–</td><td>–</td><td>–</td><td>–</td><td>–</td>'}<td><label><input type="checkbox" data-sc="${e(c.id)}"${S.SC[c.id] ? ' checked' : ''}> ${S.SC[c.id] ? 'Dikenakan' : 'Tidak dikenakan'}</label></td><td><input type="checkbox" data-tm="${e(c.id)}"${g.M ? ' checked' : ''}></td><td><input type="checkbox" data-tk="${e(c.id)}"${g.K ? ' checked' : ''}></td></tr>`
 }).join('')}</table></div></div>
-<div class="c" style="margin-top:14px"><h3>Akun master, klien, dan grup</h3><p style="margin-top:0;color:var(--mu)">Klien menerima email undangan dan membuat password sendiri. TANLOGS tidak pernah tahu password klien.</p>
-<form id="inv-f" class="tools"><input id="inv-email" type="email" placeholder="Email PIC" required><select id="inv-role"><option value="client">Akun klien</option><option value="group">Akun grup</option></select><select id="inv-target"></select><input id="inv-name" placeholder="Nama tampilan (opsional)"><button class="btn">Kirim undangan</button></form><p class="err" id="inv-err"></p>
-<div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? 'Master' : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? 'Semua klien, margin, dan biaya vendor' : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button>`}</td></tr>`).join('')}</table></div></div>`
+<div class="c" style="margin-top:14px"><h3>Akun master, klien, dan grup</h3><p style="margin-top:0;color:var(--mu)">Pilih "Buat akun dengan password" untuk membuat akun langsung, lalu berikan email dan password ke PIC klien lewat jalur pribadi (WhatsApp/telepon), jangan di grup. Klien bisa mengganti password sendiri setelah masuk (tombol Ganti password di pojok kanan atas). "Kirim undangan email" baru berfungsi setelah SMTP dipasang.</p>
+<form id="inv-f" class="tools"><select id="inv-mode"><option value="create">Buat akun dengan password</option><option value="invite">Kirim undangan email</option></select><input id="inv-email" type="email" placeholder="Email PIC" required autocomplete="off"><select id="inv-role"><option value="client">Akun klien</option><option value="group">Akun grup</option></select><select id="inv-target"></select><input id="inv-name" placeholder="Nama tampilan (opsional)"><input id="inv-pass" type="text" placeholder="Password (min 10 karakter)" minlength="10" autocomplete="off" style="font-family:monospace"><button type="button" class="btn s" id="inv-gen">Buat acak</button><button class="btn" id="inv-go">Buat akun</button></form><p class="err" id="inv-err"></p>
+<div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? 'Master' : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? 'Semua klien, margin, dan biaya vendor' : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id || p.role === 'master' ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="btn s" data-pw="${e(p.id)}">Ganti password</button>`}</td></tr>`).join('')}</table></div></div>`
 I.mk = () => {
   const fill = () => {
     const g = $('#inv-role').value === 'group'
@@ -271,24 +271,32 @@ I.mk = () => {
   }
   $('#inv-role').onchange = fill
   fill()
+  const mode = () => { const c = $('#inv-mode').value === 'create'; $('#inv-pass').hidden = $('#inv-gen').hidden = !c; $('#inv-pass').required = c; $('#inv-go').textContent = c ? 'Buat akun' : 'Kirim undangan' }
+  $('#inv-mode').onchange = mode
+  mode()
+  $('#inv-gen').onclick = () => { $('#inv-pass').value = genPw() }
   $('#inv-f').onsubmit = async (ev) => {
     ev.preventDefault()
     $('#inv-err').textContent = ''
-    const role = $('#inv-role').value, btn = $('#inv-f button')
-    const body = { email: $('#inv-email').value.trim(), role, display_name: $('#inv-name').value.trim(), [role === 'group' ? 'group_id' : 'client_id']: $('#inv-target').value }
+    const role = $('#inv-role').value, btn = $('#inv-go'), action = $('#inv-mode').value, password = $('#inv-pass').value
+    if (action === 'create' && password.length < 10) return ($('#inv-err').textContent = 'Password minimal 10 karakter.')
+    const body = { action, email: $('#inv-email').value.trim(), role, display_name: $('#inv-name').value.trim(), [role === 'group' ? 'group_id' : 'client_id']: $('#inv-target').value, ...(action === 'create' ? { password } : {}) }
     btn.disabled = true
     const { data, error } = await S.sb.functions.invoke('invite-user', { body })
     btn.disabled = false
     if (error || !data?.ok) {
       let msg = data?.error
       if (!msg && error?.context?.json) { try { msg = (await error.context.json()).error } catch { /* abaikan */ } }
-      return ($('#inv-err').textContent = msg || 'Undangan gagal. Pastikan fungsi invite-user sudah dipasang.')
+      return ($('#inv-err').textContent = msg || 'Gagal. Pastikan fungsi invite-user versi terbaru sudah dipasang (Deploy ulang).')
     }
     await M.reload()
     go('mk')
-    tst(`Undangan terkirim ke ${body.email}.`)
+    if (action === 'create') showCreds(body.email, password, 'Akun dibuat')
+    else tst(`Undangan terkirim ke ${body.email}.`)
   }
   $('#m').onclick = async (ev) => {
+    const pw = ev.target.closest('[data-pw]')
+    if (pw) return pwDrawer(M.profiles.find((x) => x.id === pw.dataset.pw))
     const b = ev.target.closest('[data-act]')
     if (!b) return
     const p = M.profiles.find((x) => x.id === b.dataset.act)
@@ -297,6 +305,32 @@ I.mk = () => {
     await audit(p.active ? 'account.deactivate' : 'account.activate', p.email)
     p.active = !p.active
     go('mk')
+  }
+}
+
+// Password acak 12 karakter tanpa huruf yang mirip (0/O, 1/l/I).
+const genPw = () => { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint32Array(12)); return Array.from(r, (x) => a[x % a.length]).join('') }
+const showCreds = (email, password, title) => {
+  $('#dr').innerHTML = `<button class="x">×</button><h3>${e(title)}</h3><p>Berikan data login ini ke PIC klien lewat jalur pribadi. Password tidak disimpan di layar ini; setelah laci ditutup, password tidak bisa dilihat lagi (hanya bisa diganti).</p><div class="c" style="font-family:monospace">Alamat: ${e(location.origin)}/<br>Email: ${e(email)}<br>Password: ${e(password)}</div><p><button class="btn s" id="cr-copy">📋 Salin</button></p><div class="note">Sarankan klien menekan "Ganti password" setelah masuk pertama kali.</div>`
+  $('#dr').classList.add('o')
+  $('#cr-copy').onclick = () => navigator.clipboard.writeText(`Portal TANLOGS\nAlamat: ${location.origin}/\nEmail: ${email}\nPassword: ${password}`).then(() => tst('Disalin'), () => tst('Gagal menyalin'))
+}
+const pwDrawer = (p) => {
+  $('#dr').innerHTML = `<button class="x">×</button><h3>Ganti password</h3><p>${e(p.email)}</p><input id="pw-new" type="text" placeholder="Password baru (min 10 karakter)" autocomplete="off" style="width:100%;font-family:monospace"> <p><button class="btn s" id="pw-gen">Buat acak</button> <button class="btn" id="pw-save">Simpan</button></p><p class="err" id="pw-err"></p>`
+  $('#dr').classList.add('o')
+  $('#pw-gen').onclick = () => { $('#pw-new').value = genPw() }
+  $('#pw-save').onclick = async () => {
+    const password = $('#pw-new').value
+    if (password.length < 10) return ($('#pw-err').textContent = 'Password minimal 10 karakter.')
+    $('#pw-save').disabled = true
+    const { data, error } = await S.sb.functions.invoke('invite-user', { body: { action: 'set_password', user_id: p.id, password } })
+    $('#pw-save').disabled = false
+    if (error || !data?.ok) {
+      let msg = data?.error
+      if (!msg && error?.context?.json) { try { msg = (await error.context.json()).error } catch { /* abaikan */ } }
+      return ($('#pw-err').textContent = msg || 'Gagal. Pastikan fungsi invite-user versi terbaru sudah dipasang (Deploy ulang).')
+    }
+    showCreds(p.email, password, 'Password diganti')
   }
 }
 

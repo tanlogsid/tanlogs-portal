@@ -65,6 +65,26 @@ $('#f-newpass').onsubmit = async (e) => {
 
 $('#lo').onclick = () => sb.auth.signOut()
 
+// Klien mengganti password sendiri setelah masuk.
+$('#cpw').onclick = () => {
+  const dr = $('#dr')
+  dr.innerHTML = `<button class="x">×</button><h3>Ganti password</h3><p style="color:var(--mu)">Minimal 10 karakter. Password lama tidak berlaku lagi setelah disimpan.</p>
+    <input id="cp-1" type="password" autocomplete="new-password" placeholder="Password baru" style="width:100%;margin:4px 0">
+    <input id="cp-2" type="password" autocomplete="new-password" placeholder="Ulangi password baru" style="width:100%;margin:4px 0">
+    <button class="btn" id="cp-go" style="margin-top:6px">Simpan password</button><p class="err" id="cp-err"></p>`
+  dr.classList.add('o')
+  $('#cp-go').onclick = async () => {
+    const a = $('#cp-1').value, b = $('#cp-2').value
+    if (a.length < 10) return ($('#cp-err').textContent = 'Minimal 10 karakter.')
+    if (a !== b) return ($('#cp-err').textContent = 'Kedua password tidak sama.')
+    $('#cp-go').disabled = true
+    const { error } = await sb.auth.updateUser({ password: a })
+    $('#cp-go').disabled = false
+    if (error) return ($('#cp-err').textContent = /same|different/i.test(error.message) ? 'Password baru harus berbeda dari yang lama.' : 'Gagal menyimpan: ' + error.message)
+    dr.innerHTML = '<button class="x">×</button><h3>Password tersimpan</h3><p>Gunakan password baru saat masuk berikutnya.</p>'
+  }
+}
+
 let needNewPassword = /type=(invite|recovery)/.test(location.hash)
 sb.auth.onAuthStateChange((event, session) => {
   if (event === 'PASSWORD_RECOVERY') needNewPassword = true

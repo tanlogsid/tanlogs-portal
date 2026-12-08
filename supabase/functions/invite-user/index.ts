@@ -1,4 +1,7 @@
-// Edge Function: undang akun klien / grup (khusus master).
+// Edge Function akun klien / grup (khusus master):
+//   action 'invite'       : kirim undangan email (butuh SMTP sendiri)
+//   action 'create'       : buat akun langsung dengan password dari master (tanpa email)
+//   action 'set_password' : master mengganti password akun klien / grup
 // Kunci service_role tersedia otomatis di server Supabase dan TIDAK pernah
 // dikirim ke browser.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
@@ -30,6 +33,21 @@ Deno.serve(async (req) => {
   // 2) Validasi isi permintaan.
   let b: Record<string, string>
   try { b = await req.json() } catch { return json(400, { error: 'Format tidak valid' }) }
+  const action = ['create', 'set_password'].includes(b.action) ? b.action : 'invite'
+  const password = String(b.password ?? '')
+  const pwOk = password.length >= 10 && password.length <= 72
+  if (action !== 'invite' && !pwOk) return json(400, { error: 'Password minimal 10 karakter' })
+
+  if (action === 'set_password') {
+    const { data: target } = await admin.from('profiles').select('id, role, email').eq('id', String(b.user_id ?? '')).maybeSingle()
+    if (!target) return json(400, { error: 'Akun tidak ditemukan' })
+    if (target.role === 'master') return json(403, { error: 'Password master diganti lewat Supabase, bukan dari sini' })
+    const { error } = await admin.auth.admin.updateUserById(target.id, { password })
+    if (error) return json(400, { error: 'Gagal mengganti password: ' + error.message })
+    await admin.from('audit_log').insert({ actor: u.user.id, action: 'account.set_password', target: target.email })
+    return json(200, { ok: true })
+  }
+
   const email = String(b.email ?? '').trim().toLowerCase()
   const role = b.role === 'group' ? 'group' : 'client'
   const client_id = role === 'client' ? String(b.client_id ?? '') : null
@@ -44,9 +62,14 @@ Deno.serve(async (req) => {
     if (!data) return json(400, { error: 'Grup tidak ditemukan' })
   }
 
-  // 3) Kirim undangan; klien membuat password sendiri lewat link email.
-  const { data: inv, error } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: PORTAL_URL })
-  if (error || !inv?.user) return json(400, { error: 'Undangan gagal: ' + (error?.message ?? 'tidak diketahui') })
+  // 3) Buat akun: langsung dengan password (tanpa email), atau kirim undangan.
+  const { data: inv, error } = action === 'create'
+    ? await admin.auth.admin.createUser({ email, password, email_confirm: true })
+    : await admin.auth.admin.inviteUserByEmail(email, { redirectTo: PORTAL_URL })
+  if (error || !inv?.user) {
+    const why = /already|registered|exists/i.test(error?.message ?? '') ? 'Email ini sudah punya akun' : (error?.message ?? 'tidak diketahui')
+    return json(400, { error: (action === 'create' ? 'Gagal membuat akun: ' : 'Undangan gagal: ') + why })
+  }
 
   const { error: pe } = await admin.from('profiles')
     .insert({ id: inv.user.id, role, client_id, group_id, display_name, email, active: true })
@@ -55,7 +78,7 @@ Deno.serve(async (req) => {
     return json(400, { error: 'Gagal membuat profil: ' + pe.message })
   }
   await admin.from('audit_log').insert({
-    actor: u.user.id, action: 'account.invite', target: email, detail: { role, client_id, group_id },
+    actor: u.user.id, action: action === 'create' ? 'account.create' : 'account.invite', target: email, detail: { role, client_id, group_id },
   })
   return json(200, { ok: true })
 })
