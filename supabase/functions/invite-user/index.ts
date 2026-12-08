@@ -29,6 +29,10 @@ Deno.serve(async (req) => {
   if (!u?.user) return json(401, { error: 'Belum login' })
   const { data: me } = await admin.from('profiles').select('role, active').eq('id', u.user.id).maybeSingle()
   if (!me || me.role !== 'master' || !me.active) return json(403, { error: 'Khusus akun master' })
+  // Pemilik = akun master pertama. Hanya pemilik yang boleh membuat / mengubah akun admin lain.
+  const { data: owner } = await admin.from('profiles').select('id').eq('role', 'master')
+    .order('created_at').order('id').limit(1).maybeSingle()
+  const isOwner = owner?.id === u.user.id
 
   // 2) Validasi isi permintaan.
   let b: Record<string, string>
@@ -41,7 +45,9 @@ Deno.serve(async (req) => {
   if (action === 'set_password') {
     const { data: target } = await admin.from('profiles').select('id, role, email').eq('id', String(b.user_id ?? '')).maybeSingle()
     if (!target) return json(400, { error: 'Akun tidak ditemukan' })
-    if (target.role === 'master') return json(403, { error: 'Password master diganti lewat Supabase, bukan dari sini' })
+    if (target.role === 'master' && (!isOwner || target.id === u.user.id)) {
+      return json(403, { error: target.id === u.user.id ? 'Ganti password sendiri lewat tombol Ganti password di atas' : 'Hanya pemilik yang boleh mengganti password admin lain' })
+    }
     const { error } = await admin.auth.admin.updateUserById(target.id, { password })
     if (error) return json(400, { error: 'Gagal mengganti password: ' + error.message })
     await admin.from('audit_log').insert({ actor: u.user.id, action: 'account.set_password', target: target.email })
@@ -49,7 +55,9 @@ Deno.serve(async (req) => {
   }
 
   const email = String(b.email ?? '').trim().toLowerCase()
-  const role = b.role === 'group' ? 'group' : 'client'
+  const role = b.role === 'group' ? 'group' : b.role === 'master' ? 'master' : 'client'
+  if (role === 'master' && !isOwner) return json(403, { error: 'Hanya pemilik yang boleh membuat akun admin tim' })
+  if (role === 'master' && action !== 'create') return json(400, { error: 'Akun admin tim dibuat dengan password, bukan undangan email' })
   const client_id = role === 'client' ? String(b.client_id ?? '') : null
   const group_id = role === 'group' ? String(b.group_id ?? '') : null
   const display_name = String(b.display_name ?? '').trim().slice(0, 120) || null
@@ -57,7 +65,7 @@ Deno.serve(async (req) => {
   if (role === 'client') {
     const { data } = await admin.from('clients').select('id').eq('id', client_id).maybeSingle()
     if (!data) return json(400, { error: 'Kode klien tidak ditemukan' })
-  } else {
+  } else if (role === 'group') {
     const { data } = await admin.from('client_groups').select('id').eq('id', group_id).maybeSingle()
     if (!data) return json(400, { error: 'Grup tidak ditemukan' })
   }
