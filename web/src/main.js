@@ -18,6 +18,16 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
 const rp = (n) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID')
 const fd = (d) => (d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '–')
 const show = (el, on) => el.classList.toggle('hidden', !on)
+// Supabase membatasi 1.000 baris per permintaan; ambil bertahap.
+async function fetchAll(build, page = 1000) {
+  const out = []
+  for (let from = 0; ; from += page) {
+    const { data, error } = await build().range(from, from + page - 1)
+    if (error) return { data: out, error }
+    out.push(...data)
+    if (data.length < page) return { data: out, error: null }
+  }
+}
 const IDLE_LIMIT_MS = 8 * 60 * 60 * 1000 // keluar otomatis setelah 8 jam tidak aktif
 
 const ST = ['Pickup', 'Di gudang asal', 'Dalam perjalanan', 'Di hub tujuan', 'Kurir mengantar', 'Delivered (POD)']
@@ -130,7 +140,7 @@ async function start() {
 async function loadAll() {
   const [c, s, i, t, b] = await Promise.all([
     sb.from('clients').select('id,name,billing_cycle,payment_terms_days').order('id'),
-    sb.from('shipments').select('*').order('ship_date', { ascending: false }).limit(10000),
+    fetchAll(() => sb.from('shipments').select('*').order('ship_date', { ascending: false }).order('awb')),
     sb.from('invoices').select('*').order('period_start', { ascending: false }),
     sb.from('tickets').select('*').order('created_at', { ascending: false }),
     sb.from('bookings').select('*').order('created_at', { ascending: false }).limit(500),

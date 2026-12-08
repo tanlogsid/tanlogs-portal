@@ -11,13 +11,13 @@ menerima datanya sendiri dari server. Rencana lengkap ada di dokumen
 | `supabase/migrations/0001_schema.sql` | Tabel, aturan akses (RLS), fungsi persetujuan invoice dan verifikasi bayar, bucket file privat |
 | `supabase/seed.sql` | Data dari dashboard lama: 14 klien, 2 grup, 50 alias, 291 kiriman. Dibuat otomatis, jangan diedit manual |
 | `scripts/extract_dashboard.py` | Membuat `seed.sql` dari `dashboard/index.html` |
-| `tests/rls_test.sql` | 25 uji hak akses: klien, grup, akun nonaktif, master, pengunjung tanpa login |
+| `tests/rls_test.sql` | 26 uji hak akses: klien, grup, akun nonaktif, master dengan dan tanpa 2FA, pengunjung tanpa login |
 
 ## Yang sudah diperiksa
 
 - Harga klien, titipan, dan keuntungan dari 291 kiriman sama persis dengan
   hitungan dashboard lama (0 selisih; total harga klien Rp21.394.898).
-- Semua 25 uji hak akses lulus di PostgreSQL 16 dengan tiruan skema auth dan
+- Semua 26 uji hak akses lulus di PostgreSQL 16 dengan tiruan skema auth dan
   storage Supabase. Uji yang sama dijalankan lagi di Supabase sungguhan sebelum
   launching.
 
@@ -64,7 +64,6 @@ npm run build           # hasil di web/dist untuk Cloudflare Pages
 
 Catatan: `npm audit` melaporkan celah tingkat sedang di `minimatch`, dependensi
 bagian Node dari `write-excel-file`. Bagian itu tidak ikut ke browser.
-Area master belum dibuat; akun master ditolak di portal klien.
 
 ## Paket Supabase Free: keep-alive dan backup
 
@@ -82,3 +81,32 @@ Simpan `BACKUP_PASSPHRASE` juga di tempat aman lain; tanpa itu backup tidak bisa
 
 Memulihkan backup: unduh artifact, lalu
 `gpg -d tanlogs-YYYYMMDD.dump.gpg > db.dump` dan `pg_restore -d <DB_URL> db.dump`.
+
+## Area master (`web/admin.html`)
+
+Dibuka di `/admin.html`. Wajib login + 2FA (aplikasi authenticator); tanpa 2FA,
+RLS menolak semua data master (`0003_master_mfa.sql`). Kode master ada di bundle
+terpisah, tidak dimuat portal klien.
+
+Menu: Ringkasan (omzet, biaya vendor, keuntungan), Klien & Akun (undang akun,
+nonaktifkan akun, email PIC, service charge), Kiriman (dengan kolom internal),
+Laporan Vendor (upload Lion Parcel: status resi lama diperbarui, resi baru
+dengan harga yang dicek master), Booking, Tiket, Invoice & Pembayaran
+(terbitkan invoice, verifikasi bukti bayar), Audit Log.
+
+Undangan akun memakai Edge Function `supabase/functions/invite-user`.
+Pasang lewat Supabase Dashboard > Edge Functions > Deploy a new function > Via Editor,
+nama `invite-user`, tempel isi `index.ts`.
+
+Batasan saat ini: harga resi baru dari laporan vendor dihitung otomatis hanya
+untuk aturan "Harga vendor + markup"; aturan publish rate, cashback, dan aturan
+khusus HKM perlu diisi manual sampai contoh laporan vendor lengkap tersedia.
+
+## Uji hak akses
+
+```
+psql -f tests/supabase_stubs.sql
+psql -f supabase/migrations/0001_schema.sql -f supabase/migrations/0002_ping.sql \
+     -f supabase/seed.sql -f supabase/migrations/0003_master_mfa.sql
+psql -f tests/rls_test.sql     # 26 baris harus berakhir "OK"
+```
