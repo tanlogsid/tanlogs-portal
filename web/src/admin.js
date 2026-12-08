@@ -8,7 +8,8 @@ import writeExcelFile from 'write-excel-file/browser'
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
 const sb = createClient(SUPABASE_URL, String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim(), {
-  auth: { persistSession: true, autoRefreshToken: true },
+  // Sesi portal dan admin disimpan terpisah supaya tidak saling mengeluarkan.
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'tanlogs-admin-auth' },
 })
 
 // ---------- util -------------------------------------------------------------
@@ -72,7 +73,7 @@ $('#f-mfa').onsubmit = async (e) => {
 }
 
 $('#logout').onclick = () => sb.auth.signOut()
-$('#mfa-out').onclick = () => sb.auth.signOut()
+$('#mfa-out').onclick = () => sb.auth.signOut({ scope: 'local' })
 
 sb.auth.onAuthStateChange((event, session) => {
   if (!session) return stop()
@@ -104,7 +105,7 @@ async function gate() {
   if (!session) return stop()
   const { data: prof, error: pErr } = await sb.from('profiles').select('*').maybeSingle()
   if (pErr || !prof || prof.role !== 'master' || !prof.active) {
-    await sb.auth.signOut()
+    await sb.auth.signOut({ scope: 'local' })
     $('#lg-err').textContent = pErr ? `Profil tidak bisa dibaca: ${pErr.message}` : !prof ? 'Profil master belum dibuat untuk akun ini.'
       : !prof.active ? 'Akun master dinonaktifkan.' : 'Akun ini bukan akun master.'
     return

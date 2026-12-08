@@ -10,7 +10,8 @@ import writeExcelFile from 'write-excel-file/browser'
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
 const sb = createClient(SUPABASE_URL, String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim(), {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  // Sesi portal dan admin disimpan terpisah supaya tidak saling mengeluarkan.
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'tanlogs-portal-auth' },
 })
 
 // ---------- util -----------------------------------------------------------
@@ -118,14 +119,14 @@ async function start() {
   try {
     const { data: prof, error } = await sb.from('profiles').select('*').maybeSingle()
     if (error || !prof || !prof.active) {
-      await sb.auth.signOut()
+      await sb.auth.signOut({ scope: 'local' })
       $('#lg-err').textContent = 'Akun belum aktif. Hubungi TANLOGS.'
       return
     }
     if (prof.role === 'master') {
       // Area master ada di aplikasi terpisah (admin). Portal klien tidak memuatnya.
       $('#lg-err').textContent = 'Akun master masuk lewat alamat admin, bukan portal klien.'
-      await sb.auth.signOut()
+      await sb.auth.signOut({ scope: 'local' })
       return
     }
     S.profile = prof
