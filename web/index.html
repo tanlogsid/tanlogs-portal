@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>TANLOGS Portal Klien</title>
+</head>
+<body>
+  <div id="lg">
+    <div class="c" style="width:min(380px,92%)">
+      <div class="logo">TANLOGS</div>
+      <p class="muted" id="lg-title">Masuk ke portal klien</p>
+
+      <form id="f-login">
+        <input id="lg-email" type="email" autocomplete="username" placeholder="Email" required>
+        <input id="lg-pass" type="password" autocomplete="current-password" placeholder="Password" required>
+        <div class="err" id="lg-err"></div>
+        <button class="btn" style="width:100%">Masuk</button>
+        <p><button type="button" class="link" id="go-forgot">Lupa password?</button></p>
+      </form>
+
+      <form id="f-forgot" class="hidden">
+        <input id="fg-email" type="email" autocomplete="username" placeholder="Email terdaftar" required>
+        <div class="ok-msg" id="fg-msg"></div>
+        <button class="btn" style="width:100%">Kirim link reset</button>
+        <p><button type="button" class="link" id="go-login">Kembali ke login</button></p>
+      </form>
+
+      <form id="f-newpass" class="hidden">
+        <p class="muted">Buat password baru (minimal 10 karakter).</p>
+        <input id="np-1" type="password" autocomplete="new-password" placeholder="Password baru" minlength="10" required>
+        <input id="np-2" type="password" autocomplete="new-password" placeholder="Ulangi password baru" minlength="10" required>
+        <div class="err" id="np-err"></div>
+        <button class="btn" style="width:100%">Simpan password</button>
+      </form>
+    </div>
+  </div>
+
+  <header class="hidden" id="hd">
+    <div class="logo">TANLOGS</div>
+    <select id="client-pick" class="hidden" aria-label="Pilih klien"></select>
+    <div class="cl"><b id="who"></b><span class="lock">Data khusus akun Anda</span></div>
+    <button class="btn s" id="logout">Keluar</button>
+  </header>
+  <nav id="nav" class="hidden"></nav>
+  <main id="m"></main>
+  <aside id="dr"></aside>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
