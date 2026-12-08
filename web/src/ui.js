@@ -1,0 +1,366 @@
+// Tampilan bersama portal klien dan admin, disalin dari dashboard HTML asli
+// (tab, kartu, tabel, peta, laci detail). Data berasal dari Supabase dan
+// sudah disaring oleh RLS sebelum sampai ke sini.
+// File ini TIDAK memuat aturan harga, tarif vendor, atau data internal apa pun;
+// bagian khusus master ada di master.js dan hanya dibundel di admin.
+import writeExcelFile from 'write-excel-file/browser'
+import { readSheet } from 'read-excel-file/browser'
+
+export const $ = (s) => document.querySelector(s)
+export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+export const rp = (n) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID')
+export const fd = (d) => (d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '–')
+export const pdt = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-'); return new Date(+y, m - 1, +d) }
+const pad = (n) => String(n).padStart(2, '0')
+export const ymOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
+export const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` }
+export const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+const ymLabel = (ym) => { const [y, m] = ym.split('-').map(Number); return `${MN[m - 1]} ${y}` }
+const ymRange = (ym) => { const [y, m] = ym.split('-').map(Number); return `1 – ${new Date(y, m, 0).getDate()} ${MN[m - 1]} ${y}` }
+export const ymBounds = (ym) => { const [y, m] = ym.split('-').map(Number); return [`${ym}-01`, `${ym}-${pad(new Date(y, m, 0).getDate())}`] }
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u ?? '')) ? String(u) : '')
+
+export const INS = 0.003
+export const VN = ['Lion Parcel', 'ID Express', 'Sicepat']
+export const ST = ['Pickup', 'Di gudang asal', 'Dalam perjalanan', 'Di hub tujuan', 'Kurir mengantar', 'Delivered (POD)']
+export const IST = ['Menunggu Persetujuan', 'Menunggu Pembayaran', 'Menunggu Verifikasi', 'Lunas', 'Jatuh Tempo', 'Dibatalkan']
+export const stb = (s) => (s === 'Lunas' ? 'ok' : s === 'Jatuh Tempo' ? 'er' : s === 'Dibatalkan' || s === 'Menunggu Persetujuan' ? 'in' : 'wa')
+export const bd = (s) => (s == 5 ? 'ok' : s == 4 ? 'in' : 'wa')
+const tkb = (s) => (s === 'Selesai' ? 'ok' : s === 'Baru' ? 'er' : 'wa')
+
+// ---------- state ---------------------------------------------------------------
+// U.role: 'm' master, 'c' klien/grup. U.cls: daftar klien yang boleh dipilih. U.cl: klien terpilih.
+export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [], PAY: [], TK: [], BK: [], SC: {}, reload: null }
+// Titik sambung untuk master.js. Untuk klien semuanya kosong.
+export const X = {
+  enrich: null, th: () => '', row: () => '', xr: () => ({}), tp: () => '', tabs: [],
+  ivTop: () => '', ivInit: () => {}, ivStatusCell: null, tkAdmin: null, mapIn: null,
+}
+export const cn = (id) => (S.CL.find((c) => c.id === id) || {}).nama || id
+const sn = (id) => cn(id).replace(/^(PT|CV)\.? /, '')
+export const sk = () => S.U.role === 'm' || S.U.cls.length > 1
+export const tkNo = (t) => 'TKT-' + String(t.id).slice(0, 6).toUpperCase()
+
+export const mapShip = (r) => {
+  const d = {
+    cl: r.client_id, awb: r.awb, ext: r.external_no || '', date: pdt(r.ship_date), ymd: r.ship_date, vendor: r.vendor, svc: r.service || '',
+    dst: r.destination || '', pv: r.province || '', w: Number(r.weight_kg) || 0, cost: Number(r.client_price) || 0, cp: Number(r.client_price) || 0,
+    nv: Number(r.goods_value) || 0, ins: !!r.insured, insf: Number(r.insurance_fee) || 0, st: r.status, rcv: r.receiver || '', issue: r.issue || null,
+    pod: safeUrl(r.pod),
+  }
+  if (X.enrich) X.enrich(d, r)
+  return d
+}
+export const mapInv = (x) => ({
+  id: x.id, no: x.invoice_no, cl: x.client_id, ps: x.period_start, pe: x.period_end, ym: x.period_start.slice(0, 7), tot: Number(x.total), st: x.status,
+  sc: !!x.service_charge, due: x.due_date, pdf: x.pdf_path, by: x.approved_by ? 'Klien' : 'Master', created: x.created_at, approved: x.approved_at,
+})
+const prd = (v) => { const a = pdt(v.ps), b = pdt(v.pe); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? `${a.getDate()}–${b.getDate()} ${MN[a.getMonth()]} ${a.getFullYear()}` : `${fd(a)} – ${fd(b)}` }
+
+// Tagihan memakai harga dari database (cp), asuransi dari database (insf).
+export const scr = (cl) => (S.SC[cl] ? 0.011 : 0)
+export const calc = (l, cl) => Math.round(l.reduce((a, d) => a + d.cp + d.insf, 0) * (1 + scr(cl)))
+export const pj = (cl) => (S.CL.find((c) => c.id === cl) || {}).cut === 'PROJECT'
+export const mo = (cl, ym) => S.ALL.filter((d) => d.cl === cl && ymOf(d.date) === ym)
+export const mo2 = (cl, ym) => (pj(cl) ? mo(cl, ym).filter((d) => d.st === 5) : mo(cl, ym))
+export const months = () => [...new Set(S.ALL.map((d) => ymOf(d.date)).concat(today().slice(0, 7)))].sort().reverse()
+
+// ---------- toast & ekspor ---------------------------------------------------------
+export const tst = (t) => {
+  let el = document.getElementById('tst')
+  if (!el) { el = document.createElement('div'); el.id = 'tst'; el.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1f3864;color:#fff;padding:10px 16px;border-radius:8px;z-index:99;font-size:14px;max-width:90vw'; document.body.appendChild(el) }
+  el.textContent = t; el.style.display = 'block'; clearTimeout(el.t); el.t = setTimeout(() => (el.style.display = 'none'), 4000)
+}
+const xr = (l) => l.map((d) => ({
+  Resi: d.awb, 'No Eksternal': d.ext || '', ...(sk() ? { Klien: cn(d.cl) } : {}), Tanggal: fd(d.date), Vendor: d.vendor, Layanan: d.svc, Tujuan: d.dst,
+  'Berat (kg)': d.w, 'Harga klien': d.cost, ...X.xr(d), Asuransi: d.ins ? 'Ya' : 'Tidak', 'Nilai Barang': d.nv, Biaya: d.cost, Status: ST[d.st], 'Bukti POD': d.pod || '',
+}))
+const toRows = (objs) => { const h = Object.keys(objs[0] || { Resi: '' }); return [h, ...objs.map((o) => h.map((k) => o[k] ?? ''))] }
+const bx = (g, n) => {
+  $('#ex').onclick = async () => {
+    const l = g(), nm = 'laporan-' + (typeof n === 'function' ? n() : n) + '.xlsx'
+    try { await writeExcelFile(toRows(xr(l))).toFile(nm); tst('Excel disimpan: ' + nm + ' (' + l.length + ' resi)') } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + '). Gunakan Salin CSV.') }
+  }
+  $('#cp').onclick = () => {
+    const csv = toRows(xr(g())).map((r) => r.map((v) => { const s = String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }).join(',')).join('\n')
+    navigator.clipboard.writeText(csv).then(() => tst('CSV disalin'), () => tst('Gagal menyalin'))
+  }
+}
+
+// ---------- tabel & grafik -----------------------------------------------------------
+export const TH = () => `<tr><th>Resi</th><th>No Eksternal</th>${sk() ? '<th>Klien</th>' : ''}<th>Tanggal</th><th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Berat</th><th>Harga klien</th>${X.th()}<th>Asuransi</th><th>Status</th><th>Bukti POD</th></tr>`
+export const rows = (l) => l.map((d) => `<tr class="r" data-a="${e(d.awb)}"><td><b>${e(d.awb)}</b></td><td>${e(d.ext) || '–'}</td>${sk() ? `<td>${e(cn(d.cl))}</td>` : ''}<td>${fd(d.date)}</td><td>${e(d.vendor)}</td><td>${e(d.svc)}</td><td>${e(d.dst)}</td><td>${d.w} kg</td><td>${rp(d.cost)}</td>${X.row(d)}<td>${d.ins ? '<span class="b in">🛡 Dilindungi</span>' : '<span style="color:var(--mu)">–</span>'}</td><td><span class="b ${bd(d.st)}">${ST[d.st]}</span></td><td>${d.pod ? `<a href="${e(d.pod)}" target="_blank" rel="noopener" data-stop>Lihat POD</a>` : '<span style="color:var(--mu)">–</span>'}</td></tr>`).join('')
+export const cnt = (k, f) => { const o = {}; S.D.forEach((d) => { const v = f ? f(d) : d[k]; o[v] = (o[v] || 0) + 1 }); return Object.entries(o).sort((a, b) => b[1] - a[1]) }
+export const bars = (a, n = 6) => { if (!a.length) return '<p style="color:var(--mu)">Belum ada data</p>'; const mx = a[0][1] || 1; return a.slice(0, n).map((x) => `<div class="bar"><span>${e(x[0] || '–')}</span><span><i style="width:${(x[1] / mx) * 100}%"></i></span><span>${x[1]}</span></div>`).join('') }
+export const ag = (f) => { const o = {}; S.D.forEach((d) => (o[sn(d.cl)] = (o[sn(d.cl)] || 0) + f(d))); return o }
+export const tp5 = (o, n = 5) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n)
+
+// ---------- peta skematis ---------------------------------------------------------------
+const GC = { Jakarta: [106.8, -6.2], Bandung: [107.6, -6.9], Surabaya: [112.7, -7.25], Medan: [98.7, 3.6], Makassar: [119.4, -5.1], Denpasar: [115.2, -8.65], Semarang: [110.4, -7], Balikpapan: [116.8, -1.25] }
+const PV = { BANTEN: [106.1, -6.4], 'DI YOGYAKARTA': [110.4, -7.8], 'DKI JAKARTA': [106.8, -6.2], JAMBI: [103.6, -1.6], 'JAWA BARAT': [107.6, -6.9], 'JAWA TENGAH': [110.2, -7.3], 'JAWA TIMUR': [112.5, -7.6], LAMPUNG: [105.3, -5], RIAU: [101.7, 0.5], 'SUMATERA BARAT': [100.4, -0.9], 'SUMATERA SELATAN': [104, -3.3], 'SUMATERA UTARA': [98.7, 2.1] }
+const CITY = { Tangerang: [106.6, -6.2], Bogor: [106.8, -6.6], 'Bogor Kabupaten': [106.8, -6.6], 'Bogor Kab': [106.8, -6.6], Bekasi: [107, -6.24], Cikarang: [107.15, -6.3], Sukabumi: [106.9, -6.9], Karawang: [107.3, -6.3], 'Bandung Selatan': [107.6, -7], Malang: [112.6, -8], Depok: [106.8, -6.4], Serang: [106.15, -6.12], Jogjakarta: [110.4, -7.8], Yogyakarta: [110.4, -7.8], Solo: [110.8, -7.57], Tasikmalaya: [108.2, -7.3], Cirebon: [108.55, -6.7], Cianjur: [107.15, -6.8], Garut: [107.9, -7.2], Pangandaran: [108.65, -7.7], Padang: [100.35, -0.95], Pelalawan: [102.2, 0.2], Samarinda: [117.15, -0.5], Makasar: [119.4, -5.1], Palembang: [104.75, -3], Pekanbaru: [101.45, 0.5], Tarakan: [117.6, 3.3], 'Kota Medan': [98.7, 3.6], Lampung: [105.26, -5.4], Pontianak: [109.3, 0], 'Pangkal Pinang': [106.1, -2.1], Batam: [104, 1.1], Palangkaraya: [113.9, -2.2], Paser: [116.2, -1.9], Banjarbaru: [114.8, -3.45], Banjarmasin: [114.6, -3.3], Lombok: [116.3, -8.6], Kendari: [122.5, -4], 'Tanjung Pinang': [104.45, 0.9] }
+const px = (c) => [((GC[c][0] - 95) / 46) * 700, ((6 - GC[c][1]) / 17) * 270]
+const pxd = (d) => { if (GC[d.dst]) return px(d.dst); const l = CITY[d.dst] || PV[String(d.pv).toUpperCase()] || GC.Jakarta; return [((l[0] - 95) / 46) * 700, ((6 - l[1]) / 17) * 270] }
+export const mapSvg = (d) => {
+  const a = px('Jakarta'), b = pxd(d), f = d.st / 5, m = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+  return `<svg viewBox="0 0 700 270" style="width:100%;background:var(--bg);border-radius:10px;margin:8px 0"><line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="var(--mu)" stroke-width="2" stroke-dasharray="6 5"/><line x1="${a[0]}" y1="${a[1]}" x2="${m[0]}" y2="${m[1]}" stroke="var(--pr)" stroke-width="4"/>${Object.keys(GC).map((c) => { const p = px(c); return `<circle cx="${p[0]}" cy="${p[1]}" r="${c === d.dst ? 7 : 4}" fill="${c === d.dst ? 'var(--ok)' : 'var(--mu)'}"/><text x="${p[0]}" y="${p[1] - 11}" font-size="13" fill="var(--tx)" text-anchor="middle">${c}</text>` }).join('')}${GC[d.dst] ? '' : `<circle cx="${b[0]}" cy="${b[1]}" r="7" fill="var(--ok)"/><text x="${b[0]}" y="${b[1] - 11}" font-size="13" fill="var(--tx)" text-anchor="middle">${e(d.dst)}</text>`}<circle cx="${m[0]}" cy="${m[1]}" r="11" fill="var(--pr)"/><text x="${m[0]}" y="${m[1] + 5}" font-size="13" text-anchor="middle">📦</text></svg>`
+}
+const VM = { 'ID Express': ['AWB', 'Tanggal', 'Kota Tujuan', 'Berat', 'Biaya', 'Status'], Sicepat: ['Nomor Resi', 'Tanggal', 'Kota', 'Total Berat', 'Harga Ongkir', 'Status'], 'Lion Parcel': ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status'] }
+export const STD = ['AWB / STT', 'Tanggal', 'Destinasi', 'Berat', 'Biaya', 'Status']
+export { VM }
+
+// ---------- navigasi --------------------------------------------------------------------
+const tabs = [['rs', 'Ringkasan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['pt', 'Peta Pelacakan'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
+let cur = 'rs'
+export const V = {}, I = {}
+const mn = () => {
+  $('#nav').innerHTML = tabs.concat(S.U.role === 'm' ? X.tabs : []).map((t) => `<button data-t="${t[0]}">${t[1]}</button>`).join('')
+  $('#nav').onclick = (ev) => { if (ev.target.dataset.t) go(ev.target.dataset.t) }
+}
+export function go(t) {
+  cur = t
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === t))
+  $('#m').innerHTML = V[t]()
+  if (I[t]) I[t]()
+  $('#dr').classList.remove('o')
+}
+export const again = () => go(cur)
+
+// ---------- tampilan ---------------------------------------------------------------------
+V.rs = () => {
+  const D = S.D, dl = D.filter((d) => d.st === 5).length, tr = D.filter((d) => d.st < 5).length, is = D.filter((d) => d.issue).length
+  const E = D.length ? new Date(Math.max(...D.map((d) => d.date))) : new Date(), yr = E.getFullYear(), mo_ = E.getMonth(), nd = new Date(yr, mo_ + 1, 0).getDate()
+  const inM = D.filter((d) => d.date.getFullYear() === yr && d.date.getMonth() === mo_)
+  const days = [...Array(nd)].map((_, i) => [i + 1, inM.filter((d) => d.date.getDate() === i + 1).length])
+  const wks = [...Array(Math.ceil(nd / 7))].map((_, i) => { const f = i * 7 + 1, t = Math.min(nd, f + 6); return ['Minggu ' + (i + 1) + ' (' + f + '–' + t + ' ' + MN[mo_] + ')', inM.filter((d) => d.date.getDate() >= f && d.date.getDate() <= t).length] })
+  const mx = Math.max(...days.map((x) => x[1]), 1), mw = Math.max(...wks.map((x) => x[1]), 1)
+  return `<div class="g k4"><div class="c kpi"><small>Total kiriman</small><div>${D.length}</div></div><div class="c kpi"><small>Terkirim (POD)</small><div style="color:var(--ok)">${dl}</div></div><div class="c kpi"><small>Dalam perjalanan</small><div style="color:var(--pr)">${tr}</div></div><div class="c kpi"><small>Ada kendala</small><div style="color:var(--er)">${is}</div></div><div class="c kpi"><small>Berasuransi</small><div style="color:var(--pr)">${D.filter((d) => d.ins).length}</div></div></div>
+<div class="g k2" style="margin-top:14px"><div class="c"><h3>Kiriman periode berjalan (1–${nd} ${MN[mo_]} ${yr}): ${inM.length}</h3><div class="trend">${days.map((x) => `<div title="${x[0]} ${MN[mo_]}: ${x[1]} kiriman" style="height:${(x[1] / mx) * 100}%"></div>`).join('')}</div><div style="display:flex;justify-content:space-between;color:var(--mu);font-size:12px;margin-top:4px"><span>1 ${MN[mo_]}</span><span>${nd} ${MN[mo_]}</span></div></div><div class="c"><h3>Kiriman per minggu</h3><div class="trend" style="gap:14px">${wks.map((x) => `<div style="background:none;opacity:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-height:0;height:100%"><b style="font-size:13px">${x[1]}</b><div style="width:100%;flex:none;height:${Math.max((x[1] / mw) * 100 - 18, 2)}%;background:var(--pr);border-radius:4px 4px 0 0;opacity:.85"></div></div>`).join('')}</div><div style="display:flex;gap:14px;color:var(--mu);font-size:11px;margin-top:4px">${wks.map((x) => `<span style="flex:1;text-align:center">${x[0].replace(' (', '<br>(')}</span>`).join('')}</div></div></div><div class="c" style="margin-top:14px"><h3>Status kiriman</h3>${bars(cnt('st', (d) => ST[d.st]))}</div>
+<div class="c" style="margin-top:14px"><h3>Kiriman terbaru</h3><div class="tw"><table>${TH()}${rows(D.slice(0, 6))}</table></div></div>`
+}
+
+V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / tujuan…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}</select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button><span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
+let FL = []
+I.pg = () => {
+  const f = () => {
+    const q = $('#q').value.toLowerCase(), s = $('#fs').value, v = $('#fv').value, a = $('#d1').value, b = $('#d2').value
+    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv).toLowerCase().includes(q)) && (s === '' || d.st == s) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b))
+    $('#tb').innerHTML = rows(FL.slice(0, 1000))
+    $('#cn').textContent = FL.length + ' resi' + (FL.length > 1000 ? ' (1.000 teratas tampil; ekspor untuk semua)' : '')
+  }
+  ;['#q', '#fs', '#fv', '#d1', '#d2'].forEach((x) => ($(x).oninput = f))
+  $('#dr0').onclick = () => { $('#d1').value = ''; $('#d2').value = ''; f() }
+  f()
+  bx(() => FL, () => 'pengiriman' + ($('#d1').value || $('#d2').value ? '-' + ($('#d1').value || 'awal') + '-sd-' + ($('#d2').value || 'akhir') : '-semua'))
+}
+
+V.cr = () => `<div class="c"><div class="tools"><input id="cq" placeholder="No Resi / AWB / STT / No Eksternal" style="min-width:260px"><button class="btn" id="cb">Cek</button></div><div id="cx"><p style="color:var(--mu)">Contoh: ${S.D[0] ? e(S.D[0].awb) : ''}</p></div></div>`
+I.cr = () => {
+  const f = () => {
+    const q = $('#cq').value.trim().toUpperCase(), d = S.D.find((x) => x.awb.toUpperCase() === q || (x.ext && x.ext.toUpperCase() === q)), vm = VM[d?.vendor] || STD
+    $('#cx').innerHTML = !q ? '' : !d ? `<div class="note" style="background:var(--erb);color:var(--er)">Resi ${e(q)} tidak ditemukan pada akun ini.</div>`
+      : `<div class="tw"><table>${TH()}${rows([d])}</table></div><small style="color:var(--mu)">Klik baris untuk jejak lengkap dan POD.</small><h3 style="margin-top:14px">Format laporan ${e(d.vendor)}</h3><div class="tw"><table><tr>${vm.map((c) => `<th>${c}</th>`).join('')}</tr><tr>${[d.awb, fd(d.date), d.dst, d.w + ' kg', rp(d.cost), ST[d.st]].map((v) => `<td>${e(v)}</td>`).join('')}</tr></table></div>${mapSvg(d)}`
+  }
+  $('#cb').onclick = f
+  $('#cq').onkeydown = (ev) => { if (ev.key === 'Enter') f() }
+}
+
+V.pt = () => `<div class="note">Peta skematis rute asal ke tujuan. Posisi paket mengikuti status terakhir.</div><div class="c"><div class="tools"><select id="ps">${S.D.slice(0, 2000).map((d) => `<option value="${e(d.awb)}">${e(d.awb)} → ${e(d.dst)} (${ST[d.st]})</option>`).join('')}</select></div><div id="pm"></div></div>`
+I.pt = () => { const f = () => { const d = S.D.find((x) => x.awb === $('#ps').value); $('#pm').innerHTML = d ? mapSvg(d) + `<p><b>${e(d.awb)}</b> · ${e(d.vendor)} · <span class="b ${bd(d.st)}">${ST[d.st]}</span></p>` : 'Belum ada kiriman' }; $('#ps').onchange = f; f() }
+
+V.tp = () => {
+  const sp = {}
+  S.D.forEach((d) => (sp[d.dst] = (sp[d.dst] || 0) + d.cost))
+  return `<div class="g k2"><div class="c"><h3>Top destinasi</h3>${bars(cnt('dst'))}</div><div class="c"><h3>Top layanan</h3>${bars(cnt('svc'))}</div><div class="c"><h3>Top vendor</h3>${bars(cnt('vendor'))}</div><div class="c"><h3>Top biaya per destinasi (Rp juta)</h3>${bars(Object.entries(sp).map((x) => [x[0], +(x[1] / 1e6).toFixed(2)]).sort((a, b) => b[1] - a[1]))}</div><div class="c"><h3>Top penerima</h3>${bars(cnt('rcv'), 5)}</div><div class="c"><h3>Top jenis kendala</h3>${bars(cnt('x', (d) => d.issue || 'zz').filter((x) => x[0] !== 'zz'), 4)}</div>${S.U.role === 'm' ? X.tp() : ''}</div>`
+}
+
+const scopeTK = () => { const cs = new Set(S.D.map((d) => d.cl)); const ids = S.U.cl ? [S.U.cl] : S.U.cls; return S.TK.filter((t) => ids.includes(t.client_id) || cs.has(t.client_id)) }
+V.kd = () => {
+  const TK = scopeTK(), openFor = new Set(TK.filter((t) => t.status !== 'Selesai').map((t) => t.awb))
+  return `<div class="g k2"><div class="c"><h3>Kiriman bermasalah</h3><div class="tw"><table><tr><th>Resi</th><th>Kendala</th><th>Vendor</th><th>Tujuan</th><th></th></tr>${S.D.filter((d) => d.issue).map((d) => `<tr><td><b>${e(d.awb)}</b></td><td><span class="b er">${e(d.issue)}</span></td><td>${e(d.vendor)}</td><td>${e(d.dst)}</td><td>${openFor.has(d.awb) ? '<span class="b wa">Tiket dibuat</span>' : `<button class="btn s" data-k="${e(d.awb)}">Buat tiket</button>`}</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mu)">Tidak ada kiriman bermasalah.</td></tr>'}</table></div></div>
+<div class="c"><h3>Tiket komplain</h3><div class="tw"><table><tr><th>Tiket</th>${sk() ? '<th>Klien</th>' : ''}<th>Resi</th><th>Masalah</th><th>Status</th></tr>${TK.map((t) => `<tr class="r" data-t="${e(t.id)}"><td><b>${tkNo(t)}</b></td>${sk() ? `<td>${e(cn(t.client_id))}</td>` : ''}<td>${e(t.awb || '–')}</td><td>${e(t.subject)}</td><td><span class="b ${tkb(t.status)}">${e(t.status)}</span></td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mu)">Belum ada tiket.</td></tr>'}</table></div></div></div>`
+}
+
+const BOOK = ['Nama Penerima', 'Alamat', 'Kota', 'Telepon', 'Berat', 'Layanan', 'Isi Barang']
+const bookClient = () => S.U.cl || (S.U.cls.length === 1 ? S.U.cls[0] : null)
+V.up = () => `<div class="note">Unggah Excel kiriman Anda. Data divalidasi lalu dikirim ke TANLOGS untuk dibuatkan resi/AWB/STT.</div><div class="c"><div class="tools"><button class="btn s" id="tpl">⬇ Unduh template</button></div><div class="drop"><input type="file" id="uf" accept=".xlsx"><p>Kolom wajib: Nama Penerima, Alamat, Kota, Telepon, Berat, Layanan, Isi Barang</p></div><div id="ur" style="margin-top:14px"></div></div>
+<div class="c" style="margin-top:14px"><h3>Booking terkirim</h3><div class="tw"><table><tr><th>Tanggal</th>${sk() ? '<th>Klien</th>' : ''}<th>Penerima</th><th>Kota</th><th>Berat</th><th>Status</th><th>Resi</th></tr>${S.BK.filter((b) => (S.U.cl ? b.client_id === S.U.cl : true)).slice(0, 100).map((b) => `<tr><td>${fd(b.created_at)}</td>${sk() ? `<td>${e(cn(b.client_id))}</td>` : ''}<td>${e(b.receiver_name)}</td><td>${e(b.city)}</td><td>${e(b.weight_kg)} kg</td><td><span class="b ${b.status === 'Diproses' ? 'ok' : b.status === 'Dibatalkan' ? 'er' : 'wa'}">${e(b.status)}</span></td><td>${e(b.awb || '–')}</td></tr>`).join('') || '<tr><td colspan="7" style="color:var(--mu)">Belum ada booking.</td></tr>'}</table></div></div>`
+I.up = () => {
+  $('#tpl').onclick = () => writeExcelFile([BOOK, ['Budi', 'Jl. Contoh No 1', 'Bandung', '08123456789', 2, 'REG', 'Pakaian']]).toFile('template-booking-tanlogs.xlsx').catch(() => tst('Unduhan gagal'))
+  $('#uf').onchange = async (ev) => {
+    const f = ev.target.files[0]
+    if (!f) return
+    if (f.size > 5 * 1024 * 1024) return ($('#ur').innerHTML = '<p class="err">File terlalu besar (maks 5 MB).</p>')
+    let raw
+    try { raw = await readSheet(f) } catch { return ($('#ur').innerHTML = '<p class="err">File tidak bisa dibaca. Pakai template .xlsx.</p>') }
+    const h = (raw[0] || []).map((x) => String(x ?? '').trim())
+    const j = raw.slice(1).filter((r) => r.some((v) => v !== null && v !== '')).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] ?? ''])))
+    const ev_ = (r) => BOOK.filter((c) => r[c] === undefined || String(r[c]).trim() === '' || (c === 'Berat' && !(Number(String(r[c]).replace(',', '.')) > 0)))
+    const bad = j.filter((r) => ev_(r).length).length, cl = bookClient()
+    $('#ur').innerHTML = `<p><span class="b ok">${j.length - bad} valid</span> <span class="b er">${bad} perlu diperbaiki</span></p><div class="tw"><table><tr><th>#</th>${BOOK.map((c) => `<th>${c}</th>`).join('')}<th>Validasi</th></tr>${j.slice(0, 10).map((r, i) => { const m = ev_(r); return `<tr><td>${i + 1}</td>${BOOK.map((c) => `<td>${e(r[c] ?? '')}</td>`).join('')}<td>${m.length ? `<span class="b er">Kurang: ${m.join(', ')}</span>` : '<span class="b ok">OK</span>'}</td></tr>` }).join('')}</table></div>${cl ? '' : '<div class="note">Pilih satu klien di pojok kanan atas sebelum mengirim booking.</div>'}<p><button class="btn" id="snd" ${bad || !cl || !j.length || j.length > 1000 ? 'disabled' : ''}>Kirim ke TANLOGS untuk dibuatkan resi</button></p>`
+    const s = $('#snd')
+    if (s) s.onclick = async () => {
+      s.disabled = true; s.textContent = 'Mengirim...'
+      const out = j.map((r) => ({ client_id: cl, receiver_name: String(r['Nama Penerima']).trim().slice(0, 300), address: String(r.Alamat).trim().slice(0, 300), city: String(r.Kota).trim().slice(0, 300), phone: String(r.Telepon).trim().slice(0, 50), weight_kg: Number(String(r.Berat).replace(',', '.')), service: String(r.Layanan ?? '').trim().slice(0, 100) || null, contents: String(r['Isi Barang'] ?? '').trim().slice(0, 300) || null }))
+      const { data, error } = await S.sb.from('bookings').insert(out).select()
+      if (error) { s.disabled = false; s.textContent = 'Kirim ke TANLOGS untuk dibuatkan resi'; return tst('Gagal mengirim booking: ' + error.message) }
+      S.BK.unshift(...data)
+      go('up')
+      $('#ur').innerHTML = `<div class="note">✅ ${data.length} baris terkirim. Tim TANLOGS akan memproses booking resi/AWB/STT.</div>`
+    }
+  }
+}
+
+V.tg = () => { const ms = months(), cm = today().slice(0, 7); return `<div class="tools"><select id="pr">${ms.map((m, i) => `<option value="${m}"${i === 0 ? ' selected' : ''}>${m === cm ? 'Periode berjalan ' : 'Periode '}${ymRange(m)}</option>`).join('')}</select><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button></div><div id="tgr"></div>` }
+I.tg = () => {
+  const f = () => {
+    const m = $('#pr').value, l = S.D.filter((d) => ymOf(d.date) === m), o = l.reduce((a, d) => a + d.cp, 0), ins = l.reduce((a, d) => a + d.insf, 0), ni = l.filter((d) => d.ins).length
+    const pp = l.reduce((a, d) => a + (d.cp + d.insf) * scr(d.cl), 0), tot = o + ins + pp
+    FL = l
+    $('#tgr').innerHTML = `<div class="g k4"><div class="c kpi"><small>Jumlah kiriman</small><div>${l.length}</div></div><div class="c kpi"><small>Ongkos kirim</small><div style="font-size:20px">${rp(o)}</div></div><div class="c kpi"><small>Premi asuransi (${ni} kiriman)</small><div style="font-size:20px">${rp(ins)}</div></div><div class="c kpi"><small>Service charge 1,1%</small><div style="font-size:20px">${pp ? rp(pp) : 'Tidak dikenakan'}</div></div><div class="c kpi"><small>Total tagihan berjalan</small><div style="font-size:20px;color:var(--pr)">${rp(tot)}</div></div></div>
+<div class="c" style="margin-top:14px"><h3>Rekap per vendor</h3><div class="tw"><table><tr><th>Vendor</th><th>Kiriman</th><th>Ongkos kirim</th></tr>${VN.concat([...new Set(l.map((d) => d.vendor))].filter((v) => !VN.includes(v))).map((v) => { const x = l.filter((d) => d.vendor === v); return `<tr><td>${e(v)}</td><td>${x.length}</td><td>${rp(x.reduce((a, d) => a + d.cp, 0))}</td></tr>` }).join('')}</table></div></div><div id="ivx"></div>`
+    ivx(m)
+  }
+  $('#pr').onchange = f
+  bx(() => FL, () => 'tagihan-' + $('#pr').value)
+  f()
+}
+const ivx = (m) => {
+  const el = $('#ivx')
+  if (!el || S.U.role === 'm') return
+  const cl = bookClient()
+  if (!cl) return (el.innerHTML = '<div class="note" style="margin-top:14px">Pilih satu klien di pojok kanan atas untuk menyetujui tagihan dan menerbitkan invoice.</div>')
+  const inv = S.INV.find((x) => x.cl === cl && x.ym === m && x.st !== 'Dibatalkan'), cm = today().slice(0, 7)
+  el.innerHTML = '<div class="c" style="margin-top:14px"><h3>Konfirmasi tagihan</h3>' + (
+    inv && inv.st === 'Menunggu Persetujuan'
+      ? `<p>Total tagihan ${ymLabel(m)}: <b>${rp(inv.tot)}</b> (${mo2(cl, m).length} kiriman${inv.sc ? ', termasuk service charge 1,1%' : ''}). Cut off: ${pj(cl) ? 'PROJECT (invoice terbit setelah barang terkirim, hanya kiriman Delivered)' : 'BULANAN (akhir bulan)'} · TOP ${(S.CL.find((c) => c.id === cl) || {}).top || 14} hari kalender sejak invoice terbit. Jika angka sudah sesuai, terbitkan invoice.</p><button class="btn" data-cf="${e(inv.id)}">✔ Setuju & Terbitkan Invoice</button>`
+      : inv ? `<p>Invoice <b>${e(inv.no)}</b> sudah diterbitkan · <span class="b ${stb(inv.st)}">${e(inv.st)}</span></p>`
+        : m >= cm && !pj(cl) ? `<p>Periode masih berjalan (cut off akhir ${ymLabel(m)}). Tombol terbit invoice aktif setelah periode berakhir dan rekap dikirim TANLOGS.</p><button class="btn" disabled>Setuju & Terbitkan Invoice</button>`
+          : '<p>Rekap periode ini sedang disiapkan TANLOGS. Tombol persetujuan muncul di sini setelah rekap dikirim.</p><button class="btn" disabled>Setuju & Terbitkan Invoice</button>') + '</div>'
+}
+
+const scopeINV = () => { const ids = S.U.cl ? [S.U.cl] : S.U.role === 'm' ? null : S.U.cls; return ids ? S.INV.filter((x) => ids.includes(x.cl)) : S.INV }
+V.iv = () => {
+  const m = S.U.role === 'm', L = scopeINV(), sm = (...st) => L.filter((x) => st.includes(x.st)).reduce((a, x) => a + x.tot, 0)
+  return `<div class="g k4"><div class="c kpi"><small>Lunas</small><div style="font-size:20px;color:var(--ok)">${rp(sm('Lunas'))}</div></div><div class="c kpi"><small>Menunggu pembayaran</small><div style="font-size:20px;color:var(--wa)">${rp(sm('Menunggu Pembayaran', 'Menunggu Verifikasi'))}</div></div><div class="c kpi"><small>Jatuh tempo</small><div style="font-size:20px;color:var(--er)">${rp(sm('Jatuh Tempo'))}</div></div></div>` +
+    (m ? X.ivTop() : '<div class="note" style="margin-top:14px">Invoice diterbitkan dari menu Tagihan setelah Anda menyetujui rekap periode. Klik baris invoice untuk mengunduh PDF atau mengunggah bukti bayar. Status pembayaran (termasuk Lunas) diperbarui oleh tim TANLOGS.</div>') +
+    `<div class="c" style="margin-top:14px"><h3>Riwayat invoice dan status pembayaran</h3><div class="tw"><table><tr><th>No Invoice</th>${sk() ? '<th>Klien</th>' : ''}<th>Periode</th><th>Total</th><th>Diterbitkan oleh</th><th>Status pembayaran</th></tr>${L.map((x) => `<tr class="r" data-i="${e(x.id)}"><td><b>${e(x.no)}</b></td>${sk() ? `<td>${e(cn(x.cl))}</td>` : ''}<td>${prd(x)}</td><td>${rp(x.tot)}</td><td>${x.by}</td><td>${m && X.ivStatusCell ? X.ivStatusCell(x) : `<span class="b ${stb(x.st)}">${e(x.st)}</span>`}</td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--mu)">Belum ada invoice.</td></tr>'}</table></div></div>`
+}
+I.iv = () => { if (S.U.role === 'm') X.ivInit() }
+
+// ---------- laci detail ------------------------------------------------------------------------
+const drawer = (html) => { const dr = $('#dr'); dr.innerHTML = '<button class="x">×</button>' + html; dr.classList.add('o') }
+
+async function openShip(d) {
+  drawer(`<h3>${e(d.awb)}</h3><p>${e(d.vendor)} · ${e(d.svc)} · ${d.w} kg<br>Tujuan: ${e(d.dst)} · Penerima: ${e(d.rcv || '–')}${sk() ? `<br>Klien: ${e(cn(d.cl))}` : ''}${d.ext ? `<br>No Eksternal: ${e(d.ext)}` : ''}${d.pod ? `<br>Bukti POD: <a href="${e(d.pod)}" target="_blank" rel="noopener">Lihat foto POD</a>` : ''}</p>${d.ins ? `<p><span class="b in">🛡 Asuransi aktif</span> Nilai barang ${rp(d.nv)} · Premi ${rp(d.insf || d.nv * INS)}</p>` : '<p style="color:var(--mu)">Tanpa asuransi</p>'}${d.issue ? `<p><span class="b er">${e(d.issue)}</span></p>` : ''}<ul class="tl" id="tl">${ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')}</ul>${mapSvg(d)}${d.st === 5 ? `<div class="note">📸 POD diterima oleh ${e(d.rcv || 'penerima')}.${d.pod ? ' Foto dan tanda tangan tersedia.' : ''}</div>` : ''}<h3 style="margin-top:14px">Laporkan kendala</h3><textarea id="dk" placeholder="Jelaskan kendala resi ini"></textarea><button class="btn s" id="dkb" style="margin-top:6px">Buat tiket</button>`)
+  $('#dkb').onclick = async () => { const t = $('#dk').value.trim(); if (!t) return tst('Isi penjelasan kendala dulu'); await newTicket(d, t.slice(0, 120), t) }
+  const { data: ev } = await S.sb.from('shipment_events').select('at,status,location,note').eq('awb', d.awb).order('at')
+  if (!ev?.length || !$('#tl')) return
+  const first = {}
+  ev.forEach((x) => { if (x.status != null && !(x.status in first)) first[x.status] = x })
+  $('#tl').innerHTML = ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${first[i] ? new Date(first[i].at).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) + (first[i].location ? ' · ' + e(first[i].location) : '') : i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')
+}
+
+async function newTicket(d, subject, body) {
+  const { data: t, error } = await S.sb.from('tickets').insert({ client_id: d.cl, awb: d.awb, subject }).select().single()
+  if (error) return tst('Gagal membuat tiket: ' + error.message)
+  if (body) await S.sb.from('ticket_messages').insert({ ticket_id: t.id, body })
+  S.TK.unshift(t)
+  tst('Tiket ' + tkNo(t) + ' dibuat')
+  go('kd')
+}
+
+async function openTicket(id) {
+  const t = S.TK.find((x) => x.id === id)
+  if (!t) return
+  const { data: msgs } = await S.sb.from('ticket_messages').select('*').eq('ticket_id', id).order('created_at')
+  const s = t.status, mine = (m) => m.author === S.me.id
+  drawer(`<h3>${tkNo(t)}</h3><p>${sk() ? e(cn(t.client_id)) + '<br>' : ''}Resi ${e(t.awb || '–')} · ${e(t.subject)}</p><ul class="tl"><li class="d">Tiket dibuat<small>${new Date(t.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</small></li><li class="${s !== 'Baru' ? 'd' : ''}">Diproses / diteruskan ke vendor<small>${s !== 'Baru' ? 'Sudah' : 'Menunggu'}</small></li><li class="${s === 'Selesai' ? 'd' : ''}">Selesai<small>${s === 'Selesai' ? 'Sudah' : 'Belum'}</small></li></ul>
+    <h3>Percakapan</h3>${(msgs ?? []).map((m) => `<div class="c" style="margin:8px 0;padding:10px"><small style="color:var(--mu)">${mine(m) ? 'Anda' : S.U.role === 'm' ? 'Klien' : 'TANLOGS'} · ${new Date(m.created_at).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</small><br>${e(m.body)}</div>`).join('') || '<p style="color:var(--mu)">Belum ada pesan.</p>'}
+    ${S.U.role === 'm' && X.tkAdmin ? X.tkAdmin(t) : ''}${s !== 'Selesai' || S.U.role === 'm' ? '<textarea id="tmb" placeholder="Tulis balasan"></textarea><button class="btn" id="tms" style="margin-top:6px">Kirim</button>' : ''}`)
+  const b = $('#tms')
+  if (b) b.onclick = async () => {
+    const body = $('#tmb').value.trim(), ns = $('#tkst')?.value
+    if (body) { const r = await S.sb.from('ticket_messages').insert({ ticket_id: id, body }); if (r.error) return tst('Gagal mengirim: ' + r.error.message) }
+    if (ns && ns !== t.status) { const r = await S.sb.from('tickets').update({ status: ns }).eq('id', id); if (r.error) return tst('Gagal mengubah status'); t.status = ns }
+    if (cur === 'kd') go('kd')
+    openTicket(id)
+  }
+}
+
+async function openInvoice(id) {
+  const v = S.INV.find((x) => x.id === id)
+  if (!v) return
+  const pays = S.PAY.filter((p) => p.invoice_id === id)
+  const hist = [{ t: v.created, s: v.by === 'Master' && !v.approved ? 'Invoice diterbitkan oleh TANLOGS' : 'Rekap dikirim TANLOGS' }]
+  if (v.approved) hist.push({ t: v.approved, s: 'Klien menyetujui tagihan dan menerbitkan invoice' })
+  pays.forEach((p) => { hist.push({ t: p.submitted_at, s: 'Bukti bayar dikirim (' + rp(p.amount) + ')' }); if (p.verified_at) hist.push({ t: p.verified_at, s: p.status === 'Diterima' ? 'Pembayaran diterima · Lunas' : 'Bukti bayar ditolak' + (p.note ? ': ' + p.note : '') }) })
+  hist.sort((a, b) => String(a.t).localeCompare(String(b.t)))
+  const canPay = S.U.role !== 'm' && ['Menunggu Pembayaran', 'Jatuh Tempo'].includes(v.st)
+  drawer(`<h3>${e(v.no)}</h3><p>${e(cn(v.cl))}<br>Periode ${prd(v)} · Total <b>${rp(v.tot)}</b><br>Service charge 1,1%: ${v.sc ? 'dikenakan' : 'tidak dikenakan'}${v.due ? '<br>Jatuh tempo: ' + fd(v.due) : ''}<br><span class="b ${stb(v.st)}">${e(v.st)}</span></p>
+    ${v.pdf ? '<p><button class="btn s" id="ivpdf">⬇ Unduh PDF invoice</button></p>' : '<div class="note">Dokumen PDF invoice belum diunggah TANLOGS.</div>'}
+    ${canPay ? '<p><button class="btn" id="ivpay">Unggah bukti bayar</button><input type="file" id="ivpf" accept="image/*,.pdf" hidden></p>' : ''}
+    <h3>Riwayat status</h3><ul class="tl">${hist.map((h) => `<li class="d"><b>${e(h.s)}</b><small>${h.t ? new Date(h.t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</small></li>`).join('')}</ul>`)
+  const pdf = $('#ivpdf')
+  if (pdf) pdf.onclick = async () => { const { data, error } = await S.sb.storage.from('invoices').createSignedUrl(v.pdf, 300); if (error) return tst('File invoice tidak tersedia'); window.open(data.signedUrl, '_blank', 'noopener') }
+  const pay = $('#ivpay')
+  if (pay) {
+    pay.onclick = () => $('#ivpf').click()
+    $('#ivpf').onchange = async (ev) => {
+      const f = ev.target.files[0]
+      if (!f) return
+      if (f.size > 5 * 1024 * 1024) return tst('File terlalu besar (maks 5 MB)')
+      const ext = (f.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5)
+      const path = `${v.cl}/${v.no}-${Date.now()}.${ext}`
+      const up = await S.sb.storage.from('payment-proofs').upload(path, f, { contentType: f.type, upsert: false })
+      if (up.error) return tst('Upload bukti gagal')
+      const { data, error } = await S.sb.from('payments').insert({ invoice_id: v.id, client_id: v.cl, amount: v.tot, proof_path: path }).select().single()
+      if (error) return tst('Bukti terunggah, tetapi gagal dicatat. Hubungi TANLOGS.')
+      S.PAY.unshift(data)
+      v.st = 'Menunggu Verifikasi'
+      tst('Bukti bayar terkirim. Menunggu verifikasi TANLOGS.')
+      go('iv'); openInvoice(id)
+    }
+  }
+}
+
+document.addEventListener('click', async (ev) => {
+  if (!S.U) return
+  if (ev.target.closest('[data-stop]')) return
+  if (ev.target.closest('.x')) return $('#dr').classList.remove('o')
+  const cf = ev.target.closest('[data-cf]')
+  if (cf) {
+    cf.disabled = true
+    const { error } = await S.sb.rpc('approve_invoice', { p_invoice: cf.dataset.cf })
+    if (error) { cf.disabled = false; return tst('Gagal menyetujui: ' + error.message) }
+    const v = S.INV.find((x) => x.id === cf.dataset.cf); v.st = 'Menunggu Pembayaran'; v.by = 'Klien'; v.approved = new Date().toISOString()
+    tst('Invoice ' + v.no + ' diterbitkan')
+    return again()
+  }
+  const k = ev.target.closest('[data-k]')
+  if (k) { const d = S.D.find((x) => x.awb === k.dataset.k); k.disabled = true; return newTicket(d, d.issue, null) }
+  const r = ev.target.closest('tr.r')
+  if (!r || ev.target.closest('select,input,button')) return
+  if (r.dataset.i) return openInvoice(r.dataset.i)
+  if (r.dataset.t) return openTicket(r.dataset.t)
+  const d = S.D.find((x) => x.awb === r.dataset.a)
+  if (d) openShip(d)
+})
+
+// ---------- mulai -------------------------------------------------------------------------
+export const scope = (id) => { S.D = id ? S.ALL.filter((d) => [].concat(id).includes(d.cl)) : S.ALL }
+export function startUI(U, nama) {
+  S.U = U
+  scope(U.role === 'm' ? '' : U.cls)
+  $('#un').textContent = nama
+  $('#ul').textContent = U.role === 'm' ? '👁 Akses semua klien' : '🔒 Data khusus akun Anda'
+  const s = $('#sc'), many = U.role === 'm' || U.cls.length > 1
+  s.hidden = !many
+  if (many) s.innerHTML = '<option value="">Semua klien</option>' + S.CL.filter((c) => U.role === 'm' || U.cls.includes(c.id)).map((c) => `<option value="${e(c.id)}">${e(c.nama)}</option>`).join('')
+  s.onchange = () => { U.cl = s.value || null; scope(s.value || (U.role === 'm' ? '' : U.cls)); again() }
+  U.cl = U.cls.length === 1 ? U.cls[0] : null
+  mn()
+  go(cur && (tabs.some((t) => t[0] === cur) || X.tabs.some((t) => t[0] === cur)) ? cur : 'rs')
+}
+export function stopUI() { S.U = null; S.D = []; $('#m').innerHTML = ''; $('#nav').innerHTML = ''; $('#dr').classList.remove('o'); cur = 'rs' }

@@ -41,3 +41,4 @@ input,select{font:inherit;padding:8px 10px;border:1px solid var(--bd);border-rad
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 textarea{font:inherit;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);width:100%;min-height:70px}
 .link{background:none;border:0;color:var(--pr);cursor:pointer;font:inherit;padding:0}
+.mu{color:var(--mu)}

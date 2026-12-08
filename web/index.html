@@ -4,48 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <title>TANLOGS Portal Klien</title>
+  <title>TANLOGS – Dashboard Klien</title>
 </head>
 <body>
-  <div id="lg">
-    <div class="c" style="width:min(380px,92%)">
-      <div class="logo">TANLOGS</div>
-      <p class="muted" id="lg-title">Masuk ke portal klien</p>
+  <header><div class="logo">TANLOGS</div><span style="color:var(--mu)">Portal Pengiriman Klien</span>
+    <div class="cl"><select id="sc" hidden style="margin-bottom:4px"></select><b id="un"></b><span class="lock" id="ul"></span> <button class="btn s" id="lo" style="padding:3px 10px;margin-left:6px">Keluar</button></div></header>
+  <nav id="nav"></nav><main id="m"></main><aside id="dr"></aside>
 
-      <form id="f-login">
-        <input id="lg-email" type="email" autocomplete="username" placeholder="Email" required>
-        <input id="lg-pass" type="password" autocomplete="current-password" placeholder="Password" required>
-        <div class="err" id="lg-err"></div>
-        <button class="btn" style="width:100%">Masuk</button>
-        <p><button type="button" class="link" id="go-forgot">Lupa password?</button></p>
-      </form>
-
-      <form id="f-forgot" class="hidden">
-        <input id="fg-email" type="email" autocomplete="username" placeholder="Email terdaftar" required>
-        <div class="ok-msg" id="fg-msg"></div>
-        <button class="btn" style="width:100%">Kirim link reset</button>
-        <p><button type="button" class="link" id="go-login">Kembali ke login</button></p>
-      </form>
-
-      <form id="f-newpass" class="hidden">
-        <p class="muted">Buat password baru (minimal 10 karakter).</p>
-        <input id="np-1" type="password" autocomplete="new-password" placeholder="Password baru" minlength="10" required>
-        <input id="np-2" type="password" autocomplete="new-password" placeholder="Ulangi password baru" minlength="10" required>
-        <div class="err" id="np-err"></div>
-        <button class="btn" style="width:100%">Simpan password</button>
-      </form>
-    </div>
-  </div>
-
-  <header class="hidden" id="hd">
+  <div id="lg"><div class="c" style="width:min(360px,92%)">
     <div class="logo">TANLOGS</div>
-    <select id="client-pick" class="hidden" aria-label="Pilih klien"></select>
-    <div class="cl"><b id="who"></b><span class="lock">Data khusus akun Anda</span></div>
-    <button class="btn s" id="logout">Keluar</button>
-  </header>
-  <nav id="nav" class="hidden"></nav>
-  <main id="m"></main>
-  <aside id="dr"></aside>
+    <p style="color:var(--mu)" id="lg-title">Masuk ke portal klien</p>
+    <form id="f-login">
+      <input id="lu" type="email" autocomplete="username" placeholder="Email" required>
+      <input id="lp" type="password" autocomplete="current-password" placeholder="Password" required>
+      <button class="btn" style="width:100%;margin-top:6px">Masuk</button>
+      <p id="le" style="color:var(--er);min-height:20px"></p>
+      <small style="color:var(--mu)">Akun dibuat oleh TANLOGS lewat undangan email. <button type="button" class="link" id="go-forgot">Lupa password?</button></small>
+    </form>
+    <form id="f-forgot" class="hidden">
+      <input id="fg-email" type="email" autocomplete="username" placeholder="Email terdaftar" required>
+      <button class="btn" style="width:100%;margin-top:6px">Kirim link reset</button>
+      <p class="ok-msg" id="fg-msg"></p>
+      <button type="button" class="link" id="go-login">Kembali ke login</button>
+    </form>
+    <form id="f-newpass" class="hidden">
+      <p style="color:var(--mu)">Buat password baru (minimal 10 karakter).</p>
+      <input id="np-1" type="password" autocomplete="new-password" placeholder="Password baru" minlength="10" required>
+      <input id="np-2" type="password" autocomplete="new-password" placeholder="Ulangi password baru" minlength="10" required>
+      <button class="btn" style="width:100%;margin-top:6px">Simpan password</button>
+      <p id="np-err" style="color:var(--er);min-height:20px"></p>
+    </form>
+  </div></div>
 
   <script type="module" src="/src/main.js"></script>
 </body>
