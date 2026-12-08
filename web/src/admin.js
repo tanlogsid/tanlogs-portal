@@ -50,10 +50,18 @@ const cname = (id) => S.clients.find((c) => c.id === id)?.name ?? id
 
 // ---------- login + 2FA ------------------------------------------------------
 let factorId = null
+const busy = (on) => { const b = $('#f-login button'); b.disabled = on; b.textContent = on ? 'Memproses...' : 'Masuk' }
 $('#f-login').onsubmit = async (e) => {
   e.preventDefault()
   $('#lg-err').textContent = ''
-  const { error } = await sb.auth.signInWithPassword({ email: $('#lg-email').value.trim(), password: $('#lg-pass').value })
+  busy(true)
+  const t = setTimeout(() => { busy(false); $('#lg-err').textContent = 'Tidak ada jawaban dari server. Tutup tab portal lain, lalu muat ulang halaman ini.' }, 20000)
+  let error
+  try {
+    ;({ error } = await sb.auth.signInWithPassword({ email: $('#lg-email').value.trim(), password: $('#lg-pass').value }))
+  } catch (err) { error = err }
+  clearTimeout(t)
+  busy(false)
   $('#lg-pass').value = ''
   if (error) {
     const why = { invalid_credentials: 'Email atau password salah.', email_not_confirmed: 'Email akun belum dikonfirmasi di Supabase.',
@@ -93,15 +101,21 @@ function stop() {
   show($('#f-mfa'), false)
 }
 
-// Hanya satu proses pengecekan login yang berjalan pada satu waktu.
-let gating = null
+// Pengecekan login terbaru selalu menang; pengecekan lama berhenti sendiri.
+let gateSeq = 0
 const runGate = () => {
   if ($('#lg').classList.contains('hidden')) return // sudah di dalam aplikasi
-  gating ??= gate().finally(() => { gating = null })
+  const my = ++gateSeq
+  gate(() => my === gateSeq).catch((err) => {
+    if (my !== gateSeq) return
+    $('#lg-err').textContent = 'Gagal memeriksa akun: ' + (err?.message ?? err)
+    $('#mfa-err').textContent = 'Gagal: ' + (err?.message ?? err)
+  })
 }
 
-async function gate() {
+async function gate(current) {
   const { data: { session } } = await sb.auth.getSession()
+  if (!current()) return
   if (!session) return stop()
   const { data: prof, error: pErr } = await sb.from('profiles').select('*').maybeSingle()
   if (pErr || !prof || prof.role !== 'master' || !prof.active) {
@@ -110,11 +124,13 @@ async function gate() {
       : !prof.active ? 'Akun master dinonaktifkan.' : 'Akun ini bukan akun master.'
     return
   }
+  if (!current()) return
   S.me = prof
   const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel()
   if (aal?.currentLevel === 'aal2') return start()
 
   const { data: f } = await sb.auth.mfa.listFactors()
+  if (!current()) return
   const verified = (f?.totp ?? []).find((x) => x.status === 'verified')
   show($('#f-login'), false)
   show($('#f-mfa'), true)
@@ -131,6 +147,7 @@ async function gate() {
     await sb.auth.refreshSession()
     ;({ data: en, error } = await enroll())
   }
+  if (!current()) return
   if (error) return ($('#mfa-err').textContent = 'Gagal menyiapkan 2FA: ' + error.message + '. Keluar lalu login ulang.')
   factorId = en.id
   $('#mfa-qr').src = en.totp.qr_code
