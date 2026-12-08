@@ -92,10 +92,11 @@ function stop() {
 }
 
 async function gate() {
-  const { data: prof } = await sb.from('profiles').select('*').maybeSingle()
-  if (!prof || prof.role !== 'master' || !prof.active) {
+  const { data: prof, error: pErr } = await sb.from('profiles').select('*').maybeSingle()
+  if (pErr || !prof || prof.role !== 'master' || !prof.active) {
     await sb.auth.signOut()
-    $('#lg-err').textContent = 'Akun ini bukan akun master.'
+    $('#lg-err').textContent = pErr ? `Profil tidak bisa dibaca: ${pErr.message}` : !prof ? 'Profil master belum dibuat untuk akun ini.'
+      : !prof.active ? 'Akun master dinonaktifkan.' : 'Akun ini bukan akun master.'
     return
   }
   S.me = prof
