@@ -52,7 +52,11 @@ $('#f-login').onsubmit = async (e) => {
   $('#lg-err').textContent = ''
   const { error } = await sb.auth.signInWithPassword({ email: $('#lg-email').value.trim(), password: $('#lg-pass').value })
   $('#lg-pass').value = ''
-  if (error) $('#lg-err').textContent = 'Email atau password salah.'
+  if (error) {
+    const why = { invalid_credentials: 'Email atau password salah.', email_not_confirmed: 'Email akun belum dikonfirmasi di Supabase.',
+      user_banned: 'Akun diblokir.', over_request_rate_limit: 'Terlalu banyak percobaan. Tunggu beberapa menit.' }
+    $('#lg-err').textContent = why[error.code] ?? `Gagal masuk (${error.code || error.status || 'tidak diketahui'}): ${error.message}`
+  }
 }
 
 $('#f-mfa').onsubmit = async (e) => {
