@@ -34,11 +34,15 @@ jobs:
           # Ambil host, port, user, dan database dari URL; password dari secret
           # terpisah agar tidak ada masalah tanda kurung atau karakter khusus.
           eval "$(python3 - <<'PY'
-          import os, shlex, urllib.parse as u
-          p = u.urlsplit(os.environ["SUPABASE_DB_URL"].strip())
-          for k, v in {"PGHOST": p.hostname, "PGPORT": p.port or 5432,
-                       "PGUSER": u.unquote(p.username or ""), "PGDATABASE": (p.path or "/postgres")[1:] or "postgres"}.items():
-              print(f"export {k}={shlex.quote(str(v))}")
+          import os, re, shlex
+          # Diurai manual (bukan urlsplit) supaya tanda [ ] atau simbol di bagian password tidak mengganggu.
+          url = os.environ["SUPABASE_DB_URL"].strip()
+          m = re.match(r"^postgres(?:ql)?://([^:@/]+)(?::.*)?@([^@:/]+)(?::(\d+))?(?:/([^?]*))?", url)
+          if not m:
+              raise SystemExit("SUPABASE_DB_URL tidak dikenali")
+          user, host, port, db = m.groups()
+          for k, v in {"PGHOST": host, "PGPORT": port or "5432", "PGUSER": user, "PGDATABASE": db or "postgres"}.items():
+              print(f"export {k}={shlex.quote(v)}")
           PY
           )"
           echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
