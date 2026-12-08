@@ -16,7 +16,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          url="${SUPABASE_URL%/}"
+          url="${SUPABASE_URL%/}"; url="${url%/rest/v1}"
           code=$(curl -sS -o body.txt -w '%{http_code}' -X POST "$url/rest/v1/rpc/ping" \
             -H "apikey: $SUPABASE_ANON_KEY" -H "Content-Type: application/json" -d '{}')
           echo "HTTP $code"; cat body.txt; echo
