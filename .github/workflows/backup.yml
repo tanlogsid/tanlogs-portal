@@ -1,8 +1,10 @@
 # Backup harian database Supabase (pengganti backup bawaan paket Pro).
 # Hasil dump dienkripsi lalu disimpan sebagai artifact GitHub selama 30 hari.
 # Secrets yang dibutuhkan (diisi di GitHub > Settings > Secrets, BUKAN di chat):
-#   SUPABASE_DB_URL     : connection string "Session pooler" dari Supabase (dengan password database)
-#   BACKUP_PASSPHRASE   : kata sandi untuk mengenkripsi file backup
+#   SUPABASE_DB_URL      : connection string "Session pooler" dari Supabase
+#                          (bagian password boleh dibiarkan [YOUR-PASSWORD])
+#   SUPABASE_DB_PASSWORD : password database, persis seperti di Supabase
+#   BACKUP_PASSPHRASE    : kata sandi untuk mengenkripsi file backup
 name: backup
 on:
   schedule:
@@ -24,11 +26,23 @@ jobs:
       - name: Dump dan enkripsi
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
           set -euo pipefail
           f="tanlogs-$(date -u +%Y%m%d).dump"
-          /usr/lib/postgresql/17/bin/pg_dump "$SUPABASE_DB_URL" --format=custom \
+          # Ambil host, port, user, dan database dari URL; password dari secret
+          # terpisah agar tidak ada masalah tanda kurung atau karakter khusus.
+          eval "$(python3 - <<'PY'
+          import os, shlex, urllib.parse as u
+          p = u.urlsplit(os.environ["SUPABASE_DB_URL"].strip())
+          for k, v in {"PGHOST": p.hostname, "PGPORT": p.port or 5432,
+                       "PGUSER": u.unquote(p.username or ""), "PGDATABASE": (p.path or "/postgres")[1:] or "postgres"}.items():
+              print(f"export {k}={shlex.quote(str(v))}")
+          PY
+          )"
+          echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
+          /usr/lib/postgresql/17/bin/pg_dump --format=custom \
             --schema=public --schema=auth --schema=storage --no-owner --no-privileges -f "$f"
           gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
             --symmetric --cipher-algo AES256 -o "$f.gpg" "$f"

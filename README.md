@@ -77,7 +77,7 @@ privat sampai 2.000 menit per bulan) menutup kekurangannya:
 | `backup.yml` | Setiap hari 02:43 WIB | `pg_dump` terenkripsi AES-256, disimpan 30 hari sebagai artifact |
 
 Secrets di GitHub > Settings > Secrets and variables > Actions:
-`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_DB_URL`, `BACKUP_PASSPHRASE`.
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_DB_URL` (boleh tanpa password), `SUPABASE_DB_PASSWORD`, `BACKUP_PASSPHRASE`.
 Simpan `BACKUP_PASSPHRASE` juga di tempat aman lain; tanpa itu backup tidak bisa dibuka.
 
 Memulihkan backup: unduh artifact, lalu
