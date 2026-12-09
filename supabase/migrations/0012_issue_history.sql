@@ -34,20 +34,31 @@ grant usage, select on all sequences in schema public to authenticated, service_
 -- Pencatat otomatis pada shipments:
 --  - status menjadi Delivered (5) => kendala otomatis selesai (issue dikosongkan)
 --  - kendala baru / berubah => buka baris baru; kendala hilang => tutup baris yang terbuka
+-- BEFORE: paket terkirim (POD) => kendala otomatis dikosongkan.
+create or replace function public.clear_issue_on_pod() returns trigger
+language plpgsql as $$
+begin
+  if new.status = 5 and old.status is distinct from 5 and new.issue is not null then
+    new.issue := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists clear_issue_pod on public.shipments;
+create trigger clear_issue_pod before update on public.shipments
+  for each row execute function public.clear_issue_on_pod();
+
+-- AFTER: catat riwayat (baris resi sudah ada, jadi foreign key aman untuk resi baru).
 create or replace function public.track_shipment_issue() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare who text := coalesce(auth.jwt() ->> 'email', 'sistem');
 begin
-  if tg_op = 'UPDATE' and new.status = 5 and old.status is distinct from 5 and new.issue is not null then
-    new.issue := null;
-  end if;
   if tg_op = 'UPDATE' and old.issue is not null and new.issue is distinct from old.issue then
     update public.shipment_issues
        set resolved_at = now(), resolved_by_email = who,
            resolution = case when new.issue is null and new.status = 5 then 'Otomatis: paket terkirim (POD)'
                              when new.issue is null then 'Kendala ditutup'
                              else 'Diganti kendala baru: ' || new.issue end,
-           auto_resolved = (new.status = 5)
+           auto_resolved = (new.issue is null and new.status = 5)
      where awb = new.awb and resolved_at is null;
   end if;
   if new.issue is not null and (tg_op = 'INSERT' or new.issue is distinct from old.issue) then
@@ -57,10 +68,10 @@ begin
   if tg_op = 'UPDATE' and new.client_id is distinct from old.client_id then
     update public.shipment_issues set client_id = new.client_id where awb = new.awb;
   end if;
-  return new;
+  return null;
 end $$;
 drop trigger if exists track_issue on public.shipments;
-create trigger track_issue before insert or update on public.shipments
+create trigger track_issue after insert or update on public.shipments
   for each row execute function public.track_shipment_issue();
 
 -- Tandai selesai manual (master) dengan catatan; data kendala tetap tersimpan.
