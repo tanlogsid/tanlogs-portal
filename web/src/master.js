@@ -548,8 +548,8 @@ I.vd = () => {
       vMore(true)
       const tb = $('#vall tbody')
       if (tb) {
-        tb.onchange = (ev) => { const c = ev.target.closest('[data-ci]'); if (!c) return; const a = VRX.add[c.dataset.ci], pi = tb.querySelector(`[data-pi="${c.dataset.ci}"]`); a.client_id = c.value; c.closest('tr').style.background = c.value ? '' : '#fff3b0'; if (pi && !a.manual) { const q = priceFor(c.value, { ...a, dst: a.destination }); pi.value = q.price ?? ''; a.price = q.price; a.how = q.how; const ph = tb.querySelector(`[data-ph="${c.dataset.ci}"]`); if (ph) ph.textContent = q.how || '' } }
-        tb.oninput = (ev) => { const pi = ev.target.closest('[data-pi]'); if (pi) { const a = VRX.add[pi.dataset.pi]; a.price = pi.value === '' ? null : Math.round(Number(pi.value)); a.manual = pi.value !== '' } }
+        tb.onchange = (ev) => { const c = ev.target.closest('[data-ci]'); if (!c) return; const a = VRX.add[c.dataset.ci], pi = tb.querySelector(`[data-pi="${c.dataset.ci}"]`); a.client_id = c.value; c.closest('tr').style.background = c.value ? '' : '#fff3b0'; if (pi && !a.manual) { const q = priceFor(c.value, { ...a, dst: a.destination }); pi.value = q.price ?? ''; a.price = q.price; a.how = q.how; const ph = tb.querySelector(`[data-ph="${c.dataset.ci}"]`); if (ph) ph.textContent = q.how || '' } const pt = tb.querySelector(`[data-pt="${c.dataset.ci}"]`); if (pt) pt.textContent = vTot(a) }
+        tb.oninput = (ev) => { const pi = ev.target.closest('[data-pi]'); if (pi) { const a = VRX.add[pi.dataset.pi]; a.price = pi.value === '' ? null : Math.round(Number(pi.value)); a.manual = pi.value !== ''; const pt = tb.querySelector(`[data-pt="${pi.dataset.pi}"]`); if (pt) pt.textContent = vTot(a) } }
       }
       const only = $('#vonly')
       if (only) only.onchange = () => vMore(true)
@@ -636,14 +636,15 @@ function mergeRows(parsed) {
   return [...by.values()]
 }
 const clOpts = () => S.CL.map((c) => `<option value="${e(c.id)}">${e(c.nama)}</option>`).join('')
+const vTot = (a) => (a.price != null && a.price !== '' ? rp(Number(a.price) + (a.insf || 0) + (a.pkf || 0)) : '–')
 function vRow(x) {
   const { add } = VRX
   if (x.ai != null) {
     const a = add[x.ai], i = x.ai
-    return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${x.no}</td><td><b>${e(a.awb)}</b></td><td><select data-ci="${i}"><option value="">— pilih klien —</option>${VRX.opts}</select>${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : a.hint === 'excel' ? ' <small>(dari Excel)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"><br><small data-ph="${i}" style="color:var(--mu)">${e(a.how || '')}</small></td></tr>`
+    return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${x.no}</td><td><b>${e(a.awb)}</b></td><td><select data-ci="${i}"><option value="">— pilih klien —</option>${VRX.opts}</select>${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : a.hint === 'excel' ? ' <small>(dari Excel)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"><br><small data-ph="${i}" style="color:var(--mu)">${e(a.how || '')}</small></td><td><b data-pt="${i}">${vTot(a)}</b></td></tr>`
   }
   const u = x.u
-  return `<tr><td>${x.no}</td><td>${e(x.awb)}</td><td>${e(cn(x.cl))}</td><td>${e(x.shipper || '–')}</td><td>${u ? `Sudah ada · ${u.stCh ? `status → <span class="b ${bd(u.to)}">${ST[u.to]}</span>${u.issue ? ` <small>${e(u.issue)}</small>` : ''}` : ''}${u.extra.length ? ' ' + e(u.extra.join(', ')) : ''}` : 'Sudah ada · tidak berubah'}</td><td>${e(x.last)}</td><td colspan="6"></td></tr>`
+  return `<tr><td>${x.no}</td><td>${e(x.awb)}</td><td>${e(cn(x.cl))}</td><td>${e(x.shipper || '–')}</td><td>${u ? `Sudah ada · ${u.stCh ? `status → <span class="b ${bd(u.to)}">${ST[u.to]}</span>${u.issue ? ` <small>${e(u.issue)}</small>` : ''}` : ''}${u.extra.length ? ' ' + e(u.extra.join(', ')) : ''}` : 'Sudah ada · tidak berubah'}</td><td>${e(x.last)}</td><td colspan="7"></td></tr>`
 }
 // Tampilkan tabel bertahap (300 baris per klik) supaya file besar tetap ringan.
 function vMore(reset) {
@@ -729,7 +730,7 @@ function importPreview(j, kinds, pickCl) {
     <div class="tw"><table><tr><th>Klien</th><th>Resi</th></tr>${Object.entries(all.reduce((o, x) => { const c = x.ai != null ? add[x.ai].client_id : x.cl; o[c || ''] = (o[c || ''] || 0) + 1; return o }, {})).sort((p, q) => q[1] - p[1]).map(([c, n]) => `<tr${c ? '' : ' style="background:#fff3b0"'}><td>${c ? e(cn(c)) + ' · ' + e(c) : '<b>Belum ada klien</b>'}</td><td>${n}</td></tr>`).join('')}</table></div>
     <p style="color:var(--mu)">Baris <span style="background:#fff3b0;padding:0 6px">kuning</span> = klien belum diketahui: pilih kliennya di kolom Klien (atau tambahkan alias shipper di Master Klien supaya berikutnya otomatis). Resi kuning yang tidak dipilih kliennya dilewati saat simpan. Harga klien dihitung otomatis menurut aturan Master Klien (keterangan di bawah kolom harga); boleh diubah manual.</p>
     <p><button class="btn s" id="vxl">⬇ Unduh daftar resi & pemilik (Excel)</button> <label class="btn s" style="display:inline-block">⬆ Isi klien dari Excel daftar pemilik<input type="file" id="vown" accept=".xlsx" hidden></label> <span id="vownm" style="color:var(--mu)">${Object.keys(OWN).length ? Object.keys(OWN).length + ' resi dari Excel pemilik dipakai' : ''}</span> <label style="color:var(--mu)"><input type="checkbox" id="vonly"> Tampilkan hanya yang kuning / baru</label></p>
-    <div class="tw"><table id="vall"><thead><tr><th>#</th><th>Resi</th><th>Klien</th><th>Shipper di file</th><th>Keterangan</th><th>Status vendor</th><th>Tanggal</th><th>Tujuan</th><th>Biaya vendor</th><th>Asuransi</th><th>Packing kayu</th><th>Harga klien</th></tr></thead><tbody></tbody></table></div><p id="vmore"></p>
+    <div class="tw"><table id="vall"><thead><tr><th>#</th><th>Resi</th><th>Klien</th><th>Shipper di file</th><th>Keterangan</th><th>Status vendor</th><th>Tanggal</th><th>Tujuan</th><th>Biaya vendor</th><th>Asuransi</th><th>Packing kayu</th><th>Harga klien (rate)</th><th>Total ke klien</th></tr></thead><tbody></tbody></table></div><p id="vmore"></p>
     <p class="err" id="vs-err"></p><button class="btn" id="vsave" ${upd.length + add.length ? '' : 'disabled'}>Simpan ke database</button></div>`
 }
 async function saveVendor() {
@@ -989,7 +990,7 @@ X.shipAdmin = async (d, dr) => {
   box.style.margin = '14px 0'
   box.innerHTML = `<h3>Ubah klien pemilik resi</h3><p style="color:var(--mu);margin-top:0">Untuk resi yang salah posting. Tercatat di Audit Log.</p><div id="ow-inv" style="color:var(--mu)">Memeriksa invoice...</div>
     <div class="tools"><select id="ow-cl">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === d.cl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select>
-    <label style="color:var(--mu)">Harga klien Rp <input type="number" id="ow-pr" min="0" step="100" value="${d.cost}" style="width:120px"></label><button class="btn s" id="ow-calc" title="Hitung dari biaya vendor + markup klien baru">Hitung ulang</button><button class="btn" id="ow-go" disabled>Simpan perubahan</button></div><p id="ow-msg" style="color:var(--mu);margin:0"></p>`
+    <label style="color:var(--mu)">Harga klien Rp <input type="number" id="ow-pr" min="0" step="100" value="${d.cost}" style="width:120px"></label><span id="ow-tot" style="color:var(--mu)"></span><button class="btn s" id="ow-calc" title="Hitung dari biaya vendor + markup klien baru">Hitung ulang</button><button class="btn" id="ow-go" disabled>Simpan perubahan</button></div><p id="ow-msg" style="color:var(--mu);margin:0"></p>`
   const h3 = dr.querySelector('h3')
   h3.nextElementSibling.after(box)
   const { data: li } = await S.sb.from('invoice_lines').select('invoice_id, invoices(invoice_no,status)').eq('awb', d.awb)
@@ -998,7 +999,7 @@ X.shipAdmin = async (d, dr) => {
   const lock = pub.length > 0
   $('#ow-inv').innerHTML = lock ? `<span class="b er">Terkunci</span> Resi ini sudah ada di invoice terbit ${pub.map((x) => '<b>' + e(x.invoice_no) + '</b>').join(', ')}. Minta/buat revisi invoice atau batalkan invoice dulu, baru pindahkan klien.` : drf.length ? `<span class="b wa">Perhatian</span> Resi ini ada di draft ${drf.map((x) => e(x.invoice_no)).join(', ')}. Setelah dipindah, hapus draft itu lalu buat ulang.` : 'Resi belum masuk invoice, aman dipindahkan.'
   const sel = $('#ow-cl'), pr = $('#ow-pr'), go = $('#ow-go')
-  const chk = () => { go.disabled = lock || (sel.value === d.cl && Math.round(Number(pr.value)) === d.cost) || !(Number(pr.value) > 0) }
+  const chk = () => { const ex = (d.insf || 0) + (d.pkf || 0); $('#ow-tot').innerHTML = ex ? `+ asuransi/packing ${rp(ex)} = <b>total ke klien ${rp((Number(pr.value) || 0) + ex)}</b>` : ''; go.disabled = lock || (sel.value === d.cl && Math.round(Number(pr.value)) === d.cost) || !(Number(pr.value) > 0) }
   const xd = { vc: d.vc, rk: d.rk, fw: d.fw, dst: d.dst, w: d.w, vendor: d.vendor, svc: d.svc, awb: d.awb, ...idxParts(d) }
   const qx = () => priceFor(sel.value, xd)
   sel.onchange = () => { const q = qx(); if (q.price) { pr.value = q.price; $('#ow-msg').textContent = `Harga klien dihitung otomatis (${q.how}): ${rp(q.price)}. Boleh diubah manual.` } else $('#ow-msg').textContent = `Harga tidak bisa dihitung otomatis (${q.how || 'aturan harga belum ada'}). Isi harga klien manual.`; chk() }
