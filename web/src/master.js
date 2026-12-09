@@ -3,7 +3,7 @@
 // penerbitan invoice dan verifikasi pembayaran. Disalin dari dashboard HTML asli.
 import { readSheet } from 'read-excel-file/browser'
 import writeExcelFile from 'write-excel-file/browser'
-import { logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd } from './ui.js'
+import { live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd } from './ui.js'
 
 // Data internal master (tidak pernah dimuat di portal klien).
 export const M = { pricing: {}, aliases: {}, groups: [], profiles: [], reload: null }
@@ -52,12 +52,64 @@ const nextInvoiceNo = (client_id, end) => {
 X.ivStatusCell = (x) => `<select data-s="${e(x.id)}">${IST.map((s) => `<option${s === x.st ? ' selected' : ''}>${s}</option>`).join('')}</select>`
 X.ivTop = () => {
   const waiting = S.PAY.filter((p) => p.status === 'Menunggu Verifikasi'), ml = (m) => { const [y, mm] = m.split('-'); return ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][mm - 1] + ' ' + y }
-  return `<div class="c" style="margin-top:14px"><h3>Terbitkan invoice manual</h3><p style="color:var(--mu);margin-top:0">Berdasarkan rekap periode. Pilih "Minta persetujuan klien" agar klien menekan tombol Setuju di menu Tagihan, atau "Langsung tagih".</p><div class="tools"><select id="mc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === S.U.cl ? ' selected' : ''}>${e(c.nama)}</option>`).join('')}</select><select id="mp">${months().map((m) => `<option value="${m}">${ml(m)}</option>`).join('')}</select><select id="ms"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select><label style="color:var(--mu)">PDF (opsional) <input type="file" id="mpdf" accept=".pdf"></label><button class="btn" id="mi">Terbitkan Invoice</button></div><p id="mir" style="color:var(--mu);margin:0"></p></div>
+  const rv = S.INV.filter((x) => x.st === 'Revisi Diminta')
+  return (rv.length ? `<div class="c" style="margin-top:14px;border-color:var(--er)"><h3>Permintaan revisi dari klien (${rv.length})</h3><div class="tw"><table><tr><th>No Invoice</th><th>Klien</th><th>Total</th><th>Diminta</th><th>Catatan klien</th></tr>${rv.map((x) => `<tr class="r" data-i="${e(x.id)}"><td><b>${e(x.no)}</b></td><td>${e(cn(x.cl))}</td><td>${rp(x.tot)}</td><td>${fd(x.rat)}</td><td style="white-space:normal">${e(x.rnote)}</td></tr>`).join('')}</table></div><p style="color:var(--mu);margin-bottom:0">Klik baris untuk menerbitkan revisi atau menolak permintaan.</p></div>` : '') + `<div class="c" style="margin-top:14px"><h3>Terbitkan invoice manual</h3><p style="color:var(--mu);margin-top:0">Berdasarkan rekap periode. Pilih "Minta persetujuan klien" agar klien menekan tombol Setuju di menu Tagihan, atau "Langsung tagih".</p><div class="tools"><select id="mc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === S.U.cl ? ' selected' : ''}>${e(c.nama)}</option>`).join('')}</select><select id="mp">${months().map((m) => `<option value="${m}">${ml(m)}</option>`).join('')}</select><select id="ms"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select><label style="color:var(--mu)">PDF (opsional) <input type="file" id="mpdf" accept=".pdf"></label><button class="btn" id="mi">Terbitkan Invoice</button></div><p id="mir" style="color:var(--mu);margin:0"></p></div>
   <div class="c" style="margin-top:14px"><h3>Bukti bayar menunggu verifikasi (${waiting.length})</h3><div class="tw"><table><tr><th>Tanggal</th><th>Klien</th><th>Invoice</th><th>Jumlah</th><th>Bukti</th><th></th></tr>${waiting.map((p) => `<tr><td>${fd(p.submitted_at)}</td><td>${e(cn(p.client_id))}</td><td>${e(S.INV.find((i) => i.id === p.invoice_id)?.no ?? '')}</td><td>${rp(p.amount)}</td><td><button class="btn s" data-proof="${e(p.id)}">Lihat</button></td><td><button class="btn" data-acc="${e(p.id)}">Terima</button> <button class="btn s" data-rej="${e(p.id)}">Tolak</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--mu)">Tidak ada.</td></tr>'}</table></div></div>`
+}
+// Laci invoice (master): terbitkan revisi atau tolak permintaan revisi.
+X.invAdmin = (v) => {
+  if (!['Revisi Diminta', 'Menunggu Persetujuan', 'Menunggu Pembayaran', 'Jatuh Tempo'].includes(v.st)) return ''
+  const re = calc(mo2(v.cl, v.ym), v.cl)
+  return `<div class="c" style="margin:10px 0"><h3>Terbitkan revisi</h3><p style="color:var(--mu);margin-top:0">Invoice ini akan berstatus Direvisi dan diganti nomor baru ${e(nextInvoiceNo(v.cl, v.pe))}. Total dihitung ulang dari data kiriman saat ini: <b>${rp(re)}</b>. Ubah jika perlu.</p>
+    <div class="tools"><label style="color:var(--mu)">Total baru<br><input type="number" id="rv-tot" value="${re}" min="0" style="width:160px"></label><label style="color:var(--mu)">Status<br><select id="rv-st"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select></label><label style="color:var(--mu)">PDF (opsional)<br><input type="file" id="rv-pdf" accept=".pdf"></label></div>
+    <textarea id="rv-msg" placeholder="Catatan untuk klien (mis. harga resi X sudah dikoreksi)"></textarea><p><button class="btn" id="rv-go">Terbitkan revisi</button></p>
+    ${v.st === 'Revisi Diminta' ? '<p><button class="btn s" id="rv-no">Tolak permintaan revisi (pakai catatan di atas sebagai alasan)</button></p>' : ''}</div>`
+}
+X.invAdminInit = (v, reopen) => {
+  const go_ = $('#rv-go')
+  if (!go_) return
+  go_.onclick = async () => {
+    const total = Math.round(Number($('#rv-tot').value)), msg = $('#rv-msg').value.trim()
+    if (!(total > 0)) return tst('Isi total baru')
+    go_.disabled = true
+    const invoice_no = nextInvoiceNo(v.cl, v.pe)
+    let pdf_path = null
+    const f = $('#rv-pdf').files[0]
+    if (f) {
+      pdf_path = `${v.cl}/${invoice_no}.pdf`
+      const up = await S.sb.storage.from('invoices').upload(pdf_path, f, { contentType: 'application/pdf', upsert: true })
+      if (up.error) { go_.disabled = false; return tst('Upload PDF gagal: ' + up.error.message) }
+    }
+    // Tandai invoice lama dulu supaya tidak ada dua invoice berlaku untuk periode yang sama.
+    const o = await S.sb.from('invoices').update({ status: 'Direvisi', revision_reply: msg || 'Diganti dengan ' + invoice_no }).eq('id', v.id)
+    if (o.error) { go_.disabled = false; return tst('Gagal: ' + o.error.message) }
+    const c = S.CL.find((x) => x.id === v.cl), due = new Date(Date.now() + (c?.top || 14) * 864e5).toISOString().slice(0, 10)
+    const { data, error } = await S.sb.from('invoices').insert({ invoice_no, client_id: v.cl, period_start: v.ps, period_end: v.pe, total, service_charge: !!S.SC[v.cl], status: $('#rv-st').value, due_date: due, pdf_path, created_by: S.me.id, replaces: v.id, revision_reply: msg || null }).select().single()
+    if (error) {
+      await S.sb.from('invoices').update({ status: v.st }).eq('id', v.id)
+      go_.disabled = false
+      return tst('Gagal menerbitkan revisi: ' + error.message)
+    }
+    v.st = 'Direvisi'; v.rreply = msg || 'Diganti dengan ' + invoice_no
+    S.INV.unshift(mapInv(data))
+    tst('Revisi ' + invoice_no + ' diterbitkan')
+    go('iv'); reopen()
+  }
+  const no = $('#rv-no')
+  if (no) no.onclick = async () => {
+    const msg = $('#rv-msg').value.trim()
+    if (msg.length < 5) return tst('Tulis alasan penolakan di kotak catatan')
+    const back = v.approved ? 'Menunggu Pembayaran' : 'Menunggu Persetujuan'
+    const { error } = await S.sb.from('invoices').update({ status: back, revision_reply: msg }).eq('id', v.id)
+    if (error) return tst('Gagal: ' + error.message)
+    v.st = back; v.rreply = msg
+    tst('Permintaan revisi ditolak')
+    go('iv'); reopen()
+  }
 }
 X.ivInit = () => {
   const preview = () => {
-    const cl = $('#mc').value, m = $('#mp').value, l = mo2(cl, m), dup = S.INV.find((x) => x.cl === cl && x.ym === m && x.st !== 'Dibatalkan')
+    const cl = $('#mc').value, m = $('#mp').value, l = mo2(cl, m), dup = S.INV.find((x) => x.cl === cl && x.ym === m && live(x))
     $('#mir').innerHTML = dup ? `Sudah ada invoice <b>${e(dup.no)}</b> untuk periode ini.` : `${l.length} kiriman · total <b>${rp(calc(l, cl))}</b>${S.SC[cl] ? ' (termasuk service charge 1,1%)' : ''} · nomor ${e(nextInvoiceNo(cl, ymBounds(m)[1]))}`
     $('#mi').disabled = !!dup || !l.length
   }

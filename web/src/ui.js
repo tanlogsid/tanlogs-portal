@@ -24,8 +24,10 @@ const safeUrl = (u) => (/^https?:\/\//i.test(String(u ?? '')) ? String(u) : '')
 export const INS = 0.003
 export const VN = ['Lion Parcel', 'ID Express', 'Sicepat']
 export const ST = ['Pickup', 'Di gudang asal', 'Dalam perjalanan', 'Di hub tujuan', 'Kurir mengantar', 'Delivered (POD)']
-export const IST = ['Menunggu Persetujuan', 'Menunggu Pembayaran', 'Menunggu Verifikasi', 'Lunas', 'Jatuh Tempo', 'Dibatalkan']
-export const stb = (s) => (s === 'Lunas' ? 'ok' : s === 'Jatuh Tempo' ? 'er' : s === 'Dibatalkan' || s === 'Menunggu Persetujuan' ? 'in' : 'wa')
+export const IST = ['Menunggu Persetujuan', 'Menunggu Pembayaran', 'Menunggu Verifikasi', 'Lunas', 'Jatuh Tempo', 'Dibatalkan', 'Revisi Diminta', 'Direvisi']
+export const stb = (s) => (s === 'Lunas' ? 'ok' : s === 'Jatuh Tempo' || s === 'Revisi Diminta' ? 'er' : ['Dibatalkan', 'Direvisi', 'Menunggu Persetujuan'].includes(s) ? 'in' : 'wa')
+// Invoice yang masih berlaku untuk suatu periode (bukan yang dibatalkan atau sudah diganti revisi).
+export const live = (x) => !['Dibatalkan', 'Direvisi'].includes(x.st)
 export const bd = (s) => (s == 5 ? 'ok' : s == 4 ? 'in' : 'wa')
 const tkb = (s) => (s === 'Selesai' ? 'ok' : s === 'Baru' ? 'er' : 'wa')
 
@@ -35,7 +37,7 @@ export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [],
 // Titik sambung untuk master.js. Untuk klien semuanya kosong.
 export const X = {
   enrich: null, th: () => '', row: () => '', xr: () => ({}), tp: () => '', tabs: [],
-  ivTop: () => '', ivInit: () => {}, ivStatusCell: null, tkAdmin: null, mapIn: null,
+  ivTop: () => '', ivInit: () => {}, invAdmin: null, invAdminInit: null, ivStatusCell: null, tkAdmin: null, mapIn: null,
 }
 export const cn = (id) => (S.CL.find((c) => c.id === id) || {}).nama || id
 const sn = (id) => cn(id).replace(/^(PT|CV)\.? /, '')
@@ -55,6 +57,7 @@ export const mapShip = (r) => {
 export const mapInv = (x) => ({
   id: x.id, no: x.invoice_no, cl: x.client_id, ps: x.period_start, pe: x.period_end, ym: x.period_start.slice(0, 7), tot: Number(x.total), st: x.status,
   sc: !!x.service_charge, due: x.due_date, pdf: x.pdf_path, by: x.approved_by ? 'Klien' : 'Master', created: x.created_at, approved: x.approved_at,
+  rnote: x.revision_note, rat: x.revision_requested_at, rreply: x.revision_reply, replaces: x.replaces,
 })
 const prd = (v) => { const a = pdt(v.ps), b = pdt(v.pe); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? `${a.getDate()}–${b.getDate()} ${MN[a.getMonth()]} ${a.getFullYear()}` : `${fd(a)} – ${fd(b)}` }
 
@@ -235,10 +238,11 @@ const ivx = (m) => {
   if (!el || S.U.role === 'm') return
   const cl = bookClient()
   if (!cl) return (el.innerHTML = '<div class="note" style="margin-top:14px">Pilih satu klien di pojok kanan atas untuk menyetujui tagihan dan menerbitkan invoice.</div>')
-  const inv = S.INV.find((x) => x.cl === cl && x.ym === m && x.st !== 'Dibatalkan'), cm = today().slice(0, 7)
+  const inv = S.INV.find((x) => x.cl === cl && x.ym === m && live(x)), cm = today().slice(0, 7)
   el.innerHTML = '<div class="c" style="margin-top:14px"><h3>Konfirmasi tagihan</h3>' + (
     inv && inv.st === 'Menunggu Persetujuan'
-      ? `<p>Total tagihan ${ymLabel(m)}: <b>${rp(inv.tot)}</b> (${mo2(cl, m).length} kiriman${inv.sc ? ', termasuk service charge 1,1%' : ''}). Cut off: ${pj(cl) ? 'PROJECT (invoice terbit setelah barang terkirim, hanya kiriman Delivered)' : 'BULANAN (akhir bulan)'} · TOP ${(S.CL.find((c) => c.id === cl) || {}).top || 14} hari kalender sejak invoice terbit. Jika angka sudah sesuai, terbitkan invoice.</p><button class="btn" data-cf="${e(inv.id)}">✔ Setuju & Terbitkan Invoice</button>`
+      ? `<p>Total tagihan ${ymLabel(m)}: <b>${rp(inv.tot)}</b> (${mo2(cl, m).length} kiriman${inv.sc ? ', termasuk service charge 1,1%' : ''}). Cut off: ${pj(cl) ? 'PROJECT (invoice terbit setelah barang terkirim, hanya kiriman Delivered)' : 'BULANAN (akhir bulan)'} · TOP ${(S.CL.find((c) => c.id === cl) || {}).top || 14} hari kalender sejak invoice terbit. Jika angka sudah sesuai, terbitkan invoice. Jika ada yang tidak sesuai, minta revisi.</p><button class="btn" data-cf="${e(inv.id)}">✔ Setuju & Terbitkan Invoice</button> <button class="btn s" data-oi="${e(inv.id)}">✎ Minta revisi</button>`
+      : inv && inv.st === 'Revisi Diminta' ? `<p>Permintaan revisi untuk <b>${e(inv.no)}</b> sudah dikirim dan sedang diperiksa TANLOGS.</p><div class="note">Catatan Anda: ${e(inv.rnote)}</div>`
       : inv ? `<p>Invoice <b>${e(inv.no)}</b> sudah diterbitkan · <span class="b ${stb(inv.st)}">${e(inv.st)}</span></p>`
         : m >= cm && !pj(cl) ? `<p>Periode masih berjalan (cut off akhir ${ymLabel(m)}). Tombol terbit invoice aktif setelah periode berakhir dan rekap dikirim TANLOGS.</p><button class="btn" disabled>Setuju & Terbitkan Invoice</button>`
           : '<p>Rekap periode ini sedang disiapkan TANLOGS. Tombol persetujuan muncul di sini setelah rekap dikirim.</p><button class="btn" disabled>Setuju & Terbitkan Invoice</button>') + '</div>'
@@ -299,13 +303,32 @@ async function openInvoice(id) {
   const pays = S.PAY.filter((p) => p.invoice_id === id)
   const hist = [{ t: v.created, s: v.by === 'Master' && !v.approved ? 'Invoice diterbitkan oleh TANLOGS' : 'Rekap dikirim TANLOGS' }]
   if (v.approved) hist.push({ t: v.approved, s: 'Klien menyetujui tagihan dan menerbitkan invoice' })
+  if (v.rat) hist.push({ t: v.rat, s: 'Klien meminta revisi' })
+  const prev = v.replaces && S.INV.find((x) => x.id === v.replaces), next = S.INV.find((x) => x.replaces === v.id)
+  const canRev = S.U.role !== 'm' && ['Menunggu Persetujuan', 'Menunggu Pembayaran', 'Jatuh Tempo'].includes(v.st)
   pays.forEach((p) => { hist.push({ t: p.submitted_at, s: 'Bukti bayar dikirim (' + rp(p.amount) + ')' }); if (p.verified_at) hist.push({ t: p.verified_at, s: p.status === 'Diterima' ? 'Pembayaran diterima · Lunas' : 'Bukti bayar ditolak' + (p.note ? ': ' + p.note : '') }) })
   hist.sort((a, b) => String(a.t).localeCompare(String(b.t)))
   const canPay = S.U.role !== 'm' && ['Menunggu Pembayaran', 'Jatuh Tempo'].includes(v.st)
   drawer(`<h3>${e(v.no)}</h3><p>${e(cn(v.cl))}<br>Periode ${prd(v)} · Total <b>${rp(v.tot)}</b><br>Service charge 1,1%: ${v.sc ? 'dikenakan' : 'tidak dikenakan'}${v.due ? '<br>Jatuh tempo: ' + fd(v.due) : ''}<br><span class="b ${stb(v.st)}">${e(v.st)}</span></p>
     ${v.pdf ? '<p><button class="btn s" id="ivpdf">⬇ Unduh PDF invoice</button></p>' : '<div class="note">Dokumen PDF invoice belum diunggah TANLOGS.</div>'}
+    ${prev ? `<div class="note">Invoice revisi, menggantikan ${e(prev.no)}.</div>` : ''}${next ? `<div class="note">Invoice ini sudah diganti oleh <b>${e(next.no)}</b>.</div>` : ''}
+    ${v.rnote ? `<div class="note" style="background:var(--erb);color:var(--er)">Catatan revisi dari klien: ${e(v.rnote)}</div>` : ''}${v.rreply ? `<div class="note">Balasan TANLOGS: ${e(v.rreply)}</div>` : ''}
+    ${S.U.role === 'm' && X.invAdmin ? X.invAdmin(v) : ''}
+    ${canRev ? '<h3>Minta revisi</h3><textarea id="rvn" placeholder="Jelaskan apa yang perlu diperbaiki, mis. resi yang salah harga"></textarea><p><button class="btn s" id="rvb">✎ Kirim permintaan revisi</button></p>' : ''}
     ${canPay ? '<p><button class="btn" id="ivpay">Unggah bukti bayar</button><input type="file" id="ivpf" accept="image/*,.pdf" hidden></p>' : ''}
     <h3>Riwayat status</h3><ul class="tl">${hist.map((h) => `<li class="d"><b>${e(h.s)}</b><small>${h.t ? new Date(h.t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</small></li>`).join('')}</ul>`)
+  if (S.U.role === 'm' && X.invAdminInit) X.invAdminInit(v, () => openInvoice(id))
+  const rvb = $('#rvb')
+  if (rvb) rvb.onclick = async () => {
+    const note = $('#rvn').value.trim()
+    if (note.length < 5) return tst('Tuliskan alasan revisi dulu')
+    rvb.disabled = true
+    const { error } = await S.sb.rpc('request_invoice_revision', { p_invoice: v.id, p_note: note })
+    if (error) { rvb.disabled = false; return tst('Gagal mengirim: ' + error.message) }
+    Object.assign(v, { st: 'Revisi Diminta', rnote: note, rat: new Date().toISOString(), rreply: null })
+    tst('Permintaan revisi terkirim')
+    again(); openInvoice(id)
+  }
   const pdf = $('#ivpdf')
   if (pdf) pdf.onclick = async () => { const { data, error } = await S.sb.storage.from('invoices').createSignedUrl(v.pdf, 300); if (error) return tst('File invoice tidak tersedia'); logEv('download.invoice_pdf', v.no, { klien: v.cl }); window.open(data.signedUrl, '_blank', 'noopener') }
   const pay = $('#ivpay')
@@ -342,6 +365,8 @@ document.addEventListener('click', async (ev) => {
     tst('Invoice ' + v.no + ' diterbitkan')
     return again()
   }
+  const oi = ev.target.closest('[data-oi]')
+  if (oi) return openInvoice(oi.dataset.oi)
   const k = ev.target.closest('[data-k]')
   if (k) { const d = S.D.find((x) => x.awb === k.dataset.k); k.disabled = true; return newTicket(d, d.issue, null) }
   const r = ev.target.closest('tr.r')
