@@ -75,7 +75,7 @@ export const logEv = (action, target, detail) => (S.sb ? S.sb.rpc('log_event', {
 // ---------- toast & ekspor ---------------------------------------------------------
 export const tst = (t) => {
   let el = document.getElementById('tst')
-  if (!el) { el = document.createElement('div'); el.id = 'tst'; el.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1f3864;color:#fff;padding:10px 16px;border-radius:8px;z-index:99;font-size:14px;max-width:90vw'; document.body.appendChild(el) }
+  if (!el) { el = document.createElement('div'); el.id = 'tst'; el.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#800020;color:#fff;padding:10px 16px;border-radius:8px;z-index:99;font-size:14px;max-width:90vw'; document.body.appendChild(el) }
   el.textContent = t; el.style.display = 'block'; clearTimeout(el.t); el.t = setTimeout(() => (el.style.display = 'none'), 4000)
 }
 const xr = (l) => l.map((d) => ({
