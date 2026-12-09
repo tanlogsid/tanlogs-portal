@@ -332,7 +332,15 @@ const LION = { POD: [5], 'IN-HUB': [2], 'STI-DEST': [3], 'CARGO SHIP': [2], 'CAR
 // Cocokkan nama shipper ke klien: alias persis, lalu versi tanpa tanda baca / kurung (mis. "PT HKM (CPCCKEFA)"),
 // lalu alias yang terkandung di nama (alias pendek harus berupa kata utuh).
 const nrm = (x) => String(x ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+const MC = new Map()
+let MCsrc = null
 export function matchClient(name) {
+  if (MCsrc !== M.aliases) { MC.clear(); MCsrc = M.aliases }
+  const key = String(name ?? '')
+  if (!MC.has(key)) MC.set(key, matchClient0(name))
+  return MC.get(key)
+}
+function matchClient0(name) {
   const up = String(name ?? '').trim().toUpperCase()
   if (!up) return null
   if (M.aliases[up]) return { id: M.aliases[up], how: 'alias' }
@@ -369,6 +377,14 @@ const toDate = (v) => {
 // - vendor + markup: c100(biaya vendor × (1+markup)) (+ titipan bila cashback % dari harga jual)
 // - publish rate (website): tidak ada di laporan vendor; pakai harga terakhir klien ini ke tujuan & berat yang sama, bila ada.
 const pctOf = (s) => { const m = String(s ?? '').match(/(\d+(?:[.,]\d+)?)\s*%/); return m ? Number(m[1].replace(',', '.')) / 100 : 0 }
+// Indeks harga terakhir per klien|vendor|tujuan|berat, dibangun sekali (bukan dicari ulang per baris).
+let LP = null, LPsrc = null
+const lastPrice = () => {
+  if (LP && LPsrc === S.ALL) return LP
+  LP = new Map(); LPsrc = S.ALL
+  for (const d of S.ALL) { const k = `${d.cl}|${d.vendor}|${String(d.dst).trim().toUpperCase()}|${Number(d.w) || 0}`, o = LP.get(k); if (!o || d.ymd > o.ymd) LP.set(k, d) }
+  return LP
+}
 export function priceFor(cl, x) {
   const p = M.pricing[cl]
   if (!cl || !p) return { price: null, how: '' }
@@ -379,8 +395,7 @@ export function priceFor(cl, x) {
   if (hkm && (rk || fw)) { const m = 1 + mk, A = c100(rk * m), B = c100(fw * m), o = A + B, t = kom > 0 && kom < 1 ? c100(kom * A) + c100(kom * B) : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'aturan HKM' } }
   if (!pub && mk && vc) { const o = c100(vc * (1 + mk)), t = kom > 0 && kom < 1 ? Math.round(o / (1 - kom)) - o : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'vendor + markup' } }
   if (pub) {
-    const dst = String(x.dst ?? '').trim().toUpperCase(), w = Number(x.w) || 0
-    const prev = S.ALL.filter((d) => d.cl === cl && d.vendor === x.vendor && d.awb !== x.awb && d.dst.toUpperCase() === dst && Number(d.w) === w).sort((a, b) => b.ymd.localeCompare(a.ymd))[0]
+    const prev = lastPrice().get(`${cl}|${x.vendor}|${String(x.dst ?? '').trim().toUpperCase()}|${Number(x.w) || 0}`)
     if (prev) return { ...base, base_rate: prev.cost, price: prev.cost, ours: prev.cost, titipan: 0, how: 'harga terakhir ke tujuan & berat sama' }
     return { ...base, price: null, how: 'publish rate: isi manual' }
   }
