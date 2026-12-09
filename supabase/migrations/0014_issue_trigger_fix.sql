@@ -6,13 +6,13 @@ begin;
 create or replace function public.clear_issue_on_pod() returns trigger
 language plpgsql as $$
 begin
-  if new.status = 5 and old.status is distinct from 5 and new.issue is not null then
+  if new.status = 5 and new.issue is not null then
     new.issue := null;
   end if;
   return new;
 end $$;
 drop trigger if exists clear_issue_pod on public.shipments;
-create trigger clear_issue_pod before update on public.shipments
+create trigger clear_issue_pod before insert or update on public.shipments
   for each row execute function public.clear_issue_on_pod();
 
 -- AFTER: catat riwayat (baris resi sudah ada, jadi foreign key aman untuk resi baru).
