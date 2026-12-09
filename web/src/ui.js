@@ -243,28 +243,15 @@ V.rs = () => {
 
 V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / tujuan…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}</select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button>${sk() ? `<select id="fc"><option value="">Semua akun</option>${[...new Set(S.D.map((d) => d.cl))].sort((a, b) => cn(a).localeCompare(cn(b))).map((c) => `<option value="${e(c)}">${e(cn(c))}</option>`).join('')}</select>` : ''}<span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button></div><div id="pgs"></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
 let FL = []
-// ---------- ringkasan mengikuti filter + laporan top per akun --------------------------------
-const tot = (d) => d.cost + (d.insf || 0) + (d.pkf || 0)
+// ---------- ringkasan mengikuti filter + per akun --------------------------------
 const agg = (l) => ({ n: l.length, w: l.reduce((a, d) => a + (d.w || 0), 0), ong: l.reduce((a, d) => a + d.cost, 0), ins: l.reduce((a, d) => a + (d.insf || 0), 0), pk: l.reduce((a, d) => a + (d.pkf || 0), 0), pod: l.filter((d) => d.st === 5).length, is: l.filter((d) => d.issue).length })
 const kgf = (w) => (Math.round(w * 10) / 10).toLocaleString('id-ID')
 const pgSum = (l) => {
   const a = agg(l), k = (t, v, c = '') => `<div class="c kpi"><small>${t}</small><div${c ? ` style="color:var(--${c})"` : ''}>${v}</div></div>`
   const cls = [...new Set(l.map((d) => d.cl))].sort((x, y) => cn(x).localeCompare(cn(y)))
-  const row = (nm, x, cl) => `<tr><td><b>${e(nm)}</b></td><td>${x.n}</td><td>${kgf(x.w)} kg</td><td>${rp(x.ong)}</td><td>${x.ins ? rp(x.ins) : '–'}</td><td>${x.pk ? rp(x.pk) : '–'}</td><td><b>${rp(x.ong + x.ins + x.pk)}</b></td><td>${x.pod}</td><td>${x.n - x.pod}</td><td>${x.is || '–'}</td><td>${cl != null ? `<button class="btn s" data-top="${e(cl)}">⬇ Laporan top</button>` : ''}</td></tr>`
+  const row = (nm, x) => `<tr><td><b>${e(nm)}</b></td><td>${x.n}</td><td>${kgf(x.w)} kg</td><td>${rp(x.ong)}</td><td>${x.ins ? rp(x.ins) : '–'}</td><td>${x.pk ? rp(x.pk) : '–'}</td><td><b>${rp(x.ong + x.ins + x.pk)}</b></td><td>${x.pod}</td><td>${x.n - x.pod}</td><td>${x.is || '–'}</td></tr>`
   return `<div class="g" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${k('Resi (sesuai filter)', a.n.toLocaleString('id-ID'))}${k('Total berat', kgf(a.w) + ' kg')}${k('Total tagihan', rp(a.ong + a.ins + a.pk), 'pr')}${k('Terkirim (POD)', a.pod, 'ok')}${k('Dalam proses', a.n - a.pod, 'pr')}${k('Ada kendala', a.is, 'er')}</div>
-  <h3>Ringkasan per akun</h3><div class="tw" style="margin-bottom:14px"><table><tr><th>Akun</th><th>Resi</th><th>Berat</th><th>Ongkir</th><th>Asuransi</th><th>Packing kayu</th><th>Total</th><th>POD</th><th>Dalam proses</th><th>Kendala</th><th></th></tr>${cls.map((c) => row(cn(c), agg(l.filter((d) => d.cl === c)), c)).join('')}${cls.length > 1 ? row('Semua akun', a, '') : ''}${l.length ? '' : '<tr><td colspan="11" style="color:var(--mu)">Tidak ada resi sesuai filter.</td></tr>'}</table></div>`
-}
-const topOf = (l, key) => { const o = {}; for (const d of l) { const v = key(d) || '–'; const x = (o[v] = o[v] || { n: 0, w: 0, t: 0 }); x.n++; x.w += d.w || 0; x.t += tot(d) } return Object.entries(o).sort((a, b) => b[1].n - a[1].n || b[1].t - a[1].t) }
-const topSheet = (nm, label, l, key) => { const L = topOf(l, key); return { sheet: nm, data: [['No', label, 'Jumlah resi', '% resi', 'Total berat (kg)', 'Total tagihan (Rp)'], ...L.map(([k, x], i) => [i + 1, k, x.n, l.length ? +((x.n / l.length) * 100).toFixed(1) : 0, Math.round(x.w * 10) / 10, x.t])] } }
-async function topReport(cl) {
-  const l = cl ? FL.filter((d) => d.cl === cl) : FL, a = agg(l), d1 = $('#d1').value, d2 = $('#d2').value, per = d1 || d2 ? (d1 || 'awal') + ' s/d ' + (d2 || 'akhir') : 'semua tanggal'
-  const nm = `laporan-top-${cl || 'semua-akun'}-${d1 || d2 ? (d1 || 'awal') + '-sd-' + (d2 || 'akhir') : 'semua'}.xlsx`
-  const sum = [['Laporan top kiriman'], ['Akun', cl ? `${cn(cl)} (${cl})` : 'Semua akun'], ['Periode', per], ['Filter status', $('#fs').value === '' ? 'Semua' : ST[$('#fs').value]], ['Filter vendor', $('#fv').value || 'Semua'], [], ['Jumlah resi', a.n], ['Total berat (kg)', Math.round(a.w * 10) / 10], ['Ongkir (Rp)', a.ong], ['Asuransi (Rp)', a.ins], ['Packing kayu (Rp)', a.pk], ['Total tagihan (Rp)', a.ong + a.ins + a.pk], ['Terkirim (POD)', a.pod], ['Dalam proses', a.n - a.pod], ['Ada kendala', a.is], [], ['Status', 'Jumlah resi'], ...ST.map((s, i) => [s, l.filter((d) => d.st === i).length])]
-  try {
-    await writeExcelFile([{ sheet: 'Ringkasan', data: sum }, topSheet('Top destinasi', 'Destinasi', l, (d) => d.dst), topSheet('Top layanan', 'Layanan', l, (d) => d.svc), topSheet('Top vendor', 'Vendor', l, (d) => d.vendor), topSheet('Top penerima', 'Penerima', l, (d) => d.rcv), topSheet('Top kendala', 'Kendala', l.filter((d) => d.issue), (d) => d.issue), topSheet('Per tanggal', 'Tanggal', l, (d) => d.ymd)]).toFile(nm)
-    logEv('export.top_report', nm, { klien: cl || 'semua', baris: l.length })
-    tst('Laporan top disimpan: ' + nm)
-  } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + ')') }
+  <h3>Ringkasan per akun</h3><div class="tw" style="margin-bottom:14px"><table><tr><th>Akun</th><th>Resi</th><th>Berat</th><th>Ongkir</th><th>Asuransi</th><th>Packing kayu</th><th>Total</th><th>POD</th><th>Dalam proses</th><th>Kendala</th></tr>${cls.map((c) => row(cn(c), agg(l.filter((d) => d.cl === c)))).join('')}${cls.length > 1 ? row('Semua akun', a) : ''}${l.length ? '' : '<tr><td colspan="10" style="color:var(--mu)">Tidak ada resi sesuai filter.</td></tr>'}</table></div>`
 }
 I.pg = () => {
   const f = () => {
@@ -275,7 +262,6 @@ I.pg = () => {
     $('#cn').textContent = FL.length + ' resi' + (FL.length > 1000 ? ' (1.000 teratas tampil; ekspor untuk semua)' : '')
   }
   ;['#q', '#fs', '#fv', '#d1', '#d2', '#fc'].forEach((x) => { if ($(x)) $(x).oninput = f })
-  $('#pgs').onclick = (ev) => { const t = ev.target.closest('[data-top]'); if (t) topReport(t.dataset.top) }
   $('#dr0').onclick = () => { $('#d1').value = ''; $('#d2').value = ''; f() }
   f()
   bx(() => FL, () => 'pengiriman' + ($('#d1').value || $('#d2').value ? '-' + ($('#d1').value || 'awal') + '-sd-' + ($('#d2').value || 'akhir') : '-semua'))
