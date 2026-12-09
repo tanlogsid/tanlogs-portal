@@ -45,6 +45,13 @@ X.tp = () => {
   return `<div class="c"><h3>🔒 Top klien (jumlah kiriman)</h3>${bars(tp5(n))}</div><div class="c"><h3>🔒 Top klien (omzet, Rp juta)</h3>${bars(tp5(jt(rv)))}</div><div class="c"><h3>🔒 Top margin (Rp juta)</h3>${bars(tp5(jt(mg)))}</div><div class="c"><h3>🔒 Top markup (%)</h3>${bars(tp5(mk))}</div><div class="c"><h3>🔒 Top performa klien (% terkirim)</h3>${bars(tp5(pf))}</div><div class="c"><h3>🔒 Klien paling banyak kendala</h3>${bars(tp5(is))}</div>`
 }
 
+// Lembar khusus master untuk unduhan Top Kiriman (S.D sudah difilter periode oleh pemanggil).
+X.tpx = () => {
+  const rv = ag((d) => d.cost), mg = ag((d) => d.cost * d.mg), vc = ag((d) => d.cost * (1 - d.mg)), dl = ag((d) => (d.st === 5 ? 1 : 0)), n = ag(() => 1), is = ag((d) => (d.issue ? 1 : 0))
+  const K = Object.keys(n).sort((a, b) => n[b] - n[a])
+  return [{ sheet: 'Top klien (internal)', data: [['No', 'Klien', 'Jumlah resi', 'Omzet (Rp)', 'Margin (Rp)', 'Markup (%)', 'Terkirim (%)', 'Kendala'], ...K.map((k, i) => [i + 1, k, n[k], Math.round(rv[k]), Math.round(mg[k]), vc[k] ? +((mg[k] / vc[k]) * 100).toFixed(1) : 0, Math.round((dl[k] / n[k]) * 100), is[k]])] }]
+}
+
 // ---------- Invoice (master) ---------------------------------------------------------------------
 // Nomor invoice mengikuti contoh: INVTAN.bulan/tahun/nomor urut 6 digit (berlanjut, tidak reset).
 // Nomor diberikan saat draft DITERBITKAN, supaya draft yang dihapus tidak membuat nomor loncat.

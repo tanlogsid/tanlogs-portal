@@ -281,10 +281,36 @@ I.cr = () => {
 V.pt = () => `<div class="note">Peta skematis rute asal ke tujuan. Posisi paket mengikuti status terakhir.</div><div class="c"><div class="tools"><select id="ps">${S.D.slice(0, 2000).map((d) => `<option value="${e(d.awb)}">${e(d.awb)} → ${e(d.dst)} (${ST[d.st]})</option>`).join('')}</select></div><div id="pm"></div></div>`
 I.pt = () => { const f = () => { const d = S.D.find((x) => x.awb === $('#ps').value); $('#pm').innerHTML = d ? mapSvg(d) + `<p><b>${e(d.awb)}</b> · ${e(d.vendor)} · <span class="b ${bd(d.st)}">${ST[d.st]}</span></p>` : 'Belum ada kiriman' }; $('#ps').onchange = f; f() }
 
-V.tp = () => {
+// Top Kiriman: bisa difilter per bulan dan diunduh (semua daftar lengkap, bukan hanya 6 teratas).
+let TPM = ''
+const tpD = () => (TPM ? S.D.filter((d) => d.ymd.slice(0, 7) === TPM) : S.D)
+const withD = (D, fn) => { const all = S.D; S.D = D; try { return fn() } finally { S.D = all } }
+V.tp = () => withD(tpD(), () => {
   const sp = {}
   S.D.forEach((d) => (sp[d.dst] = (sp[d.dst] || 0) + d.cost))
-  return `<div class="g k2"><div class="c"><h3>Top destinasi</h3>${bars(cnt('dst'))}</div><div class="c"><h3>Top layanan</h3>${bars(cnt('svc'))}</div><div class="c"><h3>Top vendor</h3>${bars(cnt('vendor'))}</div><div class="c"><h3>Top biaya per destinasi (Rp juta)</h3>${bars(Object.entries(sp).map((x) => [x[0], +(x[1] / 1e6).toFixed(2)]).sort((a, b) => b[1] - a[1]))}</div><div class="c"><h3>Top penerima</h3>${bars(cnt('rcv'), 5)}</div><div class="c"><h3>Top jenis kendala</h3>${bars(cnt('x', (d) => d.issue || 'zz').filter((x) => x[0] !== 'zz'), 4)}</div>${S.U.role === 'm' ? X.tp() : ''}</div>`
+  return `<div class="c" style="margin-bottom:14px"><div class="tools"><label class="mu">Periode <select id="tpm"><option value="">Semua periode</option>${months().map((m) => `<option value="${m}"${m === TPM ? ' selected' : ''}>${MN[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}</option>`).join('')}</select></label><span class="mu">${S.D.length} resi</span><button class="btn s" id="tpx">⬇ Unduh laporan Top Kiriman (Excel)</button></div></div><div class="g k2"><div class="c"><h3>Top destinasi</h3>${bars(cnt('dst'))}</div><div class="c"><h3>Top layanan</h3>${bars(cnt('svc'))}</div><div class="c"><h3>Top vendor</h3>${bars(cnt('vendor'))}</div><div class="c"><h3>Top biaya per destinasi (Rp juta)</h3>${bars(Object.entries(sp).map((x) => [x[0], +(x[1] / 1e6).toFixed(2)]).sort((a, b) => b[1] - a[1]))}</div><div class="c"><h3>Top penerima</h3>${bars(cnt('rcv'), 5)}</div><div class="c"><h3>Top jenis kendala</h3>${bars(cnt('x', (d) => d.issue || 'zz').filter((x) => x[0] !== 'zz'), 4)}</div>${S.U.role === 'm' ? X.tp() : ''}</div>`
+})
+const tpRows = (label, list, val = 'Jumlah resi') => [['No', label, val], ...list.map(([k, v], i) => [i + 1, k === 'undefined' || k === '' ? '–' : k, v])]
+I.tp = () => {
+  $('#tpm').onchange = () => { TPM = $('#tpm').value; again() }
+  $('#tpx').onclick = async () => {
+    const D = tpD(), per = TPM ? `${MN[Number(TPM.slice(5)) - 1]} ${TPM.slice(0, 4)}` : 'Semua periode', nm = `laporan-top-kiriman-${S.U.cl || (S.U.role === 'm' ? 'semua-klien' : 'grup')}-${TPM || 'semua'}.xlsx`
+    const cs = [...new Set(S.D.map((d) => d.cl))], lab = cs.length === 1 ? cn(cs[0]) : S.U.role === 'm' && S.D.length === S.ALL.length ? 'Semua klien' : cs.map(cn).join(', ')
+    const sheets = withD(D, () => {
+      const sp = {}; S.D.forEach((d) => (sp[d.dst] = (sp[d.dst] || 0) + d.cost))
+      return [
+        { sheet: 'Ringkasan', data: [['Laporan Top Kiriman'], ['Akun', lab], ['Periode', per], ['Jumlah resi', S.D.length], ['Terkirim (POD)', S.D.filter((d) => d.st === 5).length], ['Ada kendala', S.D.filter((d) => d.issue).length]] },
+        { sheet: 'Top destinasi', data: tpRows('Destinasi', cnt('dst')) },
+        { sheet: 'Top layanan', data: tpRows('Layanan', cnt('svc')) },
+        { sheet: 'Top vendor', data: tpRows('Vendor', cnt('vendor')) },
+        { sheet: 'Top biaya per destinasi', data: tpRows('Destinasi', Object.entries(sp).sort((x, y) => y[1] - x[1]), 'Total biaya (Rp)') },
+        { sheet: 'Top penerima', data: tpRows('Penerima', cnt('rcv')) },
+        { sheet: 'Top jenis kendala', data: tpRows('Kendala', cnt('x', (d) => d.issue || 'zz').filter((x) => x[0] !== 'zz')) },
+        ...(S.U.role === 'm' && X.tpx ? X.tpx() : []),
+      ]
+    })
+    try { await writeExcelFile(sheets).toFile(nm); logEv('export.top_report', nm, { periode: TPM || 'semua', baris: D.length }); tst('Laporan disimpan: ' + nm) } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + ')') }
+  }
 }
 
 const scopeTK = () => { const cs = new Set(S.D.map((d) => d.cl)); const ids = S.U.cl ? [S.U.cl] : S.U.cls; return S.TK.filter((t) => ids.includes(t.client_id) || cs.has(t.client_id)) }
