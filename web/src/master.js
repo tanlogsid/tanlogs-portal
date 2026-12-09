@@ -371,27 +371,49 @@ const defaultPrice = (client_id, vc) => {
 }
 const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n))
 
-V.vd = () => `<div class="note">Pilih vendor untuk melihat pemetaan kolom. Unggah laporan asli vendor (.xlsx), sistem membaca formatnya otomatis. Laporan Lion Parcel (Daily Report) dan ID Express (file order) bisa langsung disimpan ke database. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div class="tools"><select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select><input type="file" id="vf" accept=".xlsx"></div><div id="vr"></div></div><div id="vimp"></div>`
+V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div>`
 let VRX = null
 I.vd = () => {
   const sh = () => { const v = $('#vs').value; $('#vr').innerHTML = `<table><tr><th>Kolom vendor (${v})</th><th>→ Kolom standar TANLOGS</th></tr>${VM[v].map((c, i) => `<tr><td>${c}</td><td>${STD[i]}</td></tr>`).join('')}</table>` }
   $('#vs').onchange = sh
   sh()
-  $('#vf').onchange = async (ev) => {
-    const f = ev.target.files[0]
-    if (!f) return
-    let raw
-    try { raw = await readSheet(f) } catch { return ($('#vr').innerHTML = '<p class="err">File tidak bisa dibaca. Simpan ulang sebagai .xlsx.</p>') }
-    const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase())
-    const j = raw.slice(1).filter((r) => r.some((v) => v !== null && v !== '')).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] instanceof Date ? r[i].toISOString().slice(0, 10) : r[i] ?? undefined])))
-    const lion = h.includes('no stt'), lp = h.includes('nomor stt'), idx = h.includes('nomor waybill'), kind = lion ? 'Lion Parcel' : lp ? 'Lion Parcel (portal)' : idx ? 'ID Express' : null
-    if (kind) { $('#vs').value = VEND[kind]; sh() }
-    const v = kind || $('#vs').value, ok = VM[v].filter((c) => h.includes(c.toLowerCase()))
-    if (!j.length) { $('#vimp').innerHTML = ''; return ($('#vr').innerHTML = `<div class="note" style="color:var(--er)">File ini tidak berisi data resi${h.length <= 2 ? ` (hanya ada kolom: ${e((raw[0] || []).join(', '))})` : ''}. Ekspor ulang dari portal vendor dengan semua kolom dan rentang tanggal yang benar.</div>`) }
-    $('#vr').innerHTML = `<p><span class="b ${ok.length >= 4 ? 'ok' : 'er'}">${ok.length}/${VM[v].length} kolom cocok format ${v}</span> · ${j.length} baris terbaca</p><div class="tw"><table><tr>${VM[v].map((c, i) => `<th>${STD[i]}</th>`).join('')}</tr>${j.slice(0, 8).map((r) => `<tr>${VM[v].map((c) => `<td>${e(r[c.toLowerCase()] ?? '-')}</td>`).join('')}</tr>`).join('')}</table></div>` + (lion ? lpSum(j) : '')
+  const drop = $('#vdrop')
+  drop.onclick = (ev) => { if (ev.target.id !== 'vf') $('#vf').click() }
+  drop.ondragover = (ev) => { ev.preventDefault(); drop.style.background = '#f1d5dc' }
+  drop.ondragleave = () => { drop.style.background = '' }
+  drop.ondrop = (ev) => { ev.preventDefault(); drop.style.background = ''; handle([...ev.dataTransfer.files]) }
+  $('#vf').onchange = (ev) => { const fs = [...ev.target.files]; ev.target.value = ''; handle(fs) }
+  const handle = async (files) => {
+    files = files.filter((f) => /\.xlsx$/i.test(f.name))
+    if (!files.length) return ($('#vr').innerHTML = '<p class="err">Pilih file .xlsx.</p>')
+    $('#vr').innerHTML = '<p style="color:var(--mu)">Membaca file...</p>'; $('#vimp').innerHTML = ''
+    const info = [], parsed = []
+    let daily = null
+    for (const f of files) {
+      let raw
+      try { raw = await readSheet(f) } catch { info.push({ f, note: 'File tidak bisa dibaca. Simpan ulang sebagai .xlsx.', bad: 1 }); continue }
+      const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase())
+      const j = raw.slice(1).filter((r) => r.some((v) => v !== null && v !== '')).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] instanceof Date ? r[i].toISOString().slice(0, 10) : r[i] ?? undefined])))
+      const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null
+      const label = kind === 'Lion Parcel' ? 'Lion Daily Report (shipper, foto POD)' : kind === 'Lion Parcel (portal)' ? (h.includes('total biaya kirim') ? 'Lion report STT: biaya' : 'Lion report STT: detail') : kind === 'ID Express' ? 'ID Express (file order)' : 'Tidak dikenali'
+      if (!kind) { info.push({ f, label, n: j.length, note: 'Format belum dikenali, file dilewati.', bad: 1 }); continue }
+      if (!j.length) { info.push({ f, label, n: 0, note: 'File tidak berisi data resi, dilewati.', bad: 1 }); continue }
+      const miss = NEED[kind].filter((n) => !h.includes(n))
+      if (miss.length) { info.push({ f, label, n: j.length, note: 'Kolom tidak ditemukan: ' + miss.join(', '), bad: 1 }); continue }
+      const prio = label.endsWith('biaya') ? 0 : label.endsWith('detail') ? 1 : kind === 'ID Express' ? 2 : 3
+      parsed.push({ kind, prio, f, rows: j.map((r) => ({ ...ROWS[kind](r), kind })) })
+      if (kind === 'Lion Parcel') daily = (daily || []).concat(j)
+      info.push({ f, label, n: j.length, note: 'OK' })
+    }
+    parsed.sort((x, y) => x.prio - y.prio)
+    const rows = mergeRows(parsed), dup = parsed.reduce((a, p) => a + p.rows.length, 0) - rows.length
+    $('#vr').innerHTML = `<h3 style="margin-top:14px">File yang dibaca</h3><div class="tw"><table><tr><th>File</th><th>Format</th><th>Baris</th><th>Keterangan</th></tr>${info.map((x) => `<tr${x.bad ? ' style="background:#fff3b0"' : ''}><td>${e(x.f.name)}</td><td>${e(x.label || '–')}</td><td>${x.n ?? '–'}</td><td>${e(x.note)}</td></tr>`).join('')}</table></div>${parsed.length ? `<p><span class="b ok">${rows.length} resi unik setelah digabung</span>${dup ? ` <span style="color:var(--mu)">(${dup} baris dari file berbeda digabung per nomor resi)</span>` : ''}</p>` : ''}` + (daily ? lpSum(daily) : '')
+    if (!parsed.length) return
+    const f = { name: parsed.map((p) => p.f.name).join(', ') }, j = rows, kind = [...new Set(parsed.map((p) => p.kind))]
+    VFILES = parsed.map((p) => ({ file: p.f, kind: p.kind }))
     OWN = {}
     const draw = (cl) => {
-      $('#vimp').innerHTML = kind ? importPreview(f, j, kind, cl) : ''
+      $('#vimp').innerHTML = importPreview(j, kind, cl)
       const save = $('#vsave')
       if (save) save.onclick = saveVendor
       const pick = $('#vcl')
@@ -437,7 +459,7 @@ const idxStatus = (s, r) => {
 const n0 = (v) => Math.round(Number(String(v ?? '').replace(/[^0-9.-]/g, '')) || 0)
 // Ubah baris file vendor ke bentuk standar.
 const ROWS = {
-  'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), last, map: LION[last] } },
+  'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), last, map: LION[last] } },
   'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: null, ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, last, map: LION[last] } },
   'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(); return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: null, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: n0(r['biaya pengiriman standar (rp)']) + n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), insf: n0(r['asuransi (rp)']), pkf: 0, last, map: idxStatus(last, r) } },
 }
@@ -464,16 +486,26 @@ async function readOwners(f) {
   return { out, bad }
 }
 const VEND = { 'Lion Parcel': 'Lion Parcel', 'Lion Parcel (portal)': 'Lion Parcel', 'ID Express': 'ID Express' }
-const NOSHIP = (kind) => kind !== 'Lion Parcel' // format tanpa nama shipper: klien dipilih per resi
-function importPreview(file, j, kind, pickCl) {
-  const need = NEED[kind]
-  const miss = need.filter((n) => !(n in (j[0] || {})))
-  if (miss.length) return `<div class="note" style="margin-top:14px;color:var(--er)">Tidak bisa disimpan: kolom tidak ditemukan (${miss.join(', ')}).</div>`
+let VFILES = []
+// Gabungkan baris dari beberapa file per nomor resi. File diurutkan menurut prioritas (biaya, detail, ID Express, Daily Report):
+// nilai yang sudah terisi tidak ditimpa; status (last + map) diambil berpasangan dari file pertama yang statusnya dikenali.
+const EMPTY = (v) => v == null || v === '' || v === 0
+function mergeRows(parsed) {
+  const by = new Map()
+  for (const { rows } of parsed) for (const r of rows) {
+    if (!r.awb) continue
+    const o = by.get(r.awb)
+    if (!o) { by.set(r.awb, { ...r }); continue }
+    for (const [k, v] of Object.entries(r)) if (k !== 'last' && k !== 'map' && k !== 'kind' && EMPTY(o[k]) && !EMPTY(v)) o[k] = v
+    if (!o.map && r.map) { o.map = r.map; o.last = r.last }
+  }
+  return [...by.values()]
+}
+function importPreview(j, kinds, pickCl) {
   const byAwb = Object.fromEntries(S.ALL.map((d) => [d.awb, d]))
   const upd = [], add = [], unmatched = {}, unknownSt = {}, fuzzy = {}, all = []
-  const noDown = kind === 'ID Express' // laporan order ID Express sering tertinggal: status tidak boleh mundur
-  for (const raw of j) {
-    const r = ROWS[kind](raw), { awb, last, map } = r
+  for (const r of j) {
+    const { awb, last, map } = r, noDown = r.kind === 'ID Express' // laporan order ID Express sering tertinggal: status tidak boleh mundur
     if (!awb) continue
     if (!map) unknownSt[last] = (unknownSt[last] || 0) + 1
     const old = byAwb[awb]
@@ -487,6 +519,8 @@ function importPreview(file, j, kind, pickCl) {
       if (r.insf > 0 && r.insf !== old.insf) { patch.insurance_fee = r.insf; patch.insured = true; extra.push('asuransi ' + rp(r.insf)) }
       if (r.pkf > 0 && r.pkf !== (old.pkf || 0)) { patch.packing_fee = r.pkf; extra.push('packing kayu ' + rp(r.pkf)) }
       if (r.ext && !old.ext) { patch.external_no = r.ext; extra.push('no eksternal ' + r.ext) }
+      if (r.pod && !old.pod) { patch.pod = r.pod; extra.push('foto POD') }
+      if (r.rcv && !old.rcv) { patch.receiver = r.rcv; extra.push('penerima ' + r.rcv) }
       if (OWN[awb] && OWN[awb] !== old.cl) { patch.client_id = OWN[awb]; extra.push('pindah klien ke ' + cn(OWN[awb])) }
       const u = { awb, from: old.st, to: patch.status ?? old.st, issue: patch.issue ?? old.issue, last, stCh, extra, patch }
       if (Object.keys(patch).length) upd.push(u)
@@ -495,7 +529,7 @@ function importPreview(file, j, kind, pickCl) {
     }
     let m = null
     if (OWN[awb]) m = { id: OWN[awb], how: 'excel' }
-    else if (NOSHIP(kind)) m = (pickCl && { id: pickCl, how: 'pilih' }) || (r.ext && matchClient(r.ext)) || { id: '', how: 'kosong' }
+    else if (!r.shipper) m = (pickCl && { id: pickCl, how: 'pilih' }) || (r.ext && matchClient(r.ext)) || { id: '', how: 'kosong' }
     else m = matchClient(r.shipper)
     const shipper = String(r.shipper ?? '').trim().toUpperCase()
     if (!m) { unmatched[shipper || '(kosong)'] = (unmatched[shipper || '(kosong)'] || 0) + 1; m = { id: '', how: 'kosong' } }
@@ -503,16 +537,17 @@ function importPreview(file, j, kind, pickCl) {
     if (m.how === 'mirip' && shipper) fuzzy[shipper] = client_id
     const { vc, insf, pkf } = r
     all.push({ awb, shipper: r.shipper, last, ai: add.length })
-    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[kind], destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, price: client_id ? defaultPrice(client_id, vc) : null, insf, pkf, last })
+    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, price: client_id ? defaultPrice(client_id, vc) : null, insf, pkf, last })
   }
-  VRX = { file, upd, add, kind, all }
+  VRX = { upd, add, all }
+  const noShip = j.filter((r) => !r.shipper).length
   const nUn = Object.values(unmatched).reduce((a, b) => a + b, 0), nSt = upd.filter((u) => u.stCh).length, nEx = upd.filter((u) => u.extra.length).length
   const clSel = (i, v) => `<select data-ci="${i}"><option value="">— pilih klien —</option>${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === v ? ' selected' : ''}>${e(c.nama)}</option>`).join('')}</select>`
   return `<div class="c" style="margin-top:14px"><h3>Simpan ke database</h3>
-    ${NOSHIP(kind) ? `<div class="note">Format ${e(kind)} tidak mencantumkan nama shipper. Resi yang sudah ada diperbarui otomatis. Untuk resi baru, pilih kliennya per baris (atau isi semua sekaligus di bawah). Resi tanpa klien dilewati. Tip: unggah dulu Daily Report Lion (punya kolom shipper name) agar klien terbaca otomatis.</div>
+    ${noShip ? `<div class="note">${noShip} resi tidak punya nama shipper di file (report STT Lion / ID Express tanpa Daily Report). Resi yang sudah ada diperbarui otomatis. Untuk resi baru, pilih kliennya per baris (atau isi semua sekaligus di bawah). Resi tanpa klien dilewati. Tip: sertakan Daily Report Lion agar klien terbaca otomatis.</div>
       <p><label>Isi semua resi baru dengan klien: <select id="vcl"><option value="">— pilih klien —</option>${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === pickCl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select></label></p>` : ''}
-    ${kind === 'ID Express' ? `<p style="color:var(--mu)">Asuransi (Rp) masuk sebagai asuransi resi. Biaya Penanganan dan Biaya Lainnya ditambahkan ke biaya vendor (bukan packing kayu). Status tidak akan mundur.</p>` : ''}
-    ${kind === 'Lion Parcel (portal)' ? `<p style="color:var(--mu)">Biaya Asuransi dan Biaya Packing Kayu masuk ke resi. Biaya vendor = Total Biaya Kirim dikurangi asuransi dan packing kayu.</p>` : ''}
+    ${kinds.includes('ID Express') ? `<p style="color:var(--mu)">Asuransi (Rp) masuk sebagai asuransi resi. Biaya Penanganan dan Biaya Lainnya ditambahkan ke biaya vendor (bukan packing kayu). Status tidak akan mundur.</p>` : ''}
+    ${kinds.includes('Lion Parcel (portal)') ? `<p style="color:var(--mu)">Lion: Biaya Asuransi dan Biaya Packing Kayu masuk ke resi. Biaya vendor = Total Biaya Kirim dikurangi asuransi dan packing kayu. Foto POD dan nama penerima diambil dari Daily Report.</p>` : ''}
     ${Object.keys(fuzzy).length ? `<div class="note">Dicocokkan otomatis berdasarkan kemiripan nama (cek sebelum menyimpan): ${Object.entries(fuzzy).map(([k, c]) => `${e(k)} → ${e(cn(c))}`).join(', ')}</div>` : ''}
     <p><span class="b in">${nSt} status berubah</span> ${nEx ? `<span class="b in">${nEx} resi dapat data tambahan</span> ` : ''}<span class="b ok">${add.length} resi baru</span> ${add.filter((a) => !a.client_id).length ? `<span class="b" style="background:#fff3b0;color:#5c4a00">${add.filter((a) => !a.client_id).length} resi belum ada klien</span>` : ''}</p>
     ${nUn ? `<div class="note" style="background:#fff3b0;color:#5c4a00">Shipper belum dikenal (ditandai kuning di tabel, pilih kliennya): ${Object.entries(unmatched).map(([k, n]) => `${e(k)} (${n})`).join(', ')}</div>` : ''}
@@ -532,17 +567,21 @@ function importPreview(file, j, kind, pickCl) {
     <p class="err" id="vs-err"></p><button class="btn" id="vsave" ${upd.length + add.length ? '' : 'disabled'}>Simpan ke database</button></div>`
 }
 async function saveVendor() {
-  const { file, upd, kind } = VRX
+  const { upd } = VRX
   for (const i of document.querySelectorAll('[data-pi]')) VRX.add[i.dataset.pi].price = i.value === '' ? null : Math.round(Number(i.value))
   for (const c of document.querySelectorAll('[data-ci]')) VRX.add[c.dataset.ci].client_id = c.value
   const add = VRX.add.filter((a) => a.client_id)
   if (add.some((a) => !(a.price > 0))) return ($('#vs-err').textContent = 'Masih ada resi baru tanpa harga klien.')
   const btn = $('#vsave'); btn.disabled = true; btn.textContent = 'Menyimpan...'
-  const path = `${today()}/${Date.now()}-${file.name.replace(/[^\w.-]/g, '_')}`
-  await S.sb.storage.from('vendor-reports').upload(path, file)
+  const paths = []
+  for (const { file, kind } of VFILES) {
+    const path = `${today()}/${Date.now()}-${file.name.replace(/[^\w.-]/g, '_')}`
+    await S.sb.storage.from('vendor-reports').upload(path, file)
+    paths.push({ path, kind })
+  }
   try {
     for (const part of chunk(add, 500)) {
-      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, status: a.status, issue: a.issue, external_no: a.ext || null, insured: a.insf > 0, insurance_fee: a.insf || 0, packing_fee: a.pkf || 0 })))
+      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, insured: a.insf > 0, insurance_fee: a.insf || 0, packing_fee: a.pkf || 0 })))
       if (r.error) throw r.error
       r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, vendor_cost: a.vc, our_price: a.price, titipan: 0, cashback_cut: 0, profit: a.price - a.vc })))
       if (r.error) throw r.error
@@ -557,8 +596,8 @@ async function saveVendor() {
       const r = await S.sb.from('shipment_events').insert(part.map((u) => ({ awb: u.awb, status: u.to, note: u.last })))
       if (r.error) throw r.error
     }
-    await S.sb.from('vendor_reports').insert({ vendor: kind, file_path: path, uploaded_by: S.me.id, rows_new: add.length, rows_updated: upd.length, rows_failed: 0 })
-    await logEv('import.vendor_report', path, { vendor: kind, resi_baru: add.length, resi_diperbarui: upd.length })
+    await S.sb.from('vendor_reports').insert(paths.map((p, i) => ({ vendor: VEND[p.kind], file_path: p.path, uploaded_by: S.me.id, rows_new: i ? 0 : add.length, rows_updated: i ? 0 : upd.length, rows_failed: 0 })))
+    await logEv('import.vendor_report', paths.map((p) => p.path).join(', ').slice(0, 300), { file: paths.length, resi_baru: add.length, resi_diperbarui: upd.length })
   } catch (err) {
     $('#vs-err').textContent = 'Sebagian gagal disimpan: ' + err.message + '. Upload ulang file yang sama aman; resi yang sudah masuk akan dilewati.'
     btn.disabled = false; btn.textContent = 'Simpan ke database'
