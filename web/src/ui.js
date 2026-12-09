@@ -58,7 +58,7 @@ export const mapInv = (x) => ({
   id: x.id, no: x.invoice_no, cl: x.client_id, ps: x.period_start, pe: x.period_end, ym: x.period_start.slice(0, 7), tot: Number(x.total), st: x.status,
   sc: !!x.service_charge, due: x.due_date, pdf: x.pdf_path, by: x.approved_by ? 'Klien' : 'Master', created: x.created_at, approved: x.approved_at,
   rnote: x.revision_note, rat: x.revision_requested_at, rreply: x.revision_reply, replaces: x.replaces,
-  term: x.term_days, meterai: !!x.meterai, packq: x.packing_qty || 0, packa: Number(x.packing_amount) || 0, wrapq: x.wrapping_qty || 0, wrapa: Number(x.wrapping_amount) || 0, disc: Number(x.discount_amount) || 0, discn: x.discount_note || '', attach: !!x.attach_detail, published: x.published_at,
+  term: x.term_days, meterai: !!x.meterai, packq: x.packing_qty || 0, packa: Number(x.packing_amount) || 0, wrapq: x.wrapping_qty || 0, wrapa: Number(x.wrapping_amount) || 0, disc: Number(x.discount_amount) || 0, discp: Number(x.discount_pct) || 0, attach: !!x.attach_detail, published: x.published_at,
 })
 const prd = (v) => { const a = pdt(v.ps), b = pdt(v.pe); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? `${a.getDate()}–${b.getDate()} ${MN[a.getMonth()]} ${a.getFullYear()}` : `${fd(a)} – ${fd(b)}` }
 
@@ -185,8 +185,8 @@ export async function printInvoice(v, opt = {}) {
   const vend = {}
   lines.forEach((l) => { const k = (l.vendor || 'EKSPEDISI').toUpperCase(); vend[k] = vend[k] || { n: 0, t: 0 }; vend[k].n++; vend[k].t += Number(l.amount) || 0 })
   const ins = lines.reduce((a, l) => a + (Number(l.insurance_fee) || 0), 0), insN = lines.filter((l) => Number(l.insurance_fee) > 0).length
-  const pack = Number(v.packa) || 0, wrap = Number(v.wrapa) || 0, disc = Number(v.disc) || 0, sub = Object.values(vend).reduce((a, x) => a + x.t, 0), svc = v.sc ? Math.round((sub + ins) * 0.011) : 0, total = Math.max(0, sub + ins + pack + wrap + svc - disc)
-  const rows = Object.entries(vend).map(([k, x]) => [`JASA PENGIRIMAN ${k} ${per}`, `${x.n} RESI`, x.t]).concat([['INSURANCE', String(insN), ins], ['PACKING KAYU', String(Number(v.packq) || 0), pack]]).concat(wrap ? [['WRAPPING', String(Number(v.wrapq) || 0), wrap]] : []).concat(svc ? [['SERVICE CHARGE 1,1%', '-', svc]] : []).concat(disc ? [[('DISKON ' + (v.discn || '')).trim().toUpperCase(), '-', -disc]] : [])
+  const pack = Number(v.packa) || 0, wrap = Number(v.wrapa) || 0, sub = Object.values(vend).reduce((a, x) => a + x.t, 0), disc = Number(v.discp) > 0 ? Math.round((sub * Number(v.discp)) / 100) : 0, svc = v.sc ? Math.round((sub + ins) * 0.011) : 0, total = Math.max(0, sub + ins + pack + wrap + svc - disc)
+  const rows = Object.entries(vend).map(([k, x]) => [`JASA PENGIRIMAN ${k} ${per}`, `${x.n} RESI`, x.t]).concat([['INSURANCE', String(insN), ins], ['PACKING KAYU', String(Number(v.packq) || 0), pack]]).concat(wrap ? [['WRAPPING', String(Number(v.wrapq) || 0), wrap]] : []).concat(svc ? [['SERVICE CHARGE 1,1%', '-', svc]] : []).concat(disc ? [[`DISKON ${String(v.discp).replace('.', ',')}%`, '-', -disc]] : [])
   const issued = v.published ? new Date(v.published) : new Date(), due = v.due ? pdt(v.due) : new Date(issued.getTime() + (v.term || 14) * 864e5)
   const meterai = total >= 5000000, br = (t) => e(t).replace(/\n/g, '<br>'), red = '#c00000'
   const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${e(v.no.replace(/[/.]/g, ' '))} ${e(c.nama)} ${per}</title><style>
