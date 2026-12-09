@@ -389,7 +389,9 @@ I.vd = () => {
     $('#vr').innerHTML = '<p style="color:var(--mu)">Membaca file...</p>'; $('#vimp').innerHTML = ''
     const info = [], parsed = []
     let daily = null
-    for (const f of files) {
+    for (const [fi, f] of files.entries()) {
+      $('#vr').innerHTML = `<p style="color:var(--mu)">Membaca file ${fi + 1} dari ${files.length}: ${e(f.name)}...</p>`
+      await new Promise((r) => setTimeout(r, 0))
       let raw
       try { raw = await readSheet(f) } catch { info.push({ f, note: 'File tidak bisa dibaca. Simpan ulang sebagai .xlsx.', bad: 1 }); continue }
       const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase())
@@ -409,6 +411,8 @@ I.vd = () => {
     const rows = mergeRows(parsed), dup = parsed.reduce((a, p) => a + p.rows.length, 0) - rows.length
     $('#vr').innerHTML = `<h3 style="margin-top:14px">File yang dibaca</h3><div class="tw"><table><tr><th>File</th><th>Format</th><th>Baris</th><th>Keterangan</th></tr>${info.map((x) => `<tr${x.bad ? ' style="background:#fff3b0"' : ''}><td>${e(x.f.name)}</td><td>${e(x.label || '–')}</td><td>${x.n ?? '–'}</td><td>${e(x.note)}</td></tr>`).join('')}</table></div>${parsed.length ? `<p><span class="b ok">${rows.length} resi unik setelah digabung</span>${dup ? ` <span style="color:var(--mu)">(${dup} baris dari file berbeda digabung per nomor resi)</span>` : ''}</p>` : ''}` + (daily ? lpSum(daily) : '')
     if (!parsed.length) return
+    $('#vimp').innerHTML = '<p style="color:var(--mu)">Menyiapkan daftar resi...</p>'
+    await new Promise((r) => setTimeout(r, 0))
     const f = { name: parsed.map((p) => p.f.name).join(', ') }, j = rows, kind = [...new Set(parsed.map((p) => p.kind))]
     VFILES = parsed.map((p) => ({ file: p.f, kind: p.kind }))
     OWN = {}
@@ -418,9 +422,15 @@ I.vd = () => {
       if (save) save.onclick = saveVendor
       const pick = $('#vcl')
       if (pick) pick.onchange = () => draw(pick.value)
-      document.querySelectorAll('[data-ci]').forEach((c) => (c.onchange = () => { const a = VRX.add[c.dataset.ci], pi = document.querySelector(`[data-pi="${c.dataset.ci}"]`); a.client_id = c.value; c.closest('tr').style.background = c.value ? '' : '#fff3b0'; if (pi && !pi.value && c.value) pi.value = defaultPrice(c.value, a.vc) ?? '' }))
+      VRX.opts = clOpts()
+      vMore(true)
+      const tb = $('#vall tbody')
+      if (tb) {
+        tb.onchange = (ev) => { const c = ev.target.closest('[data-ci]'); if (!c) return; const a = VRX.add[c.dataset.ci], pi = tb.querySelector(`[data-pi="${c.dataset.ci}"]`); a.client_id = c.value; c.closest('tr').style.background = c.value ? '' : '#fff3b0'; if (pi && !pi.value && c.value) { pi.value = defaultPrice(c.value, a.vc) ?? ''; a.price = pi.value === '' ? null : Number(pi.value) } }
+        tb.oninput = (ev) => { const pi = ev.target.closest('[data-pi]'); if (pi) VRX.add[pi.dataset.pi].price = pi.value === '' ? null : Math.round(Number(pi.value)) }
+      }
       const only = $('#vonly')
-      if (only) only.onchange = () => document.querySelectorAll('#vall tr').forEach((tr, k) => { if (k) tr.style.display = only.checked && !tr.dataset.new ? 'none' : '' })
+      if (only) only.onchange = () => vMore(true)
       const own = $('#vown')
       if (own) own.onchange = async (ev) => {
         const of = ev.target.files[0]
@@ -501,6 +511,30 @@ function mergeRows(parsed) {
   }
   return [...by.values()]
 }
+const clOpts = () => S.CL.map((c) => `<option value="${e(c.id)}">${e(c.nama)}</option>`).join('')
+function vRow(x) {
+  const { add } = VRX
+  if (x.ai != null) {
+    const a = add[x.ai], i = x.ai
+    return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${x.no}</td><td><b>${e(a.awb)}</b></td><td><select data-ci="${i}"><option value="">— pilih klien —</option>${VRX.opts}</select>${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : a.hint === 'excel' ? ' <small>(dari Excel)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"></td></tr>`
+  }
+  const u = x.u
+  return `<tr><td>${x.no}</td><td>${e(x.awb)}</td><td>${e(cn(x.cl))}</td><td>${e(x.shipper || '–')}</td><td>${u ? `Sudah ada · ${u.stCh ? `status → <span class="b ${bd(u.to)}">${ST[u.to]}</span>${u.issue ? ` <small>${e(u.issue)}</small>` : ''}` : ''}${u.extra.length ? ' ' + e(u.extra.join(', ')) : ''}` : 'Sudah ada · tidak berubah'}</td><td>${e(x.last)}</td><td colspan="6"></td></tr>`
+}
+// Tampilkan tabel bertahap (300 baris per klik) supaya file besar tetap ringan.
+function vMore(reset) {
+  const tb = $('#vall tbody'), only = $('#vonly')?.checked
+  if (!tb) return
+  const list = only ? VRX.all.filter((x) => x.ai != null || x.u) : VRX.all
+  if (reset) { tb.innerHTML = ''; VRX.shown = 0 }
+  const part = list.slice(VRX.shown, VRX.shown + 300)
+  tb.insertAdjacentHTML('beforeend', part.map(vRow).join(''))
+  part.forEach((x) => { if (x.ai != null) { const sel = tb.querySelector(`[data-ci="${x.ai}"]`); sel.value = VRX.add[x.ai].client_id || '' } })
+  VRX.shown += part.length
+  const left = list.length - VRX.shown
+  $('#vmore').innerHTML = left > 0 ? `<button class="btn s" id="vmb">Tampilkan ${Math.min(300, left)} baris berikutnya (${left} lagi)</button>` : ''
+  if (left > 0) $('#vmb').onclick = () => vMore(false)
+}
 function importPreview(j, kinds, pickCl) {
   const byAwb = Object.fromEntries(S.ALL.map((d) => [d.awb, d]))
   const upd = [], add = [], unmatched = {}, unknownSt = {}, fuzzy = {}, all = []
@@ -539,10 +573,13 @@ function importPreview(j, kinds, pickCl) {
     all.push({ awb, shipper: r.shipper, last, ai: add.length })
     add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, price: client_id ? defaultPrice(client_id, vc) : null, insf, pkf, last })
   }
-  VRX = { upd, add, all }
+  // Urutan tampilan: resi baru yang perlu diisi (klien/harga kosong) dulu, lalu resi baru lain, lalu yang berubah, lalu yang tidak berubah.
+  const rank = (x) => (x.ai != null ? (!add[x.ai].client_id || !(add[x.ai].price > 0) ? 0 : 1) : x.u ? 2 : 3)
+  all.forEach((x, k) => (x.no = k + 1))
+  all.sort((p, q) => rank(p) - rank(q) || p.no - q.no)
+  VRX = { upd, add, all, shown: 0 }
   const noShip = j.filter((r) => !r.shipper).length
   const nUn = Object.values(unmatched).reduce((a, b) => a + b, 0), nSt = upd.filter((u) => u.stCh).length, nEx = upd.filter((u) => u.extra.length).length
-  const clSel = (i, v) => `<select data-ci="${i}"><option value="">— pilih klien —</option>${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === v ? ' selected' : ''}>${e(c.nama)}</option>`).join('')}</select>`
   return `<div class="c" style="margin-top:14px"><h3>Simpan ke database</h3>
     ${noShip ? `<div class="note">${noShip} resi tidak punya nama shipper di file (report STT Lion / ID Express tanpa Daily Report). Resi yang sudah ada diperbarui otomatis. Untuk resi baru, pilih kliennya per baris (atau isi semua sekaligus di bawah). Resi tanpa klien dilewati. Tip: sertakan Daily Report Lion agar klien terbaca otomatis.</div>
       <p><label>Isi semua resi baru dengan klien: <select id="vcl"><option value="">— pilih klien —</option>${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === pickCl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select></label></p>` : ''}
@@ -556,14 +593,7 @@ function importPreview(j, kinds, pickCl) {
     <div class="tw"><table><tr><th>Klien</th><th>Resi</th></tr>${Object.entries(all.reduce((o, x) => { const c = x.ai != null ? add[x.ai].client_id : x.cl; o[c || ''] = (o[c || ''] || 0) + 1; return o }, {})).sort((p, q) => q[1] - p[1]).map(([c, n]) => `<tr${c ? '' : ' style="background:#fff3b0"'}><td>${c ? e(cn(c)) + ' · ' + e(c) : '<b>Belum ada klien</b>'}</td><td>${n}</td></tr>`).join('')}</table></div>
     <p style="color:var(--mu)">Baris <span style="background:#fff3b0;padding:0 6px">kuning</span> = klien belum diketahui: pilih kliennya di kolom Klien (atau tambahkan alias shipper di Master Klien supaya berikutnya otomatis). Resi kuning yang tidak dipilih kliennya dilewati saat simpan. Harga awal resi baru = biaya vendor + markup klien, dibulatkan ke atas Rp100; klien publish rate, cashback, atau aturan khusus HKM diisi manual.</p>
     <p><button class="btn s" id="vxl">⬇ Unduh daftar resi & pemilik (Excel)</button> <label class="btn s" style="display:inline-block">⬆ Isi klien dari Excel daftar pemilik<input type="file" id="vown" accept=".xlsx" hidden></label> <span id="vownm" style="color:var(--mu)">${Object.keys(OWN).length ? Object.keys(OWN).length + ' resi dari Excel pemilik dipakai' : ''}</span> <label style="color:var(--mu)"><input type="checkbox" id="vonly"> Tampilkan hanya yang kuning / baru</label></p>
-    <div class="tw"><table id="vall"><tr><th>#</th><th>Resi</th><th>Klien</th><th>Shipper di file</th><th>Keterangan</th><th>Status vendor</th><th>Tanggal</th><th>Tujuan</th><th>Biaya vendor</th><th>Asuransi</th><th>Packing kayu</th><th>Harga klien</th></tr>${all.map((x, k) => {
-      if (x.ai != null) {
-        const a = add[x.ai], i = x.ai
-        return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${k + 1}</td><td><b>${e(a.awb)}</b></td><td>${clSel(i, a.client_id)}${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : a.hint === 'excel' ? ' <small>(dari Excel)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"></td></tr>`
-      }
-      const u = x.u
-      return `<tr><td>${k + 1}</td><td>${e(x.awb)}</td><td>${e(cn(x.cl))}</td><td>${e(x.shipper || '–')}</td><td>${u ? `Sudah ada · ${u.stCh ? `status → <span class="b ${bd(u.to)}">${ST[u.to]}</span>${u.issue ? ` <small>${e(u.issue)}</small>` : ''}` : ''}${u.extra.length ? ' ' + e(u.extra.join(', ')) : ''}` : 'Sudah ada · tidak berubah'}</td><td>${e(x.last)}</td><td colspan="6"></td></tr>`
-    }).join('')}</table></div>
+    <div class="tw"><table id="vall"><thead><tr><th>#</th><th>Resi</th><th>Klien</th><th>Shipper di file</th><th>Keterangan</th><th>Status vendor</th><th>Tanggal</th><th>Tujuan</th><th>Biaya vendor</th><th>Asuransi</th><th>Packing kayu</th><th>Harga klien</th></tr></thead><tbody></tbody></table></div><p id="vmore"></p>
     <p class="err" id="vs-err"></p><button class="btn" id="vsave" ${upd.length + add.length ? '' : 'disabled'}>Simpan ke database</button></div>`
 }
 async function saveVendor() {
@@ -571,7 +601,8 @@ async function saveVendor() {
   for (const i of document.querySelectorAll('[data-pi]')) VRX.add[i.dataset.pi].price = i.value === '' ? null : Math.round(Number(i.value))
   for (const c of document.querySelectorAll('[data-ci]')) VRX.add[c.dataset.ci].client_id = c.value
   const add = VRX.add.filter((a) => a.client_id)
-  if (add.some((a) => !(a.price > 0))) return ($('#vs-err').textContent = 'Masih ada resi baru tanpa harga klien.')
+  const noPrice = add.filter((a) => !(a.price > 0))
+  if (noPrice.length) return ($('#vs-err').textContent = `Masih ada ${noPrice.length} resi baru tanpa harga klien (ada di bagian atas tabel), mis. ${noPrice.slice(0, 3).map((a) => a.awb).join(', ')}.`)
   const btn = $('#vsave'); btn.disabled = true; btn.textContent = 'Menyimpan...'
   const paths = []
   for (const { file, kind } of VFILES) {
