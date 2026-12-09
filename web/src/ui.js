@@ -37,7 +37,7 @@ export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [],
 // Titik sambung untuk master.js. Untuk klien semuanya kosong.
 export const X = {
   enrich: null, th: () => '', row: () => '', xr: () => ({}), tp: () => '', tabs: [],
-  ivTop: () => '', ivInit: () => {}, invAdmin: null, invAdminInit: null, ivStatusCell: null, tkAdmin: null, mapIn: null,
+  ivTop: () => '', ivInit: () => {}, invAdmin: null, invAdminInit: null, openDraft: null, ivStatusCell: null, tkAdmin: null, mapIn: null,
 }
 export const cn = (id) => (S.CL.find((c) => c.id === id) || {}).nama || id
 const sn = (id) => cn(id).replace(/^(PT|CV)\.? /, '')
@@ -58,6 +58,7 @@ export const mapInv = (x) => ({
   id: x.id, no: x.invoice_no, cl: x.client_id, ps: x.period_start, pe: x.period_end, ym: x.period_start.slice(0, 7), tot: Number(x.total), st: x.status,
   sc: !!x.service_charge, due: x.due_date, pdf: x.pdf_path, by: x.approved_by ? 'Klien' : 'Master', created: x.created_at, approved: x.approved_at,
   rnote: x.revision_note, rat: x.revision_requested_at, rreply: x.revision_reply, replaces: x.replaces,
+  term: x.term_days, meterai: !!x.meterai, packq: x.packing_qty || 0, packa: Number(x.packing_amount) || 0, attach: !!x.attach_detail, published: x.published_at,
 })
 const prd = (v) => { const a = pdt(v.ps), b = pdt(v.pe); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? `${a.getDate()}–${b.getDate()} ${MN[a.getMonth()]} ${a.getFullYear()}` : `${fd(a)} – ${fd(b)}` }
 
@@ -133,6 +134,98 @@ export function go(t) {
   $('#dr').classList.remove('o')
 }
 export const again = () => go(cur)
+
+
+// ---------- Cetak invoice (format PT Trilion Amanah Nusantara) ---------------------------------
+const SAT = ['', 'SATU', 'DUA', 'TIGA', 'EMPAT', 'LIMA', 'ENAM', 'TUJUH', 'DELAPAN', 'SEMBILAN', 'SEPULUH', 'SEBELAS']
+export const terbilang = (n) => {
+  n = Math.floor(Math.abs(Number(n) || 0))
+  if (n < 12) return SAT[n]
+  if (n < 20) return terbilang(n - 10) + ' BELAS'
+  if (n < 100) return (terbilang(Math.floor(n / 10)) + ' PULUH ' + terbilang(n % 10)).trim()
+  if (n < 200) return ('SERATUS ' + terbilang(n - 100)).trim()
+  if (n < 1000) return (terbilang(Math.floor(n / 100)) + ' RATUS ' + terbilang(n % 100)).trim()
+  if (n < 2000) return ('SERIBU ' + terbilang(n - 1000)).trim()
+  if (n < 1e6) return (terbilang(Math.floor(n / 1000)) + ' RIBU ' + terbilang(n % 1000)).trim()
+  if (n < 1e9) return (terbilang(Math.floor(n / 1e6)) + ' JUTA ' + terbilang(n % 1e6)).trim()
+  if (n < 1e12) return (terbilang(Math.floor(n / 1e9)) + ' MILIAR ' + terbilang(n % 1e9)).trim()
+  return (terbilang(Math.floor(n / 1e12)) + ' TRILIUN ' + terbilang(n % 1e12)).trim()
+}
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const BLN = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER']
+const dmy = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`
+const dMy = (d) => `${pad(d.getDate())}-${MON[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`
+const idr = (n) => (Number(n) ? Math.round(n).toLocaleString('id-ID') : '-')
+// HKM Group: invoice tanpa kolom QTY.
+export const noQty = (cl) => (S.CL.find((c) => c.id === cl) || {}).grp === 'GRP02'
+
+// Gambar kop disisipkan langsung (data URL) supaya pasti ikut tercetak di jendela cetak.
+const IMG = {}
+const asData = async (u) => {
+  if (IMG[u]) return IMG[u]
+  try { const b = await (await fetch(u)).blob(); IMG[u] = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b) }) } catch { IMG[u] = '' }
+  return IMG[u]
+}
+// opt.lines: baris dari editor draft (master). Tanpa itu, baris diambil dari database.
+export async function printInvoice(v, opt = {}) {
+  const w = window.open('', '_blank')
+  if (!w) return tst('Jendela cetak diblokir browser. Izinkan pop-up untuk situs ini.')
+  w.document.write('<p style="font-family:sans-serif">Menyiapkan invoice...</p>')
+  let lines = opt.lines
+  if (!lines) {
+    const { data, error } = await S.sb.from('invoice_lines').select('*').eq('invoice_id', v.id).order('ship_date').order('awb')
+    if (error) { w.close(); return tst('Gagal memuat rincian invoice: ' + error.message) }
+    lines = data
+  }
+  const [logo, stamp] = await Promise.all([asData('/invoice-logo.png'), asData('/invoice-stamp.png')])
+  const { data: st } = await S.sb.from('app_settings').select('key,value')
+  const set = Object.fromEntries((st || []).map((r) => [r.key, r.value || '']))
+  const c = S.CL.find((x) => x.id === v.cl) || { id: v.cl, nama: v.cl }
+  const nq = noQty(v.cl), [y, m] = v.ym.split('-').map(Number), per = `${BLN[m - 1]} ${y}`
+  const vend = {}
+  lines.forEach((l) => { const k = (l.vendor || 'EKSPEDISI').toUpperCase(); vend[k] = vend[k] || { n: 0, t: 0 }; vend[k].n++; vend[k].t += Number(l.amount) || 0 })
+  const ins = lines.reduce((a, l) => a + (Number(l.insurance_fee) || 0), 0), insN = lines.filter((l) => Number(l.insurance_fee) > 0).length
+  const pack = Number(v.packa) || 0, sub = Object.values(vend).reduce((a, x) => a + x.t, 0), svc = v.sc ? Math.round((sub + ins) * 0.011) : 0, total = sub + ins + pack + svc
+  const rows = Object.entries(vend).map(([k, x]) => [`JASA PENGIRIMAN ${k} ${per}`, `${x.n} RESI`, x.t]).concat([['INSURANCE', String(insN), ins], ['PACKING KAYU', String(Number(v.packq) || 0), pack]]).concat(svc ? [['SERVICE CHARGE 1,1%', '-', svc]] : [])
+  const issued = v.published ? new Date(v.published) : new Date(), due = v.due ? pdt(v.due) : new Date(issued.getTime() + (v.term || 14) * 864e5)
+  const meterai = total >= 5000000, br = (t) => e(t).replace(/\n/g, '<br>'), red = '#c00000'
+  const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${e(v.no.replace(/[/.]/g, ' '))} ${e(c.nama)} ${per}</title><style>
+  @page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:12px/1.55 Arial,Helvetica,sans-serif;color:#111;margin:0}
+  .pg{position:relative;padding:8px 22px}.bar{height:14px;background:${red};margin:0 -10px}.top{display:flex;justify-content:space-between;align-items:flex-start;margin-top:30px}
+  h1{font-weight:400;font-size:30px;color:#555;margin:30px 0 0}.logo{height:42px}.co{margin-top:34px;display:flex;justify-content:space-between}.co p{margin:0 0 6px}
+  .meta{text-align:right;min-width:210px}.meta div{border-bottom:1px solid #ccc;padding:6px 0 10px;margin-bottom:12px;font-weight:700}
+  .bill{display:flex;justify-content:space-between;margin-top:26px}.bt{width:48%}.bt b{display:block;border-bottom:1.5px solid #111;padding-bottom:4px;margin-bottom:6px;font-size:11px}.bt p{margin:0 0 5px}.bt .end{border-bottom:1.5px solid #111;padding-bottom:8px}
+  table{border-collapse:collapse}.cc td{border:1px solid #111;padding:4px 8px;font-weight:700;font-size:11px;min-width:120px}
+  .it{width:100%;margin-top:34px}.it th{background:${red};color:#fff;padding:6px;font-size:11px;border:1px solid ${red}}.it td{border-left:1px solid #111;border-right:1px solid #111;padding:4px 6px;font-size:11px}.it tr:nth-child(odd) td{background:#f2f2f2}.it tr.last td{border-bottom:1px solid #111}
+  .it .c{text-align:center}.it .r{text-align:right}.tot td{border:1px solid #111!important;background:#fff!important;font-weight:700}.say{font-style:italic;font-size:11px;margin:16px 6px}
+  .foot{display:flex;justify-content:space-between;align-items:flex-start;margin-top:10px}.foot p{margin:0 0 7px}.sig{position:relative;width:330px;text-align:right;height:110px}.sig .st{position:absolute;left:0;top:10px;width:250px}.sig .sg{position:absolute;left:200px;top:-8px;width:120px}.sig .nm{position:absolute;right:50px;top:78px;font-size:11px}
+  .mt{position:absolute;left:-120px;top:6px;width:105px;height:70px;border:1.5px dashed ${red};color:${red};font-size:10px;text-align:center;padding-top:20px}
+  .tax{border:1px solid ${red};background:#fdeeee;padding:8px 10px;margin-top:22px;font-size:11px}.tax b{display:block}
+  .dr{position:absolute;top:300px;left:0;right:0;text-align:center;font-size:110px;color:rgba(200,0,0,.12);transform:rotate(-25deg);font-weight:800;pointer-events:none}
+  .att{page-break-before:always}.att table{width:100%}.att th,.att td{border:1px solid #999;padding:3px 5px;font-size:10px}.att th{background:#eee}
+  @media print{.np{display:none}}</style></head><body>
+  <p class="np" style="background:#fff3cd;padding:8px;font-family:sans-serif">Tekan Ctrl+P lalu pilih "Simpan sebagai PDF" untuk mengunduh. ${meterai ? 'Total ≥ Rp5.000.000: bubuhkan e-Meterai pada PDF sebelum dikirim ke klien.' : ''}</p>
+  <div class="pg">${opt.draft ? '<div class="dr">DRAFT</div>' : ''}<div class="bar"></div>
+  <div class="top"><h1>INVOICE</h1><img class="logo" src="${logo}" alt=""></div>
+  <div class="co"><div><p>${e(set.company_name)}</p><p>${br(set.company_address)}</p>${set.company_email ? `<p>${e(set.company_email)}</p>` : ''}${set.company_npwp ? `<p>NPWP : ${e(set.company_npwp)}</p>` : ''}</div><div class="meta"><div>${dmy(issued)}</div><div>${e(opt.draft ? '(nomor diberikan saat terbit)' : v.no)}</div></div></div>
+  <div class="bill"><div class="bt"><b>BILL TO</b>${c.pic ? `<p>${e(c.pic)}</p>` : ''}<p>${e(c.nama)}</p><p class="end">${br(c.addr || '')}</p></div><table class="cc" style="height:0"><tr><td>CORP. CODE</td><td>: ${e(c.id)}</td></tr><tr><td>DUE DATE</td><td>: ${dMy(due)}</td></tr></table></div>
+  <table class="it"><tr><th style="width:${nq ? 62 : 48}%">DESCRIPTION</th>${nq ? '' : '<th>QTY</th>'}<th>CURRENCY</th><th>TOTAL</th></tr>
+  ${rows.map((r, i) => `<tr class="${i === rows.length - 1 ? 'last' : ''}"><td>${e(r[0])}</td>${nq ? '' : `<td class="c">${e(r[1])}</td>`}<td class="c">IDR</td><td class="r">${idr(r[2])}</td></tr>`).join('')}
+  <tr class="tot"><td style="border:0!important"></td>${nq ? '' : '<td style="border:0!important"></td>'}<td class="c">IDR</td><td class="r">${idr(total)}</td></tr></table>
+  <p class="say">${e(terbilang(total))} RUPIAH.</p>
+  <div class="foot"><div><p>Remarks / Payment Instructions:</p><p>Transfer Bank Account :</p><p>${br(set.invoice_bank)}</p></div><div class="sig">${meterai ? '<div class="mt">e-Meterai<br>Rp10.000</div>' : ''}<img class="st" src="${stamp}" alt="">${set.invoice_signature_img ? `<img class="sg" src="${e(set.invoice_signature_img)}" alt="">` : ''}<span class="nm">${e(set.invoice_signer)}</span></div></div>
+  ${set.invoice_tax_note ? `<div class="tax"><b>Keterangan Pajak:</b>${br(set.invoice_tax_note)}</div>` : ''}
+  <div class="bar" style="margin-top:28px"></div></div>
+  ${v.attach ? `<div class="pg att"><h3>Lampiran rincian resi · ${e(c.nama)} · ${per}</h3><table><tr><th>No</th><th>Resi</th><th>No Eksternal</th><th>Tanggal</th><th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Berat</th>${nq ? '' : '<th>Qty</th>'}<th>Harga</th><th>Asuransi</th></tr>${lines.map((l, i) => `<tr><td>${i + 1}</td><td>${e(l.awb)}</td><td>${e(l.external_no || '')}</td><td>${l.ship_date ? dmy(pdt(l.ship_date)) : ''}</td><td>${e(l.vendor || '')}</td><td>${e(l.service || '')}</td><td>${e(l.destination || '')}</td><td>${e(l.weight_kg)} kg</td>${nq ? '' : `<td>${l.qty || 1}</td>`}<td style="text-align:right">${idr(l.amount)}</td><td style="text-align:right">${idr(l.insurance_fee)}</td></tr>`).join('')}</table></div>` : ''}
+  </body></html>`
+  w.document.open(); w.document.write(html); w.document.close()
+  if (!opt.draft) logEv('download.invoice_print', v.no, { klien: v.cl })
+  // Tunggu logo dan tanda tangan selesai dimuat supaya ikut tercetak.
+  const imgs = [...w.document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r })))
+  await Promise.race([Promise.all(imgs), new Promise((r) => setTimeout(r, 4000))])
+  if (navigator.webdriver) return // pengujian otomatis: jangan buka dialog cetak
+  try { w.focus(); w.print() } catch { /* pengguna bisa tekan Ctrl+P */ }
+}
 
 // ---------- tampilan ---------------------------------------------------------------------
 V.rs = () => {
@@ -309,8 +402,9 @@ async function openInvoice(id) {
   pays.forEach((p) => { hist.push({ t: p.submitted_at, s: 'Bukti bayar dikirim (' + rp(p.amount) + ')' }); if (p.verified_at) hist.push({ t: p.verified_at, s: p.status === 'Diterima' ? 'Pembayaran diterima · Lunas' : 'Bukti bayar ditolak' + (p.note ? ': ' + p.note : '') }) })
   hist.sort((a, b) => String(a.t).localeCompare(String(b.t)))
   const canPay = S.U.role !== 'm' && ['Menunggu Pembayaran', 'Jatuh Tempo'].includes(v.st)
+  if (v.st === 'Draft' && S.U.role === 'm' && X.openDraft) return X.openDraft(v.id)
   drawer(`<h3>${e(v.no)}</h3><p>${e(cn(v.cl))}<br>Periode ${prd(v)} · Total <b>${rp(v.tot)}</b><br>Service charge 1,1%: ${v.sc ? 'dikenakan' : 'tidak dikenakan'}${v.due ? '<br>Jatuh tempo: ' + fd(v.due) : ''}<br><span class="b ${stb(v.st)}">${e(v.st)}</span></p>
-    ${v.pdf ? '<p><button class="btn s" id="ivpdf">⬇ Unduh PDF invoice</button></p>' : '<div class="note">Dokumen PDF invoice belum diunggah TANLOGS.</div>'}
+    <p>${v.st !== 'Draft' ? '<button class="btn" id="ivprt">🖨 Cetak / simpan PDF invoice</button> ' : ''}${v.pdf ? '<button class="btn s" id="ivpdf">⬇ Unduh PDF final' + (v.meterai ? ' (bermeterai)' : '') + '</button>' : ''}</p>${v.meterai && !v.pdf && S.U.role !== 'm' ? '<div class="note">Invoice ini wajib e-Meterai. PDF bermeterai akan tersedia di sini setelah diunggah TANLOGS.</div>' : ''}
     ${prev ? `<div class="note">Invoice revisi, menggantikan ${e(prev.no)}.</div>` : ''}${next ? `<div class="note">Invoice ini sudah diganti oleh <b>${e(next.no)}</b>.</div>` : ''}
     ${v.rnote ? `<div class="note" style="background:var(--erb);color:var(--er)">Catatan revisi dari klien: ${e(v.rnote)}</div>` : ''}${v.rreply ? `<div class="note">Balasan TANLOGS: ${e(v.rreply)}</div>` : ''}
     ${S.U.role === 'm' && X.invAdmin ? X.invAdmin(v) : ''}
@@ -329,6 +423,8 @@ async function openInvoice(id) {
     tst('Permintaan revisi terkirim')
     again(); openInvoice(id)
   }
+  const prt = $('#ivprt')
+  if (prt) prt.onclick = () => printInvoice(v)
   const pdf = $('#ivpdf')
   if (pdf) pdf.onclick = async () => { const { data, error } = await S.sb.storage.from('invoices').createSignedUrl(v.pdf, 300); if (error) return tst('File invoice tidak tersedia'); logEv('download.invoice_pdf', v.no, { klien: v.cl }); window.open(data.signedUrl, '_blank', 'noopener') }
   const pay = $('#ivpay')

@@ -137,15 +137,17 @@ async function loadAll() {
     sb.from('payments').select('*').order('submitted_at', { ascending: false }),
     fetchAll(() => sb.from('bookings').select('*').order('created_at', { ascending: false }).order('id')),
     sb.from('tickets').select('*').order('created_at', { ascending: false }),
+    sb.from('app_settings').select('*'),
   ])
   const err = q.find((r) => r.error)
   if (err) setTimeout(() => $('#m').insertAdjacentHTML('afterbegin', `<div class="note" style="color:var(--er)">Sebagian data gagal dimuat: ${String(err.error.message).replace(/[<>&]/g, '')}</div>`), 50)
-  const [clients, groups, pricing, aliases, ships, profiles, invoices, payments, bookings, tickets] = q.map((r) => r.data ?? [])
+  const [clients, groups, pricing, aliases, ships, profiles, invoices, payments, bookings, tickets, settings] = q.map((r) => r.data ?? [])
+  M.settings = Object.fromEntries(settings.map((r) => [r.key, r.value || '']))
   M.groups = groups
   M.pricing = Object.fromEntries(pricing.map((p) => [p.client_id, p]))
   M.aliases = Object.fromEntries(aliases.map((a) => [a.alias, a.client_id]))
   M.profiles = profiles
-  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp }))
+  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, addr: c.address }))
   UI.SC = Object.fromEntries(pricing.map((p) => [p.client_id, !!p.service_charge]))
   UI.ALL = ships.map(mapShip)
   UI.INV = invoices.map(mapInv)

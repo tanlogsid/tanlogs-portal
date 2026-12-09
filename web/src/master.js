@@ -3,10 +3,10 @@
 // penerbitan invoice dan verifikasi pembayaran. Disalin dari dashboard HTML asli.
 import { readSheet } from 'read-excel-file/browser'
 import writeExcelFile from 'write-excel-file/browser'
-import { live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd } from './ui.js'
+import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd } from './ui.js'
 
 // Data internal master (tidak pernah dimuat di portal klien).
-export const M = { pricing: {}, aliases: {}, groups: [], profiles: [], reload: null }
+export const M = { pricing: {}, aliases: {}, groups: [], profiles: [], settings: {}, reload: null }
 
 // ---------- perhitungan harga (sama dengan dashboard asli) ------------------------------
 const c100 = (x) => Math.ceil(Math.round(x * 100) / 100 / 100 - 1e-12) * 100
@@ -44,95 +44,221 @@ X.tp = () => {
 }
 
 // ---------- Invoice (master) ---------------------------------------------------------------------
-const nextInvoiceNo = (client_id, end) => {
-  const base = `INV-TAN-${end.slice(2, 4)}${end.slice(5, 7)}-${client_id.slice(-3)}`
-  const n = S.INV.filter((x) => x.no.startsWith(base)).length + 1
-  return `${base}-${String(n).padStart(2, '0')}`
+// Nomor invoice mengikuti contoh: INVTAN.bulan/tahun/nomor urut 6 digit (berlanjut, tidak reset).
+// Nomor diberikan saat draft DITERBITKAN, supaya draft yang dihapus tidak membuat nomor loncat.
+const nextInvoiceNo = () => {
+  const d = new Date(), used = S.INV.map((x) => /^INVTAN\.\d{2}\/\d{4}\/(\d+)$/.exec(x.no)).filter(Boolean).map((m) => Number(m[1]))
+  const n = Math.max(Number(M.settings.invoice_last_number) || 0, ...used) + 1
+  return `INVTAN.${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}/${String(n).padStart(6, '0')}`
 }
-X.ivStatusCell = (x) => `<select data-s="${e(x.id)}">${IST.map((s) => `<option${s === x.st ? ' selected' : ''}>${s}</option>`).join('')}</select>`
+const draftNo = () => 'DRAFT-' + Date.now().toString(36).toUpperCase()
+const TERMS = [7, 14, 30]
+const termSel = (id, v) => `<select id="${id}">${TERMS.map((t) => `<option value="${t}"${t === Number(v) ? ' selected' : ''}>${t} hari</option>`).join('')}</select>`
+X.ivStatusCell = (x) => (x.st === 'Draft' ? `<span class="b in">Draft</span> <button class="btn s" data-od="${e(x.id)}">Buka draft</button>` : `<select data-s="${e(x.id)}">${IST.filter((s) => s !== 'Draft').map((s) => `<option${s === x.st ? ' selected' : ''}>${s}</option>`).join('')}</select>`)
+
+// Total invoice dari baris: ongkir (harga tagih) + asuransi + service charge 1,1% bila dikenakan.
+export const totals = (lines, sc, pack = 0) => {
+  const sub = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0), ins = lines.reduce((a, l) => a + (Number(l.insurance_fee) || 0), 0)
+  const svc = sc ? Math.round((sub + ins) * 0.011) : 0, total = sub + ins + svc + (Number(pack) || 0)
+  return { sub, ins, svc, total, meterai: total >= 5000000 }
+}
+
 X.ivTop = () => {
-  const waiting = S.PAY.filter((p) => p.status === 'Menunggu Verifikasi'), ml = (m) => { const [y, mm] = m.split('-'); return ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][mm - 1] + ' ' + y }
-  const rv = S.INV.filter((x) => x.st === 'Revisi Diminta')
-  return (rv.length ? `<div class="c" style="margin-top:14px;border-color:var(--er)"><h3>Permintaan revisi dari klien (${rv.length})</h3><div class="tw"><table><tr><th>No Invoice</th><th>Klien</th><th>Total</th><th>Diminta</th><th>Catatan klien</th></tr>${rv.map((x) => `<tr class="r" data-i="${e(x.id)}"><td><b>${e(x.no)}</b></td><td>${e(cn(x.cl))}</td><td>${rp(x.tot)}</td><td>${fd(x.rat)}</td><td style="white-space:normal">${e(x.rnote)}</td></tr>`).join('')}</table></div><p style="color:var(--mu);margin-bottom:0">Klik baris untuk menerbitkan revisi atau menolak permintaan.</p></div>` : '') + `<div class="c" style="margin-top:14px"><h3>Terbitkan invoice manual</h3><p style="color:var(--mu);margin-top:0">Berdasarkan rekap periode. Pilih "Minta persetujuan klien" agar klien menekan tombol Setuju di menu Tagihan, atau "Langsung tagih".</p><div class="tools"><select id="mc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === S.U.cl ? ' selected' : ''}>${e(c.nama)}</option>`).join('')}</select><select id="mp">${months().map((m) => `<option value="${m}">${ml(m)}</option>`).join('')}</select><select id="ms"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select><label style="color:var(--mu)">PDF (opsional) <input type="file" id="mpdf" accept=".pdf"></label><button class="btn" id="mi">Terbitkan Invoice</button></div><p id="mir" style="color:var(--mu);margin:0"></p></div>
-  <div class="c" style="margin-top:14px"><h3>Bukti bayar menunggu verifikasi (${waiting.length})</h3><div class="tw"><table><tr><th>Tanggal</th><th>Klien</th><th>Invoice</th><th>Jumlah</th><th>Bukti</th><th></th></tr>${waiting.map((p) => `<tr><td>${fd(p.submitted_at)}</td><td>${e(cn(p.client_id))}</td><td>${e(S.INV.find((i) => i.id === p.invoice_id)?.no ?? '')}</td><td>${rp(p.amount)}</td><td><button class="btn s" data-proof="${e(p.id)}">Lihat</button></td><td><button class="btn" data-acc="${e(p.id)}">Terima</button> <button class="btn s" data-rej="${e(p.id)}">Tolak</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--mu)">Tidak ada.</td></tr>'}</table></div></div>`
+  const waiting = S.PAY.filter((p) => p.status === 'Menunggu Verifikasi'), rv = S.INV.filter((x) => x.st === 'Revisi Diminta'), dr = S.INV.filter((x) => x.st === 'Draft')
+  const ml = (m) => { const [y, mm] = m.split('-'); return ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][mm - 1] + ' ' + y }
+  const c0 = S.CL.find((c) => c.id === S.U.cl) || S.CL[0]
+  return (rv.length ? `<div class="c" style="margin-top:14px;border-color:var(--er)"><h3>Permintaan revisi dari klien (${rv.length})</h3><div class="tw"><table><tr><th>No Invoice</th><th>Klien</th><th>Total</th><th>Diminta</th><th>Catatan klien</th></tr>${rv.map((x) => `<tr class="r" data-i="${e(x.id)}"><td><b>${e(x.no)}</b></td><td>${e(cn(x.cl))}</td><td>${rp(x.tot)}</td><td>${fd(x.rat)}</td><td style="white-space:normal">${e(x.rnote)}</td></tr>`).join('')}</table></div><p style="color:var(--mu);margin-bottom:0">Klik baris untuk membuat draft revisi atau menolak permintaan.</p></div>` : '') +
+    `<div class="c" style="margin-top:14px"><h3>Buat draft invoice</h3><p style="color:var(--mu);margin-top:0">Draft dibuat dari data kiriman periode itu dan <b>belum terlihat klien</b>. Di draft Anda bisa mengubah harga tagih per resi (di layar atau lewat Excel), lalu klik Terbitkan ke klien.</p><div class="tools"><select id="mc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === c0?.id ? ' selected' : ''}>${e(c.nama)}</option>`).join('')}</select><select id="mp">${months().map((m) => `<option value="${m}">${ml(m)}</option>`).join('')}</select><label style="color:var(--mu)">Termin ${termSel('mt', c0?.top || 14)}</label><button class="btn" id="mi">Buat draft</button></div><p id="mir" style="color:var(--mu);margin:0"></p></div>` +
+    (dr.length ? `<div class="c" style="margin-top:14px"><h3>Draft invoice (${dr.length}) · belum terlihat klien</h3><div class="tw"><table><tr><th>No Invoice</th><th>Klien</th><th>Periode</th><th>Total</th><th>Termin</th><th>e-Meterai</th><th></th></tr>${dr.map((x) => `<tr><td><b>${e(x.no)}</b>${x.replaces ? ' <small style="color:var(--mu)">revisi</small>' : ''}</td><td>${e(cn(x.cl))}</td><td>${e(x.ym)}</td><td>${rp(x.tot)}</td><td>${x.term || '–'} hari</td><td>${x.tot >= 5000000 ? '<span class="b wa">Wajib</span>' : '–'}</td><td><button class="btn s" data-od="${e(x.id)}">Buka draft</button></td></tr>`).join('')}</table></div></div>` : '') +
+    `<div class="c" style="margin-top:14px"><h3>Bukti bayar menunggu verifikasi (${waiting.length})</h3><div class="tw"><table><tr><th>Tanggal</th><th>Klien</th><th>Invoice</th><th>Jumlah</th><th>Bukti</th><th></th></tr>${waiting.map((p) => `<tr><td>${fd(p.submitted_at)}</td><td>${e(cn(p.client_id))}</td><td>${e(S.INV.find((i) => i.id === p.invoice_id)?.no ?? '')}</td><td>${rp(p.amount)}</td><td><button class="btn s" data-proof="${e(p.id)}">Lihat</button></td><td><button class="btn" data-acc="${e(p.id)}">Terima</button> <button class="btn s" data-rej="${e(p.id)}">Tolak</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--mu)">Tidak ada.</td></tr>'}</table></div></div>` + settingsCard()
 }
-// Laci invoice (master): terbitkan revisi atau tolak permintaan revisi.
+const SET_FIELDS = [['company_name', 'Nama perusahaan'], ['company_address', 'Alamat (boleh beberapa baris)', 1], ['company_email', 'Email'], ['company_npwp', 'NPWP'], ['invoice_bank', 'Rekening bank (beberapa baris)', 1], ['invoice_signer', 'Nama penandatangan'], ['invoice_tax_note', 'Keterangan pajak (beberapa baris)', 1], ['invoice_last_number', 'Nomor invoice terakhir yang sudah dipakai (mis. 14)']]
+const settingsCard = () => `<details class="c" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Pengaturan kop dan isi invoice</summary><div class="g k2" style="margin-top:10px">${SET_FIELDS.map(([k, l, ml]) => `<label style="font-size:12px;color:var(--mu)">${l}<br>${ml ? `<textarea data-set="${k}" rows="3">${e(M.settings[k] || '')}</textarea>` : `<input data-set="${k}" value="${e(M.settings[k] || '')}" style="width:100%">`}</label>`).join('')}<div><span style="font-size:12px;color:var(--mu)">Tanda tangan (PNG transparan, maks 200 KB)</span><br>${M.settings.invoice_signature_img ? `<img src="${e(M.settings.invoice_signature_img)}" alt="" style="height:60px;display:block;margin:4px 0">` : '<small style="color:var(--mu)">Belum ada.</small><br>'}<input type="file" id="set-sign" accept="image/png,image/jpeg"></div></div><p><button class="btn" id="set-save">Simpan pengaturan</button></p></details>`
+async function settingsInit() {
+  const b = $('#set-save')
+  if (!b) return
+  b.onclick = async () => {
+    const rows = [...document.querySelectorAll('[data-set]')].map((i) => ({ key: i.dataset.set, value: i.value.trim() }))
+    const f = $('#set-sign').files[0]
+    if (f) {
+      if (f.size > 200 * 1024) return tst('Gambar tanda tangan maks 200 KB')
+      const url = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f) })
+      rows.push({ key: 'invoice_signature_img', value: url })
+    }
+    const changed = rows.filter((r) => (M.settings[r.key] || '') !== r.value)
+    if (!changed.length) return tst('Tidak ada perubahan')
+    const { error } = await S.sb.from('app_settings').upsert(changed)
+    if (error) return tst('Gagal menyimpan: ' + error.message)
+    changed.forEach((r) => (M.settings[r.key] = r.value))
+    tst('Pengaturan invoice tersimpan'); go('iv')
+  }
+}
+
+// Membuat draft: dari kiriman (baru) atau dari baris invoice lama (revisi).
+async function createDraft({ cl, ym, term, replaces }) {
+  const [ps, pe] = ymBounds(ym), invoice_no = draftNo()
+  let lines
+  if (replaces) {
+    const { data: ol } = await S.sb.from('invoice_lines').select('*, invoice_line_internal(*)').eq('invoice_id', replaces).order('ship_date').order('awb')
+    if (ol?.length) lines = ol.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { awb: l.awb, vendor: l.vendor, external_no: l.external_no, ship_date: l.ship_date, destination: l.destination, service: l.service, weight_kg: l.weight_kg, qty: l.qty || 1, amount: l.amount, insurance_fee: l.insurance_fee, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0 } })
+  }
+  if (!lines) lines = mo2(cl, ym).slice().sort((a, b) => a.ymd.localeCompare(b.ymd) || a.awb.localeCompare(b.awb)).map((d) => ({ awb: d.awb, vendor: d.vendor, external_no: d.ext || null, ship_date: d.ymd, destination: d.dst, service: d.svc, weight_kg: d.w, qty: 1, amount: d.cp, insurance_fee: d.insf, original: d.cp, titipan: d.tt || 0 }))
+  if (!lines.length) throw new Error('Tidak ada kiriman untuk periode ini')
+  const t = totals(lines, !!S.SC[cl])
+  const { data: inv, error } = await S.sb.from('invoices').insert({ invoice_no, client_id: cl, period_start: ps, period_end: pe, total: t.total, subtotal: t.sub, insurance_total: t.ins, service_total: t.svc, service_charge: !!S.SC[cl], meterai: t.meterai, term_days: term, status: 'Draft', created_by: S.me.id, replaces: replaces || null }).select().single()
+  if (error) throw error
+  for (const part of chunk(lines, 500)) {
+    const { data: ins, error: e1 } = await S.sb.from('invoice_lines').insert(part.map((l) => ({ invoice_id: inv.id, awb: l.awb, vendor: l.vendor, external_no: l.external_no, ship_date: l.ship_date, destination: l.destination, service: l.service, weight_kg: l.weight_kg, qty: l.qty || 1, amount: l.amount, insurance_fee: l.insurance_fee }))).select('id,awb')
+    if (e1) { await S.sb.from('invoices').delete().eq('id', inv.id); throw e1 }
+    const by = Object.fromEntries(part.map((l) => [l.awb, l]))
+    const { error: e2 } = await S.sb.from('invoice_line_internal').insert(ins.map((r) => ({ line_id: r.id, original_price: by[r.awb].original, titipan: by[r.awb].titipan })))
+    if (e2) { await S.sb.from('invoices').delete().eq('id', inv.id); throw e2 }
+  }
+  const v = mapInv(inv)
+  S.INV.unshift(v)
+  return v
+}
+
+// ---------- Editor draft invoice ------------------------------------------------------------------
+let DR = null // { v, lines: [{id, awb, ..., amount, original, titipan}] }
+export async function openDraft(id) {
+  const v = S.INV.find((x) => x.id === id)
+  if (!v) return
+  $('#dr').classList.remove('o')
+  $('#m').innerHTML = '<div class="c">Memuat draft...</div>'
+  const { data, error } = await S.sb.from('invoice_lines').select('*, invoice_line_internal(*)').eq('invoice_id', id).order('ship_date').order('awb')
+  if (error) return ($('#m').innerHTML = `<div class="c err">Gagal memuat draft: ${e(error.message)}</div>`)
+  DR = { v, lines: data.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { ...l, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0, orig_amount: l.amount, orig_qty: l.qty } }) }
+  drawDraft()
+}
+const draftTotals = () => totals(DR.lines, DR.v.sc, DR.v.packa)
+function drawDraft() {
+  const { v, lines } = DR, t = draftTotals(), prev = v.replaces && S.INV.find((x) => x.id === v.replaces)
+  $('#m').innerHTML = `<p><button class="btn s" id="dv-back">← Kembali ke Invoice & Pembayaran</button></p>
+  <div class="note">DRAFT · belum terlihat klien. Ubah kolom <b>Harga tagih</b> (misalnya untuk titipan cashback). Harga jual asli tetap tersimpan di draft dan tidak ditampilkan ke klien. Klien hanya melihat harga tagih setelah Anda klik <b>Terbitkan ke klien</b>.</div>
+  <div class="g k4"><div class="c kpi"><small>No invoice</small><div style="font-size:18px">${e(v.no)}</div><small>${e(cn(v.cl))} · ${e(v.ym)}${prev ? ' · revisi dari ' + e(prev.no) : ''}</small></div><div class="c kpi"><small>Harga jual asli</small><div style="font-size:20px">${rp(lines.reduce((a, l) => a + Number(l.original), 0))}</div></div><div class="c kpi"><small>Ongkir ditagih</small><div style="font-size:20px" id="dv-sub">${rp(t.sub)}</div></div><div class="c kpi"><small>Asuransi + service charge</small><div style="font-size:20px" id="dv-x">${rp(t.ins + t.svc)}</div></div><div class="c kpi"><small>Total invoice</small><div style="font-size:20px;color:var(--pr)" id="dv-tot">${rp(t.total)}</div><small id="dv-mt">${t.meterai ? '<span class="b wa">Wajib e-Meterai (≥ Rp5 juta)</span>' : 'Tanpa meterai (< Rp5 juta)'}</small></div></div>
+  <div class="c" style="margin-top:14px"><div class="tools"><label style="color:var(--mu)">Termin ${termSel('dv-term', v.term || 14)}</label><label style="color:var(--mu)">Packing kayu: qty <input type="number" id="dv-pq" min="0" value="${v.packq || 0}" style="width:60px"> Rp <input type="number" id="dv-pa" min="0" step="100" value="${v.packa || 0}" style="width:110px"></label><label style="color:var(--mu)"><input type="checkbox" id="dv-att"${v.attach ? ' checked' : ''}> Lampirkan rincian resi</label><label style="color:var(--mu)">Setelah terbit <select id="dv-st"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select></label><button class="btn s" id="dv-save">💾 Simpan draft</button><button class="btn s" id="dv-xl">⬇ Unduh draft Excel</button><label class="btn s" style="display:inline-block">⬆ Unggah Excel hasil edit<input type="file" id="dv-up" accept=".xlsx" hidden></label><button class="btn s" id="dv-print">🖨 Pratinjau cetak</button><button class="btn s" id="dv-del">Hapus draft</button><button class="btn" id="dv-pub">✔ Terbitkan ke klien</button></div><p id="dv-msg" style="color:var(--mu);margin:0"></p>
+  <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Resi</th><th>No Eksternal</th><th>Tanggal</th><th>Tujuan</th><th>Layanan</th><th>Berat</th>${noQty(v.cl) ? '' : '<th>Qty</th>'}<th>Harga jual asli</th><th>Titipan</th><th>Harga tagih (ke klien)</th><th>Asuransi</th></tr>${lines.map((l, i) => `<tr><td>${i + 1}</td><td><b>${e(l.awb)}</b></td><td>${e(l.external_no || '–')}</td><td>${fd(l.ship_date)}</td><td>${e(l.destination)}</td><td>${e(l.service)}</td><td>${e(l.weight_kg)} kg</td>${noQty(v.cl) ? '' : `<td><input type="number" min="1" step="1" data-qt="${i}" value="${l.qty || 1}" style="width:64px"></td>`}<td>${rp(l.original)}</td><td>${l.titipan ? rp(l.titipan) : '–'}</td><td><input type="number" min="0" step="100" data-ln="${i}" value="${l.amount}" style="width:130px${l.amount !== Number(l.original) ? ';border-color:var(--pr);background:var(--pl)' : ''}"></td><td>${rp(l.insurance_fee)}</td></tr>`).join('')}</table></div></div>`
+  const refresh = () => { const t2 = draftTotals(); $('#dv-sub').textContent = rp(t2.sub); $('#dv-x').textContent = rp(t2.ins + t2.svc); $('#dv-tot').textContent = rp(t2.total); $('#dv-mt').innerHTML = t2.meterai ? '<span class="b wa">Wajib e-Meterai (≥ Rp5 juta)</span>' : 'Tanpa meterai (< Rp5 juta)' }
+  $('#dv-pq').oninput = () => { DR.v.packq = Math.max(0, Math.round(Number($('#dv-pq').value) || 0)) }
+  $('#dv-pa').oninput = () => { DR.v.packa = Math.max(0, Math.round(Number($('#dv-pa').value) || 0)); refresh() }
+  $('#dv-att').onchange = () => { DR.v.attach = $('#dv-att').checked }
+  document.querySelectorAll('[data-qt]').forEach((inp) => (inp.oninput = () => { DR.lines[inp.dataset.qt].qty = Math.max(1, Math.round(Number(inp.value) || 1)) }))
+  document.querySelectorAll('[data-ln]').forEach((inp) => (inp.oninput = () => { DR.lines[inp.dataset.ln].amount = Math.max(0, Math.round(Number(inp.value) || 0)); refresh() }))
+  $('#dv-back').onclick = () => go('iv')
+  $('#dv-save').onclick = async () => { if (await saveDraft()) tst('Draft tersimpan') }
+  $('#dv-xl').onclick = async () => {
+    await writeExcelFile([['Resi', 'No Eksternal', 'Tanggal', 'Tujuan', 'Layanan', 'Berat (kg)', 'Qty', 'Harga jual asli', 'Titipan', 'Harga tagih (ubah kolom ini)', 'Asuransi'], ...lines.map((l) => [l.awb, l.external_no || '', l.ship_date, l.destination || '', l.service || '', Number(l.weight_kg) || 0, Number(l.qty) || 1, Number(l.original), Number(l.titipan) || 0, Number(l.amount), Number(l.insurance_fee)])]).toFile(`draft-${v.no}.xlsx`)
+    logEv('export.invoice_draft_excel', v.no, { baris: lines.length })
+  }
+  $('#dv-up').onchange = async (ev) => {
+    const f = ev.target.files[0]
+    ev.target.value = ''
+    if (!f) return
+    let raw
+    try { raw = await readSheet(f) } catch { return tst('File tidak bisa dibaca') }
+    const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()), ia = h.indexOf('resi'), ip = h.findIndex((x) => x.startsWith('harga tagih')), iq = h.indexOf('qty')
+    if (ia < 0 || ip < 0) return tst('Kolom "Resi" dan "Harga tagih" tidak ditemukan. Pakai file dari tombol Unduh draft Excel.')
+    const by = Object.fromEntries(DR.lines.map((l, i) => [l.awb, i]))
+    let n = 0, miss = 0
+    raw.slice(1).forEach((r) => { const i = by[String(r[ia] ?? '').trim()], p = Math.round(Number(r[ip])); if (i === undefined) { if (r[ia]) miss++; return } if (p >= 0 && p !== DR.lines[i].amount) { DR.lines[i].amount = p; n++ } if (iq >= 0 && Number(r[iq]) >= 1) DR.lines[i].qty = Math.round(Number(r[iq])) })
+    drawDraft()
+    $('#dv-msg').textContent = `${n} harga tagih diperbarui dari Excel${miss ? `, ${miss} resi di file tidak ada di draft (diabaikan)` : ''}. Klik Simpan draft atau Terbitkan.`
+  }
+  $('#dv-print').onclick = () => printInvoice({ ...v, term: Number($('#dv-term').value) }, { lines: DR.lines, draft: true })
+  $('#dv-del').onclick = async () => {
+    if ($('#dv-del').dataset.sure !== '1') { $('#dv-del').dataset.sure = '1'; $('#dv-del').textContent = 'Klik sekali lagi untuk menghapus'; return }
+    const { error } = await S.sb.from('invoices').delete().eq('id', v.id)
+    if (error) return tst('Gagal menghapus: ' + error.message)
+    S.INV.splice(S.INV.indexOf(v), 1)
+    tst('Draft dihapus'); go('iv')
+  }
+  $('#dv-pub').onclick = publishDraft
+}
+async function saveDraft() {
+  const { v, lines } = DR, changed = lines.filter((l) => l.amount !== l.orig_amount || (l.qty || 1) !== (l.orig_qty || 1))
+  for (const l of changed) {
+    const { error } = await S.sb.from('invoice_lines').update({ amount: l.amount, qty: l.qty || 1 }).eq('id', l.id)
+    if (error) { tst('Gagal menyimpan: ' + error.message); return false }
+    l.orig_amount = l.amount; l.orig_qty = l.qty
+  }
+  const t = draftTotals(), term = Number($('#dv-term').value)
+  const { error } = await S.sb.from('invoices').update({ total: t.total, subtotal: t.sub, insurance_total: t.ins, service_total: t.svc, meterai: t.meterai, term_days: term, packing_qty: v.packq || 0, packing_amount: v.packa || 0, attach_detail: !!v.attach }).eq('id', v.id)
+  if (error) { tst('Gagal menyimpan: ' + error.message); return false }
+  Object.assign(v, { tot: t.total, sub: t.sub, ins: t.ins, svc: t.svc, meterai: t.meterai, term })
+  return true
+}
+async function publishDraft() {
+  const b = $('#dv-pub')
+  b.disabled = true
+  if (!(await saveDraft())) return (b.disabled = false)
+  const { v } = DR, status = $('#dv-st').value, now = new Date(), no = nextInvoiceNo()
+  const due = new Date(now.getTime() + v.term * 864e5).toISOString().slice(0, 10)
+  if (v.replaces) {
+    const old = S.INV.find((x) => x.id === v.replaces)
+    const r = await S.sb.from('invoices').update({ status: 'Direvisi', revision_reply: 'Diganti dengan ' + no }).eq('id', v.replaces)
+    if (r.error) { b.disabled = false; return tst('Gagal menandai invoice lama: ' + r.error.message) }
+    if (old) { old.st = 'Direvisi'; old.rreply = 'Diganti dengan ' + no }
+  }
+  const { data, error } = await S.sb.from('invoices').update({ invoice_no: no, status, due_date: due, published_at: now.toISOString() }).eq('id', v.id).select().single()
+  if (error) { b.disabled = false; return tst('Gagal menerbitkan: ' + error.message) }
+  Object.assign(v, mapInv(data))
+  tst(`Invoice ${v.no} diterbitkan ke klien${v.meterai ? '. Jangan lupa bubuhkan e-Meterai lalu unggah PDF-nya.' : ''}`)
+  go('iv')
+}
+
+// Laci invoice (master): PDF bermeterai, draft revisi, tolak revisi.
 X.invAdmin = (v) => {
-  if (!['Revisi Diminta', 'Menunggu Persetujuan', 'Menunggu Pembayaran', 'Jatuh Tempo'].includes(v.st)) return ''
-  const re = calc(mo2(v.cl, v.ym), v.cl)
-  return `<div class="c" style="margin:10px 0"><h3>Terbitkan revisi</h3><p style="color:var(--mu);margin-top:0">Invoice ini akan berstatus Direvisi dan diganti nomor baru ${e(nextInvoiceNo(v.cl, v.pe))}. Total dihitung ulang dari data kiriman saat ini: <b>${rp(re)}</b>. Ubah jika perlu.</p>
-    <div class="tools"><label style="color:var(--mu)">Total baru<br><input type="number" id="rv-tot" value="${re}" min="0" style="width:160px"></label><label style="color:var(--mu)">Status<br><select id="rv-st"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select></label><label style="color:var(--mu)">PDF (opsional)<br><input type="file" id="rv-pdf" accept=".pdf"></label></div>
-    <textarea id="rv-msg" placeholder="Catatan untuk klien (mis. harga resi X sudah dikoreksi)"></textarea><p><button class="btn" id="rv-go">Terbitkan revisi</button></p>
-    ${v.st === 'Revisi Diminta' ? '<p><button class="btn s" id="rv-no">Tolak permintaan revisi (pakai catatan di atas sebagai alasan)</button></p>' : ''}</div>`
+  if (v.st === 'Draft') return '<p><button class="btn" data-od="' + e(v.id) + '">Buka editor draft</button></p>'
+  const pdf = `<div class="c" style="margin:10px 0"><h3>Dokumen PDF</h3><p style="color:var(--mu);margin-top:0">${v.meterai ? '<span class="b wa">Wajib e-Meterai</span> Cetak invoice ke PDF, bubuhkan e-Meterai lewat layanan resmi, lalu unggah PDF hasilnya di sini.' : 'Opsional: unggah PDF invoice final. Jika kosong, klien mencetak invoice langsung dari portal.'}</p><input type="file" id="ap-pdf" accept=".pdf"> <button class="btn s" id="ap-up">Unggah PDF</button></div>`
+  if (!['Revisi Diminta', 'Menunggu Persetujuan', 'Menunggu Pembayaran', 'Jatuh Tempo'].includes(v.st)) return pdf
+  const hasDraft = S.INV.some((x) => x.replaces === v.id && x.st === 'Draft')
+  return pdf + `<div class="c" style="margin:10px 0"><h3>Revisi</h3><p style="color:var(--mu);margin-top:0">Buat draft revisi dari baris invoice ini (nomor baru diberikan saat terbit). Invoice ini baru berstatus Direvisi saat draft revisi diterbitkan.</p>${hasDraft ? '<p><span class="b in">Draft revisi sudah ada</span> (lihat daftar Draft invoice)</p>' : '<p><button class="btn" id="rv-go">Buat draft revisi</button></p>'}
+    ${v.st === 'Revisi Diminta' ? '<textarea id="rv-msg" placeholder="Alasan menolak permintaan revisi"></textarea><p><button class="btn s" id="rv-no">Tolak permintaan revisi</button></p>' : ''}</div>`
 }
 X.invAdminInit = (v, reopen) => {
-  const go_ = $('#rv-go')
-  if (!go_) return
-  go_.onclick = async () => {
-    const total = Math.round(Number($('#rv-tot').value)), msg = $('#rv-msg').value.trim()
-    if (!(total > 0)) return tst('Isi total baru')
-    go_.disabled = true
-    const invoice_no = nextInvoiceNo(v.cl, v.pe)
-    let pdf_path = null
-    const f = $('#rv-pdf').files[0]
-    if (f) {
-      pdf_path = `${v.cl}/${invoice_no}.pdf`
-      const up = await S.sb.storage.from('invoices').upload(pdf_path, f, { contentType: 'application/pdf', upsert: true })
-      if (up.error) { go_.disabled = false; return tst('Upload PDF gagal: ' + up.error.message) }
-    }
-    // Tandai invoice lama dulu supaya tidak ada dua invoice berlaku untuk periode yang sama.
-    const o = await S.sb.from('invoices').update({ status: 'Direvisi', revision_reply: msg || 'Diganti dengan ' + invoice_no }).eq('id', v.id)
-    if (o.error) { go_.disabled = false; return tst('Gagal: ' + o.error.message) }
-    const c = S.CL.find((x) => x.id === v.cl), due = new Date(Date.now() + (c?.top || 14) * 864e5).toISOString().slice(0, 10)
-    const { data, error } = await S.sb.from('invoices').insert({ invoice_no, client_id: v.cl, period_start: v.ps, period_end: v.pe, total, service_charge: !!S.SC[v.cl], status: $('#rv-st').value, due_date: due, pdf_path, created_by: S.me.id, replaces: v.id, revision_reply: msg || null }).select().single()
-    if (error) {
-      await S.sb.from('invoices').update({ status: v.st }).eq('id', v.id)
-      go_.disabled = false
-      return tst('Gagal menerbitkan revisi: ' + error.message)
-    }
-    v.st = 'Direvisi'; v.rreply = msg || 'Diganti dengan ' + invoice_no
-    S.INV.unshift(mapInv(data))
-    tst('Revisi ' + invoice_no + ' diterbitkan')
-    go('iv'); reopen()
+  const up = $('#ap-up')
+  if (up) up.onclick = async () => {
+    const f = $('#ap-pdf').files[0]
+    if (!f) return tst('Pilih file PDF dulu')
+    const path = `${v.cl}/${v.no}.pdf`
+    const r = await S.sb.storage.from('invoices').upload(path, f, { contentType: 'application/pdf', upsert: true })
+    if (r.error) return tst('Upload gagal: ' + r.error.message)
+    const { error } = await S.sb.from('invoices').update({ pdf_path: path }).eq('id', v.id)
+    if (error) return tst('Gagal menyimpan: ' + error.message)
+    v.pdf = path; tst('PDF tersimpan'); reopen()
+  }
+  const g = $('#rv-go')
+  if (g) g.onclick = async () => {
+    g.disabled = true
+    try { const d = await createDraft({ cl: v.cl, ym: v.ym, term: v.term || S.CL.find((c) => c.id === v.cl)?.top || 14, replaces: v.id }); openDraft(d.id) } catch (err) { g.disabled = false; tst('Gagal: ' + (err.message || err)) }
   }
   const no = $('#rv-no')
   if (no) no.onclick = async () => {
     const msg = $('#rv-msg').value.trim()
-    if (msg.length < 5) return tst('Tulis alasan penolakan di kotak catatan')
+    if (msg.length < 5) return tst('Tulis alasan penolakan')
     const back = v.approved ? 'Menunggu Pembayaran' : 'Menunggu Persetujuan'
     const { error } = await S.sb.from('invoices').update({ status: back, revision_reply: msg }).eq('id', v.id)
     if (error) return tst('Gagal: ' + error.message)
     v.st = back; v.rreply = msg
-    tst('Permintaan revisi ditolak')
-    go('iv'); reopen()
+    tst('Permintaan revisi ditolak'); go('iv'); reopen()
   }
 }
+X.openDraft = (id) => openDraft(id)
 X.ivInit = () => {
   const preview = () => {
     const cl = $('#mc').value, m = $('#mp').value, l = mo2(cl, m), dup = S.INV.find((x) => x.cl === cl && x.ym === m && live(x))
-    $('#mir').innerHTML = dup ? `Sudah ada invoice <b>${e(dup.no)}</b> untuk periode ini.` : `${l.length} kiriman · total <b>${rp(calc(l, cl))}</b>${S.SC[cl] ? ' (termasuk service charge 1,1%)' : ''} · nomor ${e(nextInvoiceNo(cl, ymBounds(m)[1]))}`
+    $('#mir').innerHTML = dup ? `Sudah ada invoice <b>${e(dup.no)}</b> (${e(dup.st)}) untuk periode ini. Untuk mengubahnya, buka invoice itu lalu buat draft revisi.` : `${l.length} kiriman · perkiraan total <b>${rp(calc(l, cl))}</b> · nomor berikutnya saat terbit: ${e(nextInvoiceNo())}`
     $('#mi').disabled = !!dup || !l.length
   }
-  ;['#mc', '#mp'].forEach((s) => ($(s).onchange = preview))
+  $('#mc').onchange = () => { const c = S.CL.find((x) => x.id === $('#mc').value); if (c) $('#mt').value = String(TERMS.includes(c.top) ? c.top : 14); preview() }
+  $('#mp').onchange = preview
   preview()
   $('#mi').onclick = async () => {
-    const cl = $('#mc').value, m = $('#mp').value, [ps, pe] = ymBounds(m), c = S.CL.find((x) => x.id === cl)
-    const invoice_no = nextInvoiceNo(cl, pe), total = calc(mo2(cl, m), cl)
     $('#mi').disabled = true
-    let pdf_path = null
-    const f = $('#mpdf').files[0]
-    if (f) {
-      pdf_path = `${cl}/${invoice_no}.pdf`
-      const up = await S.sb.storage.from('invoices').upload(pdf_path, f, { contentType: 'application/pdf', upsert: true })
-      if (up.error) { $('#mi').disabled = false; return tst('Upload PDF gagal: ' + up.error.message) }
-    }
-    const due = new Date(Date.now() + (c?.top || 14) * 864e5).toISOString().slice(0, 10)
-    const { data, error } = await S.sb.from('invoices').insert({ invoice_no, client_id: cl, period_start: ps, period_end: pe, total, service_charge: !!S.SC[cl], status: $('#ms').value, due_date: due, pdf_path, created_by: S.me.id }).select().single()
-    if (error) { $('#mi').disabled = false; return tst('Gagal: ' + error.message) }
-    S.INV.unshift(mapInv(data))
-    tst('Invoice ' + invoice_no + ' diterbitkan')
-    go('iv')
+    try { const d = await createDraft({ cl: $('#mc').value, ym: $('#mp').value, term: Number($('#mt').value) }); openDraft(d.id) } catch (err) { $('#mi').disabled = false; tst('Gagal membuat draft: ' + (err.message || err)) }
   }
+  settingsInit()
 }
 document.addEventListener('change', async (ev) => {
   if (!S.U || S.U.role !== 'm') return
@@ -165,6 +291,7 @@ document.addEventListener('click', async (ev) => {
   if (!S.U || S.U.role !== 'm') return
   const b = ev.target.closest('button')
   if (!b) return
+  if (b.dataset.od) return openDraft(b.dataset.od)
   if (b.dataset.proof) {
     const p = S.PAY.find((x) => x.id === b.dataset.proof)
     const { data } = await S.sb.storage.from('payment-proofs').createSignedUrl(p.proof_path, 300)
@@ -312,6 +439,7 @@ V.mk = () => `<div class="note">Area internal TANLOGS: seluruh klien dan laporan
   const a = x.reduce((s, d) => s + d.vc, 0), b = x.reduce((s, d) => s + d.cost, 0), t = x.reduce((s, d) => s + d.tt, 0), f = x.reduce((s, d) => s + d.pf, 0), kk = x.reduce((s, d) => s + d.ko, 0), o = b - t, base = MB === 'HARGA KLIEN' ? o : a
   return `<tr><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td>${acc.map((p_) => `${e(p_.email || '–')}${p_.active ? '' : ' <span class="b er">nonaktif</span>'}`).join('<br>') || '<span style="color:var(--mu)">Belum diundang</span>'}</td><td>${c.grp ? e(c.grp) + ' · ' + e(gname(c.grp)) : '-'}</td><td><span class="b ${c.status === 'AKTIF' ? 'ok' : 'wa'}">${c.status === 'SLEEP' ? 'SLEEP (tanpa kiriman)' : e(c.status === 'AKTIF' ? 'Aktif' : c.status)}</span></td><td>${e(c.cut)}</td><td>${c.top} hari kalender</td><td>${c.npwp ? 'YA' : 'TIDAK'}</td><td><small>${e(p.price_basis || '')}<br>Markup: ${e(p.markup_note || '–')}<br>Cashback: ${e(p.cashback_type || '')}${p.cashback_value ? ' ' + e(p.cashback_value) : ''}</small></td><td>${x.length || '–'}</td>${x.length ? `<td>${rp(a)}</td><td>${rp(b)}</td><td>${rp(t)}</td><td>${kk ? '−' + rp(kk) : '–'}</td><td><b>${rp(f)}</b> (${(base ? (f / base) * 100 : 0).toFixed(1)}%)</td>` : '<td>–</td><td>–</td><td>–</td><td>–</td><td>–</td>'}<td><label><input type="checkbox" data-sc="${e(c.id)}"${S.SC[c.id] ? ' checked' : ''}> ${S.SC[c.id] ? 'Dikenakan' : 'Tidak dikenakan'}</label></td><td><input type="checkbox" data-tm="${e(c.id)}"${g.M ? ' checked' : ''}></td><td><input type="checkbox" data-tk="${e(c.id)}"${g.K ? ' checked' : ''}></td></tr>`
 }).join('')}</table></div></div>
+<div class="c" style="margin-top:14px"><h3>Data tagihan klien (BILL TO) dan termin</h3><p style="margin-top:0;color:var(--mu)">Dipakai di cetakan invoice. CORP. CODE = kode klien di Master Klien. Termin menjadi default saat membuat draft invoice (bisa diubah per invoice). HKM Group dicetak tanpa kolom QTY.</p><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>PIC (mis. Bp. Stephen)</th><th>Alamat</th><th>Termin</th><th>Format</th><th></th></tr>${S.CL.map((c) => `<tr data-bill="${e(c.id)}"><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td><input data-bf="pic_name" value="${e(c.pic || '')}" style="width:150px"></td><td><textarea data-bf="address" rows="2" style="min-width:260px;min-height:0">${e(c.addr || '')}</textarea></td><td><select data-bf="payment_terms_days">${[7, 14, 30].map((t) => `<option value="${t}"${t === c.top ? ' selected' : ''}>${t} hari</option>`).join('')}</select></td><td>${noQty(c.id) ? 'Tanpa QTY' : 'Dengan QTY'}</td><td><button class="btn s" data-billsave="${e(c.id)}">Simpan</button></td></tr>`).join('')}</table></div></div>
 <div class="c" style="margin-top:14px"><h3>Akun admin tim, klien, dan grup</h3><p style="margin-top:0;color:var(--mu)">Pilih "Buat akun dengan password" untuk membuat akun langsung, lalu berikan email dan password ke PIC klien lewat jalur pribadi (WhatsApp/telepon), jangan di grup. Klien bisa mengganti password sendiri setelah masuk (tombol Ganti password di pojok kanan atas). "Kirim undangan email" baru berfungsi setelah SMTP dipasang.</p>
 <form id="inv-f" class="tools"><select id="inv-mode"><option value="create">Buat akun dengan password</option><option value="invite">Kirim undangan email</option></select><input id="inv-email" type="email" placeholder="Email PIC" required autocomplete="off"><select id="inv-role"><option value="client">Akun klien</option><option value="group">Akun grup</option>${isOwner() ? '<option value="master">Admin tim (akses penuh)</option>' : ''}</select><select id="inv-target"></select><input id="inv-name" placeholder="Nama tampilan (opsional)"><input id="inv-pass" type="text" placeholder="Password (min 10 karakter)" minlength="10" autocomplete="off" style="font-family:monospace"><button type="button" class="btn s" id="inv-gen">Buat acak</button><button class="btn" id="inv-go">Buat akun</button></form><p class="err" id="inv-err"></p>
 <div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? (p.id === owner()?.id ? 'Pemilik' : 'Admin tim') : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? 'Semua klien, margin, dan biaya vendor' : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id ? '<span style="color:var(--mu)">Akun Anda' + (isOwner() ? ' (pemilik)' : '') + '</span>' : p.role === 'master' && !isOwner() ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="btn s" data-pw="${e(p.id)}">Ganti password</button>`}</td></tr>`).join('')}</table></div></div>`
@@ -348,6 +476,15 @@ I.mk = () => {
     else tst(`Undangan terkirim ke ${body.email}.`)
   }
   $('#m').onclick = async (ev) => {
+    const bs = ev.target.closest('[data-billsave]')
+    if (bs) {
+      const tr = bs.closest('tr'), f = (k) => tr.querySelector(`[data-bf="${k}"]`).value.trim(), id = bs.dataset.billsave
+      const patch = { pic_name: f('pic_name') || null, address: f('address') || null, payment_terms_days: Number(f('payment_terms_days')) }
+      const { error } = await S.sb.from('clients').update(patch).eq('id', id)
+      if (error) return tst('Gagal: ' + error.message)
+      Object.assign(S.CL.find((c) => c.id === id), { pic: patch.pic_name, addr: patch.address, top: patch.payment_terms_days })
+      return tst('Data tagihan ' + id + ' tersimpan')
+    }
     const pw = ev.target.closest('[data-pw]')
     if (pw) return pwDrawer(M.profiles.find((x) => x.id === pw.dataset.pw))
     const b = ev.target.closest('[data-act]')

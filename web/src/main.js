@@ -144,14 +144,14 @@ async function start() {
 
 async function loadAll() {
   const [c, s, i, p, t, b] = await Promise.all([
-    sb.from('clients').select('id,name,billing_cycle,payment_terms_days').order('id'),
+    sb.from('clients').select('*').order('id'),
     fetchAll(() => sb.from('shipments').select('*').order('ship_date', { ascending: false }).order('awb')),
     sb.from('invoices').select('*').order('period_start', { ascending: false }),
     sb.from('payments').select('*').order('submitted_at', { ascending: false }),
     sb.from('tickets').select('*').order('created_at', { ascending: false }),
     sb.from('bookings').select('*').order('created_at', { ascending: false }).limit(500),
   ])
-  UI.CL = (c.data ?? []).map((x) => ({ id: x.id, nama: x.name, cut: x.billing_cycle, top: x.payment_terms_days }))
+  UI.CL = (c.data ?? []).map((x) => ({ id: x.id, nama: x.name, cut: x.billing_cycle, top: x.payment_terms_days, grp: x.group_id, pic: x.pic_name, addr: x.address }))
   UI.ALL = (s.data ?? []).map(mapShip)
   UI.INV = (i.data ?? []).map(mapInv)
   UI.PAY = p.data ?? []
