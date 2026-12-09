@@ -27,7 +27,8 @@ Deno.serve(async (req) => {
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
   const { data: u } = await admin.auth.getUser(token)
   if (!u?.user) return json(401, { error: 'Belum login' })
-  const { data: me } = await admin.from('profiles').select('role, active').eq('id', u.user.id).maybeSingle()
+  const { data: me, error: meErr } = await admin.from('profiles').select('role, active').eq('id', u.user.id).maybeSingle()
+  if (meErr) return json(500, { error: 'Fungsi tidak bisa membaca profil (' + meErr.message + '). Jalankan SQL 0008_service_role_grants.sql.' })
   if (!me || me.role !== 'master' || !me.active) return json(403, { error: 'Khusus akun master' })
   // Pemilik = akun master pertama. Hanya pemilik yang boleh membuat / mengubah akun admin lain.
   const { data: owner } = await admin.from('profiles').select('id').eq('role', 'master')
