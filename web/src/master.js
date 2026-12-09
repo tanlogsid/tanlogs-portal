@@ -392,8 +392,16 @@ export function priceFor(cl, x) {
   const pub = /publish/i.test(p.price_basis ?? ''), hkm = /forward terpisah/i.test(p.markup_note ?? '')
   const vc = Number(x.vc) || 0, rk = Number(x.rk) || 0, fw = Number(x.fw) || 0
   const base = { base_rate: vc, markup_rate: mk, cashback_rate: kom, profit_cut_rate: pk, publish_rate: pub, rate_kirim: rk || null, forward_fee: fw || null, special_rule_hkm: hkm }
+  if (x.vendor === 'ID Express' && x.std) {
+    // Rumus ID Express: publish = Biaya Pengiriman Standar (+ asuransi + biaya lain, diteruskan).
+    // Vendor + markup (HKM Grup, Lintas): harga PKS (setelah diskon) + markup Reguler 15% / iDtruck 10%, + titipan bila cashback % harga jual.
+    const pass = (Number(x.ins) || 0) + (Number(x.oth) || 0), truck = /truck/i.test(x.svc ?? ''), pks = Math.round(x.std * (1 - (truck ? 0.15 : 0.3)))
+    if (pub) return { ...base, base_rate: x.std + pass, markup_rate: 0, price: x.std + pass, ours: x.std + pass, titipan: 0, how: 'ID Express publish (standar + asuransi)' }
+    const m2 = truck ? 0.1 : 0.15, o = Math.round(pks * (1 + m2)), t = kom > 0 && kom < 1 ? Math.round(o / (1 - kom)) - o : 0
+    return { ...base, base_rate: pks, markup_rate: m2, price: o + t + pass, ours: o + pass, titipan: t, how: `ID Express PKS + ${m2 * 100}%${pass ? ' + asuransi' : ''}` }
+  }
   if (hkm && (rk || fw)) { const m = 1 + mk, A = c100(rk * m), B = c100(fw * m), o = A + B, t = kom > 0 && kom < 1 ? c100(kom * A) + c100(kom * B) : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'aturan HKM' } }
-  if (!pub && mk && vc) { const o = c100(vc * (1 + mk)), t = kom > 0 && kom < 1 ? Math.round(o / (1 - kom)) - o : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'vendor + markup' } }
+  if (!pub && mk && vc) { const o = Math.round(vc * (1 + mk)), t = kom > 0 && kom < 1 ? Math.round(o / (1 - kom)) - o : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'vendor + markup' } }
   if (pub) {
     const prev = lastPrice().get(`${cl}|${x.vendor}|${String(x.dst ?? '').trim().toUpperCase()}|${Number(x.w) || 0}`)
     if (prev) return { ...base, base_rate: prev.cost, price: prev.cost, ours: prev.cost, titipan: 0, how: 'harga terakhir ke tujuan & berat sama' }
@@ -465,7 +473,7 @@ I.vd = () => {
       vMore(true)
       const tb = $('#vall tbody')
       if (tb) {
-        tb.onchange = (ev) => { const c = ev.target.closest('[data-ci]'); if (!c) return; const a = VRX.add[c.dataset.ci], pi = tb.querySelector(`[data-pi="${c.dataset.ci}"]`); a.client_id = c.value; c.closest('tr').style.background = c.value ? '' : '#fff3b0'; if (pi && !a.manual) { const q = priceFor(c.value, { vc: a.vc, rk: a.rk, fw: a.fw, dst: a.destination, w: a.w, vendor: a.vendor, awb: a.awb }); pi.value = q.price ?? ''; a.price = q.price; a.how = q.how; const ph = tb.querySelector(`[data-ph="${c.dataset.ci}"]`); if (ph) ph.textContent = q.how || '' } }
+        tb.onchange = (ev) => { const c = ev.target.closest('[data-ci]'); if (!c) return; const a = VRX.add[c.dataset.ci], pi = tb.querySelector(`[data-pi="${c.dataset.ci}"]`); a.client_id = c.value; c.closest('tr').style.background = c.value ? '' : '#fff3b0'; if (pi && !a.manual) { const q = priceFor(c.value, { ...a, dst: a.destination }); pi.value = q.price ?? ''; a.price = q.price; a.how = q.how; const ph = tb.querySelector(`[data-ph="${c.dataset.ci}"]`); if (ph) ph.textContent = q.how || '' } }
         tb.oninput = (ev) => { const pi = ev.target.closest('[data-pi]'); if (pi) { const a = VRX.add[pi.dataset.pi]; a.price = pi.value === '' ? null : Math.round(Number(pi.value)); a.manual = pi.value !== '' } }
       }
       const only = $('#vonly')
@@ -508,9 +516,11 @@ const idxStatus = (s, r) => {
 const n0 = (v) => Math.round(Number(String(v ?? '').replace(/[^0-9.-]/g, '')) || 0)
 // Ubah baris file vendor ke bentuk standar.
 const ROWS = {
-  'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], rk: n0(r['publish rate']), fw: n0(r['forward rate']), pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), last, map: LION[last] } },
-  'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: null, rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, last, map: LION[last] } },
-  'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(); return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: null, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: n0(r['biaya pengiriman standar (rp)']) + n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), insf: n0(r['asuransi (rp)']), pkf: 0, last, map: idxStatus(last, r) } },
+  'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], svc: String(r['product'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['forward rate']), pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), last, map: LION[last] } },
+  'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: null, svc: String(r['nama produk'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, last, map: LION[last] } },
+  // ID Express (rumus dashboard asli): biaya vendor = Biaya Pengiriman Standar setelah diskon PKS (iDtruck 15%, Reguler 30%)
+  // + asuransi + biaya penanganan/lainnya. Asuransi ID Express ikut di harga dan biaya vendor (titipan murni), bukan baris asuransi terpisah.
+  'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: null, ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + ins + oth, insf: 0, pkf: 0, last, map: idxStatus(last, r) } },
 }
 const NEED = {
   'Lion Parcel': ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status', 'shipper name'],
@@ -610,8 +620,8 @@ function importPreview(j, kinds, pickCl) {
     if (m.how === 'mirip' && shipper) fuzzy[shipper] = client_id
     const { vc, insf, pkf } = r
     all.push({ awb, shipper: r.shipper, last, ai: add.length })
-    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, rk: r.rk || 0, fw: r.fw || 0, w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
-    { const a = add[add.length - 1], q = priceFor(client_id, { vc, rk: a.rk, fw: a.fw, dst: a.destination, w: a.w, vendor: a.vendor, awb }); a.price = q.price; a.how = q.how }
+    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, rk: r.rk || 0, fw: r.fw || 0, std: r.std || 0, ins: r.ins || 0, oth: r.oth || 0, svc: r.svc || '', w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
+    { const a = add[add.length - 1], q = priceFor(client_id, { ...a, vc, dst: a.destination }); a.price = q.price; a.how = q.how }
   }
   // Urutan tampilan: resi baru yang perlu diisi (klien/harga kosong) dulu, lalu resi baru lain, lalu yang berubah, lalu yang tidak berubah.
   const rank = (x) => (x.ai != null ? (!add[x.ai].client_id || !(add[x.ai].price > 0) ? 0 : 1) : x.u ? 2 : 3)
@@ -631,7 +641,7 @@ function importPreview(j, kinds, pickCl) {
     ${Object.keys(unknownSt).length ? `<div class="note">Status vendor belum dipetakan, status resi tidak diubah: ${Object.entries(unknownSt).map(([k, n]) => `${e(k)} (${n})`).join(', ')}</div>` : ''}
     <h3>Semua resi di file (${all.length}) dan pemiliknya</h3>
     <div class="tw"><table><tr><th>Klien</th><th>Resi</th></tr>${Object.entries(all.reduce((o, x) => { const c = x.ai != null ? add[x.ai].client_id : x.cl; o[c || ''] = (o[c || ''] || 0) + 1; return o }, {})).sort((p, q) => q[1] - p[1]).map(([c, n]) => `<tr${c ? '' : ' style="background:#fff3b0"'}><td>${c ? e(cn(c)) + ' · ' + e(c) : '<b>Belum ada klien</b>'}</td><td>${n}</td></tr>`).join('')}</table></div>
-    <p style="color:var(--mu)">Baris <span style="background:#fff3b0;padding:0 6px">kuning</span> = klien belum diketahui: pilih kliennya di kolom Klien (atau tambahkan alias shipper di Master Klien supaya berikutnya otomatis). Resi kuning yang tidak dipilih kliennya dilewati saat simpan. Harga awal resi baru = biaya vendor + markup klien, dibulatkan ke atas Rp100; klien publish rate, cashback, atau aturan khusus HKM diisi manual.</p>
+    <p style="color:var(--mu)">Baris <span style="background:#fff3b0;padding:0 6px">kuning</span> = klien belum diketahui: pilih kliennya di kolom Klien (atau tambahkan alias shipper di Master Klien supaya berikutnya otomatis). Resi kuning yang tidak dipilih kliennya dilewati saat simpan. Harga klien dihitung otomatis menurut aturan Master Klien (keterangan di bawah kolom harga); boleh diubah manual.</p>
     <p><button class="btn s" id="vxl">⬇ Unduh daftar resi & pemilik (Excel)</button> <label class="btn s" style="display:inline-block">⬆ Isi klien dari Excel daftar pemilik<input type="file" id="vown" accept=".xlsx" hidden></label> <span id="vownm" style="color:var(--mu)">${Object.keys(OWN).length ? Object.keys(OWN).length + ' resi dari Excel pemilik dipakai' : ''}</span> <label style="color:var(--mu)"><input type="checkbox" id="vonly"> Tampilkan hanya yang kuning / baru</label></p>
     <div class="tw"><table id="vall"><thead><tr><th>#</th><th>Resi</th><th>Klien</th><th>Shipper di file</th><th>Keterangan</th><th>Status vendor</th><th>Tanggal</th><th>Tujuan</th><th>Biaya vendor</th><th>Asuransi</th><th>Packing kayu</th><th>Harga klien</th></tr></thead><tbody></tbody></table></div><p id="vmore"></p>
     <p class="err" id="vs-err"></p><button class="btn" id="vsave" ${upd.length + add.length ? '' : 'disabled'}>Simpan ke database</button></div>`
@@ -652,9 +662,9 @@ async function saveVendor() {
   }
   try {
     for (const part of chunk(add, 500)) {
-      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, insured: a.insf > 0, insurance_fee: a.insf || 0, packing_fee: a.pkf || 0 })))
+      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, service: a.svc || null, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, insured: a.insf > 0 || a.ins > 0, insurance_fee: a.insf || 0, packing_fee: a.pkf || 0 })))
       if (r.error) throw r.error
-      r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, ...costRow(a.client_id, { vc: a.vc, rk: a.rk, fw: a.fw, dst: a.destination, w: a.w, vendor: a.vendor, awb: a.awb }, a.price) })))
+      r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, ...costRow(a.client_id, { ...a, dst: a.destination }, a.price) })))
       if (r.error) throw r.error
       r = await S.sb.from('shipment_events').insert(part.map((a) => ({ awb: a.awb, status: a.status, note: a.last })))
       if (r.error) throw r.error
