@@ -190,7 +190,7 @@ export async function printInvoice(v, opt = {}) {
   const issued = v.published ? new Date(v.published) : new Date(), due = v.due ? pdt(v.due) : new Date(issued.getTime() + (v.term || 14) * 864e5)
   const meterai = total >= 5000000, br = (t) => e(t).replace(/\n/g, '<br>'), red = '#c00000'
   const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${e(v.no.replace(/[/.]/g, ' '))} ${e(c.nama)} ${per}</title><style>
-  @page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:12px/1.55 Arial,Helvetica,sans-serif;color:#111;margin:0}
+  @page{size:A4;margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font:12px/1.55 Arial,Helvetica,sans-serif;color:#111;margin:0}
   .pg{position:relative;padding:8px 22px}.bar{height:14px;background:${red};margin:0 -10px}.top{display:flex;justify-content:space-between;align-items:flex-start;margin-top:30px}
   h1{font-weight:400;font-size:30px;color:#555;margin:30px 0 0}.logo{height:42px}.co{margin-top:34px;display:flex;justify-content:space-between}.co p{margin:0 0 6px}
   .meta{text-align:right;min-width:210px}.meta div{border-bottom:1px solid #ccc;padding:6px 0 10px;margin-bottom:12px;font-weight:700}
@@ -203,8 +203,8 @@ export async function printInvoice(v, opt = {}) {
   .tax{border:1px solid ${red};background:#fdeeee;padding:8px 10px;margin-top:22px;font-size:11px}.tax b{display:block}
   .dr{position:absolute;top:300px;left:0;right:0;text-align:center;font-size:110px;color:rgba(200,0,0,.12);transform:rotate(-25deg);font-weight:800;pointer-events:none}
   .att{page-break-before:always}.att table{width:100%}.att th,.att td{border:1px solid #999;padding:3px 5px;font-size:10px}.att th{background:#eee}
-  @media print{.np{display:none}}</style></head><body>
-  <p class="np" style="background:#fff3cd;padding:8px;font-family:sans-serif">Tekan Ctrl+P lalu pilih "Simpan sebagai PDF" untuk mengunduh. ${meterai ? 'Total ≥ Rp5.000.000: bubuhkan e-Meterai pada PDF sebelum dikirim ke klien.' : ''}</p>
+  @media print{.np{display:none}.pg{padding:12mm 14mm}.bar{margin:0 -4mm}}</style></head><body>
+  <p class="np" style="background:#fff3cd;padding:8px;font-family:sans-serif">Tekan Ctrl+P lalu pilih "Simpan sebagai PDF" untuk mengunduh. Header/footer browser (tanggal, judul, alamat web) sudah dimatikan; bila masih muncul, hilangkan centang "Header dan footer" di Opsi lainnya. ${meterai ? 'Total ≥ Rp5.000.000: bubuhkan e-Meterai pada PDF sebelum dikirim ke klien.' : ''}</p>
   <div class="pg">${opt.draft ? '<div class="dr">DRAFT</div>' : ''}<div class="bar"></div>
   <div class="top"><h1>INVOICE</h1><img class="logo" src="${logo}" alt=""></div>
   <div class="co"><div><p>${e(set.company_name)}</p><p>${br(set.company_address)}</p>${set.company_email ? `<p>${e(set.company_email)}</p>` : ''}${set.company_npwp ? `<p>NPWP : ${e(set.company_npwp)}</p>` : ''}</div><div class="meta"><div>${dmy(issued)}</div><div>${e(opt.draft ? '(nomor diberikan saat terbit)' : v.no)}</div></div></div>
