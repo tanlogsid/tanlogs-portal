@@ -3,7 +3,8 @@ alter table public.invoices add column if not exists wrapping_qty    int    not 
 alter table public.invoices add column if not exists wrapping_amount bigint not null default 0;
 alter table public.invoices add column if not exists discount_amount bigint not null default 0;
 alter table public.invoices add column if not exists discount_pct    numeric(5,2) not null default 0;
+alter table public.invoices add column if not exists meterai_fee     bigint not null default 0;
 do $$ begin
   alter table public.invoices add constraint invoices_extras_nonneg
-    check (wrapping_qty >= 0 and wrapping_amount >= 0 and discount_amount >= 0 and discount_pct between 0 and 100 and packing_qty >= 0 and packing_amount >= 0);
+    check (wrapping_qty >= 0 and wrapping_amount >= 0 and discount_amount >= 0 and discount_pct between 0 and 100 and meterai_fee >= 0 and packing_qty >= 0 and packing_amount >= 0);
 exception when duplicate_object then null; end $$;
