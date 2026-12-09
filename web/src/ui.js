@@ -37,7 +37,7 @@ export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [],
 // Titik sambung untuk master.js. Untuk klien semuanya kosong.
 export const X = {
   enrich: null, th: () => '', row: () => '', xr: () => ({}), tp: () => '', tabs: [],
-  ivTop: () => '', ivInit: () => {}, invAdmin: null, invAdminInit: null, openDraft: null, ivStatusCell: null, tkAdmin: null, mapIn: null,
+  ivTop: () => '', ivInit: () => {}, invAdmin: null, invAdminInit: null, openDraft: null, shipAdmin: null, ivStatusCell: null, tkAdmin: null, mapIn: null,
 }
 export const cn = (id) => (S.CL.find((c) => c.id === id) || {}).nama || id
 const sn = (id) => cn(id).replace(/^(PT|CV)\.? /, '')
@@ -357,6 +357,7 @@ const drawer = (html) => { const dr = $('#dr'); dr.innerHTML = '<button class="x
 async function openShip(d) {
   drawer(`<h3>${e(d.awb)}</h3><p>${e(d.vendor)} · ${e(d.svc)} · ${d.w} kg<br>Tujuan: ${e(d.dst)} · Penerima: ${e(d.rcv || '–')}${sk() ? `<br>Klien: ${e(cn(d.cl))}` : ''}${d.ext ? `<br>No Eksternal: ${e(d.ext)}` : ''}${d.pod ? `<br>Bukti POD: <a href="${e(d.pod)}" target="_blank" rel="noopener">Lihat foto POD</a>` : ''}</p>${d.ins ? `<p><span class="b in">🛡 Asuransi aktif</span> Nilai barang ${rp(d.nv)} · Premi ${rp(d.insf || d.nv * INS)}</p>` : '<p style="color:var(--mu)">Tanpa asuransi</p>'}${d.issue ? `<p><span class="b er">${e(d.issue)}</span></p>` : ''}<ul class="tl" id="tl">${ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')}</ul>${mapSvg(d)}${d.st === 5 ? `<div class="note">📸 POD diterima oleh ${e(d.rcv || 'penerima')}.${d.pod ? ' Foto dan tanda tangan tersedia.' : ''}</div>` : ''}<h3 style="margin-top:14px">Laporkan kendala</h3><textarea id="dk" placeholder="Jelaskan kendala resi ini"></textarea><button class="btn s" id="dkb" style="margin-top:6px">Buat tiket</button>`)
   $('#dkb').onclick = async () => { const t = $('#dk').value.trim(); if (!t) return tst('Isi penjelasan kendala dulu'); await newTicket(d, t.slice(0, 120), t) }
+  if (X.shipAdmin) X.shipAdmin(d, $('#dr'))
   const { data: ev } = await S.sb.from('shipment_events').select('at,status,location,note').eq('awb', d.awb).order('at')
   if (!ev?.length || !$('#tl')) return
   const first = {}

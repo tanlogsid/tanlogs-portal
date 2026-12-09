@@ -813,3 +813,40 @@ I.au = async () => {
 }
 
 export { mapShip, mapInv, again }
+
+// ---------- Ubah klien pemilik resi (laci resi, khusus master) -------------------------------------
+X.shipAdmin = async (d, dr) => {
+  const box = document.createElement('div')
+  box.className = 'c'
+  box.style.margin = '14px 0'
+  box.innerHTML = `<h3>Ubah klien pemilik resi</h3><p style="color:var(--mu);margin-top:0">Untuk resi yang salah posting. Tercatat di Audit Log.</p><div id="ow-inv" style="color:var(--mu)">Memeriksa invoice...</div>
+    <div class="tools"><select id="ow-cl">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === d.cl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select>
+    <label style="color:var(--mu)">Harga klien Rp <input type="number" id="ow-pr" min="0" step="100" value="${d.cost}" style="width:120px"></label><button class="btn s" id="ow-calc" title="Hitung dari biaya vendor + markup klien baru">Hitung ulang</button><button class="btn" id="ow-go" disabled>Simpan perubahan</button></div><p id="ow-msg" style="color:var(--mu);margin:0"></p>`
+  const h3 = dr.querySelector('h3')
+  h3.nextElementSibling.after(box)
+  const { data: li } = await S.sb.from('invoice_lines').select('invoice_id, invoices(invoice_no,status)').eq('awb', d.awb)
+  const inv = (li || []).map((l) => (Array.isArray(l.invoices) ? l.invoices[0] : l.invoices)).filter((x) => x && !['Dibatalkan', 'Direvisi'].includes(x.status))
+  const pub = inv.filter((x) => x.status !== 'Draft'), drf = inv.filter((x) => x.status === 'Draft')
+  const lock = pub.length > 0
+  $('#ow-inv').innerHTML = lock ? `<span class="b er">Terkunci</span> Resi ini sudah ada di invoice terbit ${pub.map((x) => '<b>' + e(x.invoice_no) + '</b>').join(', ')}. Minta/buat revisi invoice atau batalkan invoice dulu, baru pindahkan klien.` : drf.length ? `<span class="b wa">Perhatian</span> Resi ini ada di draft ${drf.map((x) => e(x.invoice_no)).join(', ')}. Setelah dipindah, hapus draft itu lalu buat ulang.` : 'Resi belum masuk invoice, aman dipindahkan.'
+  const sel = $('#ow-cl'), pr = $('#ow-pr'), go = $('#ow-go')
+  const chk = () => { go.disabled = lock || (sel.value === d.cl && Math.round(Number(pr.value)) === d.cost) || !(Number(pr.value) > 0) }
+  sel.onchange = () => { const p = defaultPrice(sel.value, d.vc); $('#ow-msg').textContent = p ? `Harga dari aturan klien baru: ${rp(p)} (klik Hitung ulang untuk memakai).` : 'Klien baru memakai aturan harga manual (publish rate / cashback / khusus): cek harga klien.'; chk() }
+  pr.oninput = chk
+  $('#ow-calc').onclick = () => { const p = defaultPrice(sel.value, d.vc); if (p) { pr.value = p; chk() } else tst('Klien ini tidak memakai aturan vendor + markup. Isi harga manual.') }
+  chk()
+  go.onclick = async () => {
+    go.disabled = true
+    const price = Math.round(Number(pr.value)), to = sel.value
+    let r = await S.sb.from('shipments').update({ client_id: to, client_price: price, updated_at: new Date().toISOString() }).eq('awb', d.awb)
+    if (r.error) { go.disabled = false; return tst('Gagal: ' + r.error.message) }
+    if (d.vc != null) {
+      r = await S.sb.from('shipment_costs').update({ our_price: price, profit: price - (Number(d.vc) || 0) }).eq('awb', d.awb)
+      if (r.error) tst('Klien sudah dipindah, tapi biaya internal gagal diperbarui: ' + r.error.message)
+    }
+    await logEv('import.owner_change', d.awb, { dari: d.cl, ke: to, harga_lama: d.cost, harga_baru: price })
+    tst(`${d.awb} dipindah ke ${cn(to)}`)
+    $('#dr').classList.remove('o')
+    await M.reload()
+  }
+}
