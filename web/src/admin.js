@@ -154,5 +154,8 @@ async function loadAll() {
   UI.PAY = payments
   UI.BK = bookings
   UI.TK = tickets
+  // Riwayat kendala (tabel dari 0012; bila belum dijalankan, dibiarkan kosong tanpa pesan error).
+  const iss = await fetchAll(() => sb.from('shipment_issues').select('*').order('opened_at', { ascending: false }).order('id'))
+  UI.ISS = iss.error ? [] : iss.data
 }
 M.reload = async () => { await loadAll(); scope(UI.U?.cl || '') }

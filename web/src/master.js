@@ -598,7 +598,10 @@ function importPreview(j, kinds, pickCl) {
       if (noDown && ns != null && ns < old.st) ns = null
       const patch = {}, extra = []
       const stCh = (ns != null && ns !== old.st) || (map?.[1] && map[1] !== old.issue)
-      if (stCh) { patch.status = ns ?? old.st; patch.issue = map?.[1] ?? old.issue }
+      // Paket terkirim (POD) => kendala lama otomatis selesai (riwayatnya tetap tersimpan di shipment_issues).
+      const solved = ns === 5 && !map?.[1] && old.issue
+      if (stCh || solved) { patch.status = ns ?? old.st; patch.issue = map?.[1] ?? (ns === 5 ? null : old.issue) }
+      if (solved) extra.push('kendala selesai (POD)')
       if (r.insf > 0 && r.insf !== old.insf) { patch.insurance_fee = r.insf; patch.insured = true; extra.push('asuransi ' + rp(r.insf)) }
       if (r.pkf > 0 && r.pkf !== (old.pkf || 0)) { patch.packing_fee = r.pkf; extra.push('packing kayu ' + rp(r.pkf)) }
       if (r.ext && !old.ext) { patch.external_no = r.ext; extra.push('no eksternal ' + r.ext) }

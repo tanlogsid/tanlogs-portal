@@ -157,6 +157,9 @@ async function loadAll() {
   UI.PAY = p.data ?? []
   UI.TK = t.data ?? []
   UI.BK = b.data ?? []
+  // Riwayat kendala (tabel dari 0012; bila belum dijalankan, dibiarkan kosong tanpa pesan error).
+  const iss = await fetchAll(() => sb.from('shipment_issues').select('*').order('opened_at', { ascending: false }).order('id'))
+  UI.ISS = iss.error ? [] : iss.data
   // Service charge mengikuti invoice terakhir klien (aturan harga internal tidak dibuka ke klien).
   UI.SC = {}
   ;[...UI.INV].reverse().forEach((x) => { UI.SC[x.cl] = x.sc })

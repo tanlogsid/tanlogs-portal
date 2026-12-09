@@ -33,7 +33,7 @@ const tkb = (s) => (s === 'Selesai' ? 'ok' : s === 'Baru' ? 'er' : 'wa')
 
 // ---------- state ---------------------------------------------------------------
 // U.role: 'm' master, 'c' klien/grup. U.cls: daftar klien yang boleh dipilih. U.cl: klien terpilih.
-export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [], PAY: [], TK: [], BK: [], SC: {}, reload: null }
+export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [], PAY: [], TK: [], BK: [], ISS: [], SC: {}, reload: null }
 // Titik sambung untuk master.js. Untuk klien semuanya kosong.
 export const X = {
   enrich: null, th: () => '', row: () => '', xr: () => ({}), tp: () => '', tabs: [],
@@ -279,8 +279,33 @@ V.tp = () => {
 const scopeTK = () => { const cs = new Set(S.D.map((d) => d.cl)); const ids = S.U.cl ? [S.U.cl] : S.U.cls; return S.TK.filter((t) => ids.includes(t.client_id) || cs.has(t.client_id)) }
 V.kd = () => {
   const TK = scopeTK(), openFor = new Set(TK.filter((t) => t.status !== 'Selesai').map((t) => t.awb))
-  return `<div class="g k2"><div class="c"><h3>Kiriman bermasalah</h3><div class="tw"><table><tr><th>Resi</th><th>Kendala</th><th>Vendor</th><th>Tujuan</th><th></th></tr>${S.D.filter((d) => d.issue).map((d) => `<tr><td><b>${e(d.awb)}</b></td><td><span class="b er">${e(d.issue)}</span></td><td>${e(d.vendor)}</td><td>${e(d.dst)}</td><td>${openFor.has(d.awb) ? '<span class="b wa">Tiket dibuat</span>' : `<button class="btn s" data-k="${e(d.awb)}">Buat tiket</button>`}</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mu)">Tidak ada kiriman bermasalah.</td></tr>'}</table></div></div>
-<div class="c"><h3>Tiket komplain</h3><div class="tw"><table><tr><th>Tiket</th>${sk() ? '<th>Klien</th>' : ''}<th>Resi</th><th>Masalah</th><th>Status</th></tr>${TK.map((t) => `<tr class="r" data-t="${e(t.id)}"><td><b>${tkNo(t)}</b></td>${sk() ? `<td>${e(cn(t.client_id))}</td>` : ''}<td>${e(t.awb || '–')}</td><td>${e(t.subject)}</td><td><span class="b ${tkb(t.status)}">${e(t.status)}</span></td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mu)">Belum ada tiket.</td></tr>'}</table></div></div></div>`
+  return `<div class="g k2"><div class="c"><h3>Kiriman bermasalah</h3><div class="tw"><table><tr><th>Resi</th><th>Kendala</th><th>Vendor</th><th>Tujuan</th><th></th></tr>${S.D.filter((d) => d.issue).map((d) => `<tr><td><b>${e(d.awb)}</b></td><td><span class="b er">${e(d.issue)}</span></td><td>${e(d.vendor)}</td><td>${e(d.dst)}</td><td>${openFor.has(d.awb) ? '<span class="b wa">Tiket dibuat</span>' : `<button class="btn s" data-k="${e(d.awb)}">Buat tiket</button>`}${S.U.role === 'm' ? ` <button class="btn s" data-rs="${e(d.awb)}">✔ Tandai selesai</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mu)">Tidak ada kiriman bermasalah.</td></tr>'}</table></div></div>
+<div class="c"><h3>Tiket komplain</h3><div class="tw"><table><tr><th>Tiket</th>${sk() ? '<th>Klien</th>' : ''}<th>Resi</th><th>Masalah</th><th>Status</th></tr>${TK.map((t) => `<tr class="r" data-t="${e(t.id)}"><td><b>${tkNo(t)}</b></td>${sk() ? `<td>${e(cn(t.client_id))}</td>` : ''}<td>${e(t.awb || '–')}</td><td>${e(t.subject)}</td><td><span class="b ${tkb(t.status)}">${e(t.status)}</span></td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--mu)">Belum ada tiket.</td></tr>'}</table></div></div></div>${evalCard()}`
+}
+// ---------- evaluasi kendala per bulan (riwayat tidak dihapus saat selesai) ----------------------
+const scopeISS = () => { const ids = new Set(S.U.cl ? [S.U.cl] : S.U.role === 'm' ? S.CL.map((c) => c.id) : S.U.cls); return S.ISS.filter((x) => ids.has(x.client_id)) }
+const ymd = (t) => String(t || '').slice(0, 10)
+let EVM = ''
+const evalCard = () => {
+  const L = scopeISS(), ms = [...new Set(L.map((x) => ymd(x.opened_at).slice(0, 7)))].sort().reverse()
+  if (!EVM || !ms.includes(EVM)) EVM = ms[0] || today().slice(0, 7)
+  const R = L.filter((x) => ymd(x.opened_at).slice(0, 7) === EVM), days = (x) => (new Date(x.resolved_at) - new Date(x.opened_at)) / 864e5
+  const vend = [...new Set(R.map((x) => x.vendor || '–'))].sort()
+  const row = (n, l) => { const s = l.filter((x) => x.resolved_at), avg = s.length ? s.reduce((a, x) => a + days(x), 0) / s.length : null; return `<tr><td><b>${e(n)}</b></td><td>${l.length}</td><td>${s.length}</td><td>${l.length - s.length}</td><td>${s.filter((x) => x.auto_resolved).length}</td><td>${avg == null ? '–' : avg.toFixed(1).replace('.', ',') + ' hari'}</td></tr>` }
+  return `<div class="c" style="margin-top:14px"><h3>Evaluasi kendala per bulan</h3><p style="color:var(--mu);margin-top:0">Kendala yang selesai tidak dihapus, hanya ditandai selesai (otomatis saat paket terkirim/POD, atau manual dengan catatan). Dipakai untuk evaluasi dengan vendor.</p>
+    <div class="tools"><select id="evm">${(ms.length ? ms : [EVM]).map((m) => `<option value="${m}"${m === EVM ? ' selected' : ''}>${MN[Number(m.slice(5)) - 1] || m} ${m.slice(0, 4)}</option>`).join('')}</select><button class="btn s" id="evx">⬇ Ekspor Excel</button></div>
+    <div class="tw"><table><tr><th>Vendor</th><th>Total kendala</th><th>Selesai</th><th>Masih terbuka</th><th>Selesai otomatis (POD)</th><th>Rata-rata waktu selesai</th></tr>${vend.map((v) => row(v, R.filter((x) => (x.vendor || '–') === v))).join('')}${vend.length > 1 ? row('Semua vendor', R) : ''}${R.length ? '' : '<tr><td colspan="6" style="color:var(--mu)">Belum ada kendala tercatat di bulan ini.</td></tr>'}</table></div>
+    ${R.length ? `<div class="tw" style="margin-top:10px"><table><tr><th>Resi</th>${sk() ? '<th>Klien</th>' : ''}<th>Vendor</th><th>Kendala</th><th>Dibuka</th><th>Status</th><th>Selesai</th><th>Catatan penyelesaian</th></tr>${R.map((x) => `<tr><td><b>${e(x.awb)}</b></td>${sk() ? `<td>${e(cn(x.client_id))}</td>` : ''}<td>${e(x.vendor || '–')}</td><td>${e(x.issue)}</td><td>${fd(x.opened_at)}</td><td>${x.resolved_at ? '<span class="b ok">Selesai</span>' : '<span class="b er">Terbuka</span>'}</td><td>${x.resolved_at ? fd(x.resolved_at) + ` <small>(${days(x).toFixed(1).replace('.', ',')} hari)</small>` : '–'}</td><td style="white-space:normal">${e(x.resolution || '')}${x.resolved_by_email && x.resolved_at && !x.auto_resolved ? ` <small>· ${e(x.resolved_by_email)}</small>` : ''}</td></tr>`).join('')}</table></div>` : ''}</div>`
+}
+I.kd = () => {
+  const m = $('#evm')
+  if (m) m.onchange = () => { EVM = m.value; again() }
+  const x = $('#evx')
+  if (x) x.onclick = async () => {
+    const R = scopeISS().filter((r) => ymd(r.opened_at).slice(0, 7) === EVM), days = (r) => (r.resolved_at ? Math.round(((new Date(r.resolved_at) - new Date(r.opened_at)) / 864e5) * 10) / 10 : '')
+    await writeExcelFile([['Resi', 'Klien', 'Kode klien', 'Vendor', 'Kendala', 'Dibuka', 'Status', 'Selesai', 'Lama (hari)', 'Selesai otomatis', 'Catatan penyelesaian', 'Oleh'], ...R.map((r) => [r.awb, cn(r.client_id), r.client_id, r.vendor || '', r.issue, ymd(r.opened_at), r.resolved_at ? 'Selesai' : 'Terbuka', ymd(r.resolved_at), days(r), r.auto_resolved ? 'Ya' : 'Tidak', r.resolution || '', r.resolved_by_email || ''])]).toFile(`kendala-${EVM}.xlsx`)
+    logEv('export.issue_report', EVM, { baris: R.length })
+  }
 }
 
 const BOOK = ['Nama Penerima', 'Alamat', 'Kota', 'Telepon', 'Berat', 'Layanan', 'Isi Barang']
@@ -465,6 +490,26 @@ document.addEventListener('click', async (ev) => {
   }
   const oi = ev.target.closest('[data-oi]')
   if (oi) return openInvoice(oi.dataset.oi)
+  const rs = ev.target.closest('[data-rs]')
+  if (rs) {
+    const d = S.ALL.find((x) => x.awb === rs.dataset.rs)
+    if (!d) return
+    drawer(`<h3>Tandai kendala selesai</h3><p><b>${e(d.awb)}</b> · ${e(cn(d.cl))} · ${e(d.vendor)}<br>Kendala: <span class="b er">${e(d.issue)}</span></p><p style="color:var(--mu)">Data kendala tidak dihapus. Kendala ini tetap tercatat di evaluasi bulanan dengan status Selesai.</p><textarea id="rsn" placeholder="Catatan penyelesaian, mis. sudah diterima penerima, konfirmasi vendor tgl ..."></textarea><p><button class="btn" id="rsb">✔ Simpan sebagai selesai</button></p><p class="err" id="rse"></p>`)
+    $('#rsb').onclick = async () => {
+      const note = $('#rsn').value.trim()
+      if (!note) return ($('#rse').textContent = 'Isi catatan penyelesaian dulu.')
+      $('#rsb').disabled = true
+      const { error } = await S.sb.rpc('resolve_issue', { p_awb: d.awb, p_note: note })
+      if (error) { $('#rsb').disabled = false; return ($('#rse').textContent = /resolve_issue/.test(error.message) ? 'Fitur ini butuh SQL 0012 dijalankan dulu di Supabase.' : 'Gagal: ' + error.message) }
+      const now = new Date().toISOString(), open = S.ISS.find((x) => x.awb === d.awb && !x.resolved_at)
+      if (open) Object.assign(open, { resolved_at: now, resolution: note, resolved_by_email: S.me?.email || '', auto_resolved: false })
+      d.issue = null
+      $('#dr').classList.remove('o')
+      tst(`Kendala ${d.awb} ditandai selesai`)
+      again()
+    }
+    return
+  }
   const k = ev.target.closest('[data-k]')
   if (k) { const d = S.D.find((x) => x.awb === k.dataset.k); k.disabled = true; return newTicket(d, d.issue, null) }
   const r = ev.target.closest('tr.r')
