@@ -806,7 +806,7 @@ V.mk = () => `<div class="note">Area internal TANLOGS: seluruh klien dan laporan
 <div class="c" style="margin-top:14px"><h3>Data tagihan klien (BILL TO) dan termin</h3><p style="margin-top:0;color:var(--mu)">Dipakai di cetakan invoice. CORP. CODE = kode klien di Master Klien. Termin menjadi default saat membuat draft invoice (bisa diubah per invoice). HKM Group dicetak tanpa kolom QTY.</p><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>PIC (mis. Bp. Stephen)</th><th>Alamat</th><th>Termin</th><th>Format</th><th></th></tr>${S.CL.map((c) => `<tr data-bill="${e(c.id)}"><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td><input data-bf="pic_name" value="${e(c.pic || '')}" style="width:150px"></td><td><textarea data-bf="address" rows="2" style="min-width:260px;min-height:0">${e(c.addr || '')}</textarea></td><td><select data-bf="payment_terms_days">${[7, 14, 30].map((t) => `<option value="${t}"${t === c.top ? ' selected' : ''}>${t} hari</option>`).join('')}</select></td><td>${noQty(c.id) ? 'Tanpa QTY' : 'Dengan QTY'}</td><td><button class="btn s" data-billsave="${e(c.id)}">Simpan</button></td></tr>`).join('')}</table></div></div>
 <div class="c" style="margin-top:14px"><h3>Akun admin tim, klien, dan grup</h3><p style="margin-top:0;color:var(--mu)">Pilih "Buat akun dengan password" untuk membuat akun langsung, lalu berikan email dan password ke PIC klien lewat jalur pribadi (WhatsApp/telepon), jangan di grup. Klien bisa mengganti password sendiri setelah masuk (tombol Ganti password di pojok kanan atas). "Kirim undangan email" baru berfungsi setelah SMTP dipasang.</p>
 <form id="inv-f" class="tools"><select id="inv-mode"><option value="create">Buat akun dengan password</option><option value="invite">Kirim undangan email</option></select><input id="inv-email" type="email" placeholder="Email PIC" required autocomplete="off"><select id="inv-role"><option value="client">Akun klien</option><option value="group">Akun grup</option>${isOwner() ? '<option value="master">Admin tim (akses penuh)</option>' : ''}</select><select id="inv-target"></select><input id="inv-name" placeholder="Nama tampilan (opsional)"><input id="inv-pass" type="text" placeholder="Password (min 10 karakter)" minlength="10" autocomplete="off" style="font-family:monospace"><button type="button" class="btn s" id="inv-gen">Buat acak</button><button class="btn" id="inv-go">Buat akun</button></form><p class="err" id="inv-err"></p>
-<div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? (p.id === owner()?.id ? 'Pemilik' : 'Admin tim') : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? 'Semua klien, margin, dan biaya vendor' : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id ? '<span style="color:var(--mu)">Akun Anda' + (isOwner() ? ' (pemilik)' : '') + '</span>' : p.role === 'master' && !isOwner() ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="btn s" data-pw="${e(p.id)}">Ganti password</button>`}</td></tr>`).join('')}</table></div></div>`
+<div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? (p.id === owner()?.id ? 'Pemilik' : 'Admin tim') : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? 'Semua klien, margin, dan biaya vendor' : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id ? '<span style="color:var(--mu)">Akun Anda' + (isOwner() ? ' (pemilik)' : '') + '</span>' : p.role === 'master' && !isOwner() ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="btn s" data-pw="${e(p.id)}">Ganti password</button> <button class="btn s" data-em="${e(p.id)}">Ganti email</button>`}</td></tr>`).join('')}</table></div></div>`
 I.mk = () => {
   const fill = () => {
     const g = $('#inv-role').value === 'group'
@@ -849,6 +849,8 @@ I.mk = () => {
       Object.assign(S.CL.find((c) => c.id === id), { pic: patch.pic_name, addr: patch.address, top: patch.payment_terms_days })
       return tst('Data tagihan ' + id + ' tersimpan')
     }
+    const em = ev.target.closest('[data-em]')
+    if (em) return emDrawer(M.profiles.find((x) => x.id === em.dataset.em))
     const pw = ev.target.closest('[data-pw]')
     if (pw) return pwDrawer(M.profiles.find((x) => x.id === pw.dataset.pw))
     const b = ev.target.closest('[data-act]')
@@ -867,6 +869,26 @@ const showCreds = (email, password, title, admin) => {
   $('#dr').innerHTML = `<button class="x">×</button><h3>${e(title)}</h3><p>Berikan data login ini lewat jalur pribadi. Password tidak disimpan di layar ini; setelah laci ditutup, password tidak bisa dilihat lagi (hanya bisa diganti).</p><div class="c" style="font-family:monospace">Alamat: ${e(location.origin)}/${admin ? 'admin.html' : ''}<br>Email: ${e(email)}<br>Password: ${e(password)}</div><p><button class="btn s" id="cr-copy">📋 Salin</button></p><div class="note">Sarankan pemilik akun menekan "Ganti password" setelah masuk pertama kali.</div>`
   $('#dr').classList.add('o')
   $('#cr-copy').onclick = () => navigator.clipboard.writeText(`Portal TANLOGS\nAlamat: ${location.origin}/${admin ? 'admin.html' : ''}\nEmail: ${email}\nPassword: ${password}`).then(() => tst('Disalin'), () => tst('Gagal menyalin'))
+}
+const emDrawer = (p) => {
+  $('#dr').innerHTML = `<button class="x">×</button><h3>Ganti email login</h3><p>Email sekarang: <b>${e(p.email || '–')}</b></p><input id="em-new" type="email" placeholder="Email baru" autocomplete="off" style="width:100%"><p style="color:var(--mu)">Email baru langsung bisa dipakai login (tanpa email konfirmasi). Password tetap sama. Tercatat di Audit Log.</p><p><button class="btn" id="em-save">Simpan</button></p><p class="err" id="em-err"></p>`
+  $('#dr').classList.add('o')
+  $('#em-save').onclick = async () => {
+    const email = $('#em-new').value.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return ($('#em-err').textContent = 'Format email tidak valid.')
+    $('#em-save').disabled = true
+    const { data, error } = await S.sb.functions.invoke('invite-user', { body: { action: 'set_email', user_id: p.id, email } })
+    $('#em-save').disabled = false
+    if (error || !data?.ok) {
+      let msg = data?.error
+      if (!msg && error?.context?.json) { try { msg = (await error.context.json()).error } catch { /* abaikan */ } }
+      return ($('#em-err').textContent = msg || 'Gagal. Pastikan fungsi invite-user versi terbaru sudah dipasang (Deploy ulang).')
+    }
+    p.email = email
+    tst('Email login diganti menjadi ' + email)
+    $('#dr').classList.remove('o')
+    go('mk')
+  }
 }
 const pwDrawer = (p) => {
   $('#dr').innerHTML = `<button class="x">×</button><h3>Ganti password</h3><p>${e(p.email)}</p><input id="pw-new" type="text" placeholder="Password baru (min 10 karakter)" autocomplete="off" style="width:100%;font-family:monospace"> <p><button class="btn s" id="pw-gen">Buat acak</button> <button class="btn" id="pw-save">Simpan</button></p><p class="err" id="pw-err"></p>`
@@ -930,7 +952,7 @@ I.bk = () => {
 // ---------- Audit log --------------------------------------------------------------------
 const TBL = { client_groups: 'grup klien', clients: 'data klien', client_pricing: 'aturan harga klien', client_aliases: 'alias klien', profiles: 'akun', shipments: 'kiriman', shipment_costs: 'biaya & keuntungan kiriman', invoices: 'invoice', payments: 'pembayaran', bookings: 'booking', tickets: 'tiket', ticket_messages: 'pesan tiket', vendor_reports: 'laporan vendor' }
 const OPS = { insert: 'menambah', update: 'mengubah', delete: 'menghapus' }
-const EVT = { 'auth.login': 'Masuk (login)', 'auth.logout': 'Keluar (logout)', 'auth.password_change': 'Mengganti password sendiri', 'export.excel': 'Ekspor Excel', 'export.csv': 'Salin CSV', 'export.booking_excel': 'Ekspor Excel booking', 'export.audit_excel': 'Ekspor Excel audit log', 'download.invoice_pdf': 'Unduh PDF invoice', 'view.payment_proof': 'Melihat bukti bayar', 'import.vendor_report': 'Impor laporan vendor', 'invoice.approve': 'Klien menyetujui invoice', 'payment.submit': 'Klien mengirim bukti bayar', 'payment.verify': 'Verifikasi pembayaran', 'account.create': 'Membuat akun', 'account.invite': 'Mengundang akun', 'account.set_password': 'Mengganti password akun' }
+const EVT = { 'auth.login': 'Masuk (login)', 'auth.logout': 'Keluar (logout)', 'auth.password_change': 'Mengganti password sendiri', 'export.excel': 'Ekspor Excel', 'export.csv': 'Salin CSV', 'export.booking_excel': 'Ekspor Excel booking', 'export.audit_excel': 'Ekspor Excel audit log', 'download.invoice_pdf': 'Unduh PDF invoice', 'view.payment_proof': 'Melihat bukti bayar', 'import.vendor_report': 'Impor laporan vendor', 'invoice.approve': 'Klien menyetujui invoice', 'payment.submit': 'Klien mengirim bukti bayar', 'payment.verify': 'Verifikasi pembayaran', 'account.create': 'Membuat akun', 'account.invite': 'Mengundang akun', 'account.set_password': 'Mengganti password akun', 'account.set_email': 'Mengganti email login akun' }
 const actLabel = (a) => { const [t, op] = String(a).split('.'); return EVT[a] || (TBL[t] && OPS[op] ? `${OPS[op][0].toUpperCase() + OPS[op].slice(1)} ${TBL[t]}` : a) }
 const actKind = (a) => (/^(auth)\./.test(a) ? 'in' : /^(export|download|view)\./.test(a) ? 'wa' : /\.delete$/.test(a) ? 'er' : 'ok')
 const val = (v) => (v === null || v === undefined ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v))

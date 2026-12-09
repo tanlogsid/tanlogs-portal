@@ -2,6 +2,7 @@
 //   action 'invite'       : kirim undangan email (butuh SMTP sendiri)
 //   action 'create'       : buat akun langsung dengan password dari master (tanpa email)
 //   action 'set_password' : master mengganti password akun klien / grup
+//   action 'set_email'    : master mengganti email login akun klien / grup (langsung aktif, tanpa email konfirmasi)
 // Kunci service_role tersedia otomatis di server Supabase dan TIDAK pernah
 // dikirim ke browser.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
@@ -38,10 +39,24 @@ Deno.serve(async (req) => {
   // 2) Validasi isi permintaan.
   let b: Record<string, string>
   try { b = await req.json() } catch { return json(400, { error: 'Format tidak valid' }) }
-  const action = ['create', 'set_password'].includes(b.action) ? b.action : 'invite'
+  const action = ['create', 'set_password', 'set_email'].includes(b.action) ? b.action : 'invite'
   const password = String(b.password ?? '')
   const pwOk = password.length >= 10 && password.length <= 72
-  if (action !== 'invite' && !pwOk) return json(400, { error: 'Password minimal 10 karakter' })
+  if (action !== 'invite' && action !== 'set_email' && !pwOk) return json(400, { error: 'Password minimal 10 karakter' })
+
+  if (action === 'set_email') {
+    const { data: target } = await admin.from('profiles').select('id, role, email').eq('id', String(b.user_id ?? '')).maybeSingle()
+    if (!target) return json(400, { error: 'Akun tidak ditemukan' })
+    if (target.role === 'master' && !isOwner) return json(403, { error: 'Hanya pemilik yang boleh mengganti email admin' })
+    const nu = String(b.email ?? '').trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nu) || nu.length > 254) return json(400, { error: 'Format email tidak valid' })
+    if (nu === (target.email ?? '').toLowerCase()) return json(400, { error: 'Email sama dengan yang lama' })
+    const { error } = await admin.auth.admin.updateUserById(target.id, { email: nu, email_confirm: true })
+    if (error) return json(400, { error: /already|registered|exists/i.test(error.message) ? 'Email ini sudah dipakai akun lain' : 'Gagal mengganti email: ' + error.message })
+    await admin.from('profiles').update({ email: nu }).eq('id', target.id)
+    await admin.from('audit_log').insert({ actor: u.user.id, action: 'account.set_email', target: nu, detail: { dari: target.email, ke: nu } })
+    return json(200, { ok: true })
+  }
 
   if (action === 'set_password') {
     const { data: target } = await admin.from('profiles').select('id, role, email').eq('id', String(b.user_id ?? '')).maybeSingle()
