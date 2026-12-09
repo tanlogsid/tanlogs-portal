@@ -378,12 +378,47 @@ const toDate = (v) => {
 // - publish rate (website): tidak ada di laporan vendor; pakai harga terakhir klien ini ke tujuan & berat yang sama, bila ada.
 const pctOf = (s) => { const m = String(s ?? '').match(/(\d+(?:[.,]\d+)?)\s*%/); return m ? Number(m[1].replace(',', '.')) / 100 : 0 }
 // Indeks harga terakhir per klien|vendor|tujuan|berat, dibangun sekali (bukan dicari ulang per baris).
+const nDst = (v) => String(v ?? '').trim().toUpperCase().replace(/\bKAB\b\.?/g, 'KABUPATEN').replace(/\s+/g, ' ')
 let LP = null, LPsrc = null
 const lastPrice = () => {
   if (LP && LPsrc === S.ALL) return LP
   LP = new Map(); LPsrc = S.ALL
-  for (const d of S.ALL) { const k = `${d.cl}|${d.vendor}|${String(d.dst).trim().toUpperCase()}|${Number(d.w) || 0}`, o = LP.get(k); if (!o || d.ymd > o.ymd) LP.set(k, d) }
+  for (const d of S.ALL) { const k = `${d.cl}|${d.vendor}|${String(d.svc).toUpperCase()}|${nDst(d.dst)}|${Number(d.w) || 0}`, o = LP.get(k); if (!o || d.ymd > o.ymd) LP.set(k, d) }
   return LP
+}
+// Tarif website (publish) Lion Parcel tidak ada di laporan vendor. Lion menghitung per kg (berat kena biaya), jadi:
+// 1) tarif per kg terakhir ke produk + kota tujuan yang sama dari resi klien publish mana pun (tarif website sama untuk semua klien),
+// 2) Regpack: rate PKS adalah publish dikurangi diskon 15% (cocok 5 dari 5 resi lama), jadi publish = rate / 0,85 dibulatkan Rp100,
+// ditambah forward yang sama. Selain itu isi manual.
+let WR = null, WRsrc = null
+const webIdx = () => {
+  if (WR && WRsrc === S.ALL) return WR
+  WR = new Map(); WRsrc = S.ALL
+  for (const d of S.ALL) {
+    const p = M.pricing[d.cl]; if (!p || !/publish/i.test(p.price_basis ?? '') || !(d.w > 0) || !(d.cost > 0)) continue
+    const k = `${d.vendor}|${String(d.svc).toUpperCase()}|${nDst(d.dst)}`, o = WR.get(k), kg = (d.cost - (d.fw || 0)) / d.w
+    if (kg > 0 && (!o || d.ymd > o.ymd)) WR.set(k, { kg, ymd: d.ymd })
+  }
+  return WR
+}
+function webRate(x) {
+  if (x.vendor !== 'Lion Parcel') return null
+  const w = Math.max(1, Number(x.w) || 0), fw = Number(x.fw) || 0, svc = String(x.svc ?? '').toUpperCase()
+  const h = webIdx().get(`${x.vendor}|${svc}|${nDst(x.dst)}`)
+  if (h) return { price: Math.round((h.kg * w) / 100) * 100 + fw, how: `tarif website ${rp(Math.round(h.kg))}/kg (resi lama ke tujuan sama)` }
+  const rk = Number(x.rk) || Math.max(0, (Number(x.vc) || 0) - fw)
+  if (/REGPACK/.test(svc) && rk > 0) return { price: Math.round(rk / 0.85 / 100) * 100 + fw, how: 'tarif website Regpack (rate PKS ÷ 0,85)' }
+  return null
+}
+// ID Express resi lama: Biaya Pengiriman Standar tidak disimpan, jadi dihitung balik dari harga klien dan biaya vendor.
+export function idxParts(d) {
+  if (d.vendor !== 'ID Express' || !(d.vc > 0)) return {}
+  const truck = /truck/i.test(d.svc ?? ''), disc = truck ? 0.15 : 0.3, m2 = truck ? 0.1 : 0.15
+  const p = M.pricing[d.cl], pub = p && /publish/i.test(p.price_basis ?? '')
+  const std = pub ? Math.round((d.cost - d.vc) / disc) : Math.round(Math.round(((d.ours || d.cost) - d.vc) / m2) / (1 - disc))
+  if (!(std > 0)) return {}
+  const pass = Math.max(0, d.vc - Math.round(std * (1 - disc)))
+  return { std, ins: pass, oth: 0 }
 }
 export function priceFor(cl, x) {
   const p = M.pricing[cl]
@@ -403,8 +438,10 @@ export function priceFor(cl, x) {
   if (hkm && (rk || fw)) { const m = 1 + mk, A = c100(rk * m), B = c100(fw * m), o = A + B, t = kom > 0 && kom < 1 ? c100(kom * A) + c100(kom * B) : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'aturan HKM' } }
   if (!pub && mk && vc) { const o = Math.round(vc * (1 + mk)), t = kom > 0 && kom < 1 ? Math.round(o / (1 - kom)) - o : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'vendor + markup' } }
   if (pub) {
-    const prev = lastPrice().get(`${cl}|${x.vendor}|${String(x.dst ?? '').trim().toUpperCase()}|${Number(x.w) || 0}`)
+    const prev = lastPrice().get(`${cl}|${x.vendor}|${String(x.svc ?? '').toUpperCase()}|${nDst(x.dst)}|${Number(x.w) || 0}`)
     if (prev) return { ...base, base_rate: prev.cost, price: prev.cost, ours: prev.cost, titipan: 0, how: 'harga terakhir ke tujuan & berat sama' }
+    const web = webRate(x)
+    if (web) return { ...base, base_rate: web.price, price: web.price, ours: web.price, titipan: 0, how: web.how }
     return { ...base, price: null, how: 'publish rate: isi manual' }
   }
   return { ...base, price: null, how: 'aturan harga belum lengkap: isi manual' }
@@ -597,6 +634,7 @@ function importPreview(j, kinds, pickCl) {
       let ns = map?.[0]
       if (noDown && ns != null && ns < old.st) ns = null
       const patch = {}, extra = []
+      let crow = null
       const stCh = (ns != null && ns !== old.st) || (map?.[1] && map[1] !== old.issue)
       // Paket terkirim (POD) => kendala lama otomatis selesai (riwayatnya tetap tersimpan di shipment_issues).
       const solved = ns === 5 && !map?.[1] && old.issue
@@ -607,8 +645,14 @@ function importPreview(j, kinds, pickCl) {
       if (r.ext && !old.ext) { patch.external_no = r.ext; extra.push('no eksternal ' + r.ext) }
       if (r.pod && !old.pod) { patch.pod = r.pod; extra.push('foto POD') }
       if (r.rcv && !old.rcv) { patch.receiver = r.rcv; extra.push('penerima ' + r.rcv) }
-      if (OWN[awb] && OWN[awb] !== old.cl) { patch.client_id = OWN[awb]; extra.push('pindah klien ke ' + cn(OWN[awb])) }
-      const u = { awb, from: old.st, to: patch.status ?? old.st, issue: patch.issue ?? old.issue, last, stCh, extra, patch }
+      if (OWN[awb] && OWN[awb] !== old.cl) {
+        patch.client_id = OWN[awb]; extra.push('pindah klien ke ' + cn(OWN[awb]))
+        // Harga klien ikut dihitung ulang untuk pemilik baru (data file bila ada, kalau tidak dari data resi lama).
+        const xx = { ...idxParts(old), vc: r.vc || old.vc, rk: r.rk || old.rk, fw: r.fw || old.fw, std: r.std || idxParts(old).std, ins: r.std ? r.ins : idxParts(old).ins, oth: r.std ? r.oth : 0, svc: r.svc || old.svc, dst: old.dst, w: old.w, vendor: old.vendor, awb }
+        const q = priceFor(OWN[awb], xx)
+        if (q.price) { patch.client_price = q.price; extra.push('harga ' + rp(q.price)); crow = costRow(OWN[awb], xx, q.price) } else extra.push('harga isi manual di detail resi')
+      }
+      const u = { awb, from: old.st, to: patch.status ?? old.st, issue: patch.issue ?? old.issue, last, stCh, extra, patch, crow }
       if (Object.keys(patch).length) upd.push(u)
       all.push({ awb, cl: patch.client_id || old.cl, shipper: r.shipper, last, u: Object.keys(patch).length ? u : null })
       continue
@@ -675,6 +719,7 @@ async function saveVendor() {
     for (const u of upd) {
       const r = await S.sb.from('shipments').update({ ...u.patch, updated_at: new Date().toISOString() }).eq('awb', u.awb)
       if (r.error) throw r.error
+      if (u.crow) { const c = await S.sb.from('shipment_costs').update(u.crow).eq('awb', u.awb); if (c.error) throw c.error }
     }
     for (const part of chunk(upd.filter((u) => u.stCh), 500)) {
       const r = await S.sb.from('shipment_events').insert(part.map((u) => ({ awb: u.awb, status: u.to, note: u.last })))
@@ -915,7 +960,8 @@ X.shipAdmin = async (d, dr) => {
   $('#ow-inv').innerHTML = lock ? `<span class="b er">Terkunci</span> Resi ini sudah ada di invoice terbit ${pub.map((x) => '<b>' + e(x.invoice_no) + '</b>').join(', ')}. Minta/buat revisi invoice atau batalkan invoice dulu, baru pindahkan klien.` : drf.length ? `<span class="b wa">Perhatian</span> Resi ini ada di draft ${drf.map((x) => e(x.invoice_no)).join(', ')}. Setelah dipindah, hapus draft itu lalu buat ulang.` : 'Resi belum masuk invoice, aman dipindahkan.'
   const sel = $('#ow-cl'), pr = $('#ow-pr'), go = $('#ow-go')
   const chk = () => { go.disabled = lock || (sel.value === d.cl && Math.round(Number(pr.value)) === d.cost) || !(Number(pr.value) > 0) }
-  const qx = () => priceFor(sel.value, { vc: d.vc, rk: d.rk, fw: d.fw, dst: d.dst, w: d.w, vendor: d.vendor, awb: d.awb })
+  const xd = { vc: d.vc, rk: d.rk, fw: d.fw, dst: d.dst, w: d.w, vendor: d.vendor, svc: d.svc, awb: d.awb, ...idxParts(d) }
+  const qx = () => priceFor(sel.value, xd)
   sel.onchange = () => { const q = qx(); if (q.price) { pr.value = q.price; $('#ow-msg').textContent = `Harga klien dihitung otomatis (${q.how}): ${rp(q.price)}. Boleh diubah manual.` } else $('#ow-msg').textContent = `Harga tidak bisa dihitung otomatis (${q.how || 'aturan harga belum ada'}). Isi harga klien manual.`; chk() }
   pr.oninput = chk
   $('#ow-calc').onclick = () => { const q = qx(); if (q.price) { pr.value = q.price; chk() } else tst(`Tidak bisa dihitung otomatis (${q.how}). Isi harga manual.`) }
@@ -926,7 +972,7 @@ X.shipAdmin = async (d, dr) => {
     let r = await S.sb.from('shipments').update({ client_id: to, client_price: price, updated_at: new Date().toISOString() }).eq('awb', d.awb)
     if (r.error) { go.disabled = false; return tst('Gagal: ' + r.error.message) }
     if (d.vc != null) {
-      r = await S.sb.from('shipment_costs').update(costRow(to, { vc: d.vc, rk: d.rk, fw: d.fw, dst: d.dst, w: d.w, vendor: d.vendor, awb: d.awb }, price)).eq('awb', d.awb)
+      r = await S.sb.from('shipment_costs').update(costRow(to, xd, price)).eq('awb', d.awb)
       if (r.error) tst('Klien sudah dipindah, tapi biaya internal gagal diperbarui: ' + r.error.message)
     }
     await logEv('import.owner_change', d.awb, { dari: d.cl, ke: to, harga_lama: d.cost, harga_baru: price })
