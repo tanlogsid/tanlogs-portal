@@ -48,7 +48,7 @@ export const mapShip = (r) => {
   const d = {
     cl: r.client_id, awb: r.awb, ext: r.external_no || '', date: pdt(r.ship_date), ymd: r.ship_date, vendor: r.vendor, svc: r.service || '',
     dst: r.destination || '', pv: r.province || '', w: Number(r.weight_kg) || 0, cost: Number(r.client_price) || 0, cp: Number(r.client_price) || 0,
-    nv: Number(r.goods_value) || 0, ins: !!r.insured, insf: Number(r.insurance_fee) || 0, st: r.status, rcv: r.receiver || '', issue: r.issue || null,
+    nv: Number(r.goods_value) || 0, ins: !!r.insured, insf: Number(r.insurance_fee) || 0, pkf: Number(r.packing_fee) || 0, st: r.status, rcv: r.receiver || '', issue: r.issue || null,
     pod: safeUrl(r.pod),
   }
   if (X.enrich) X.enrich(d, r)
@@ -64,7 +64,7 @@ const prd = (v) => { const a = pdt(v.ps), b = pdt(v.pe); return a.getMonth() ===
 
 // Tagihan memakai harga dari database (cp), asuransi dari database (insf).
 export const scr = (cl) => (S.SC[cl] ? 0.011 : 0)
-export const calc = (l, cl) => Math.round(l.reduce((a, d) => a + d.cp + d.insf, 0) * (1 + scr(cl)))
+export const calc = (l, cl) => Math.round(l.reduce((a, d) => a + d.cp + d.insf, 0) * (1 + scr(cl)) + l.reduce((a, d) => a + (d.pkf || 0), 0))
 export const pj = (cl) => (S.CL.find((c) => c.id === cl) || {}).cut === 'PROJECT'
 export const mo = (cl, ym) => S.ALL.filter((d) => d.cl === cl && ymOf(d.date) === ym)
 export const mo2 = (cl, ym) => (pj(cl) ? mo(cl, ym).filter((d) => d.st === 5) : mo(cl, ym))
@@ -185,8 +185,9 @@ export async function printInvoice(v, opt = {}) {
   const vend = {}
   lines.forEach((l) => { const k = (l.vendor || 'EKSPEDISI').toUpperCase(); vend[k] = vend[k] || { n: 0, t: 0 }; vend[k].n++; vend[k].t += Number(l.amount) || 0 })
   const ins = lines.reduce((a, l) => a + (Number(l.insurance_fee) || 0), 0), insN = lines.filter((l) => Number(l.insurance_fee) > 0).length
-  const pack = Number(v.packa) || 0, wrap = Number(v.wrapa) || 0, sub = Object.values(vend).reduce((a, x) => a + x.t, 0), disc = Number(v.discp) > 0 ? Math.round((sub * Number(v.discp)) / 100) : 0, svc = v.sc ? Math.round((sub + ins) * 0.011) : 0, base = Math.max(0, sub + ins + pack + wrap + svc - disc), meterai = base >= 5000000, mtf = meterai ? Number(v.mtf) || 0 : 0, total = base + mtf
-  const rows = Object.entries(vend).map(([k, x]) => [`JASA PENGIRIMAN ${k} ${per}`, `${x.n} RESI`, x.t]).concat([['INSURANCE', String(insN), ins], ['PACKING KAYU', String(Number(v.packq) || 0), pack]]).concat(wrap ? [['WRAPPING', String(Number(v.wrapq) || 0), wrap]] : []).concat(svc ? [['SERVICE CHARGE 1,1%', '-', svc]] : []).concat(disc ? [[`DISKON ${String(v.discp).replace('.', ',')}%`, '-', -disc]] : []).concat(mtf ? [['BIAYA E-METERAI', '1', mtf]] : [])
+  const pkL = lines.reduce((a, l) => a + (Number(l.packing_fee) || 0), 0), pkN = lines.filter((l) => Number(l.packing_fee) > 0).length
+  const pack = pkL + (Number(v.packa) || 0), wrap = Number(v.wrapa) || 0, sub = Object.values(vend).reduce((a, x) => a + x.t, 0), disc = Number(v.discp) > 0 ? Math.round((sub * Number(v.discp)) / 100) : 0, svc = v.sc ? Math.round((sub + ins) * 0.011) : 0, base = Math.max(0, sub + ins + pack + wrap + svc - disc), meterai = base >= 5000000, mtf = meterai ? Number(v.mtf) || 0 : 0, total = base + mtf
+  const rows = Object.entries(vend).map(([k, x]) => [`JASA PENGIRIMAN ${k} ${per}`, `${x.n} RESI`, x.t]).concat([['INSURANCE', String(insN), ins], ['PACKING KAYU', String(pkN + (Number(v.packq) || 0)), pack]]).concat(wrap ? [['WRAPPING', String(Number(v.wrapq) || 0), wrap]] : []).concat(svc ? [['SERVICE CHARGE 1,1%', '-', svc]] : []).concat(disc ? [[`DISKON ${String(v.discp).replace('.', ',')}%`, '-', -disc]] : []).concat(mtf ? [['BIAYA E-METERAI', '1', mtf]] : [])
   const issued = v.published ? new Date(v.published) : new Date(), due = v.due ? pdt(v.due) : new Date(issued.getTime() + (v.term || 14) * 864e5)
   const br = (t) => e(t).replace(/\n/g, '<br>'), red = '#c00000'
   const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${e(v.no.replace(/[/.]/g, ' '))} ${e(c.nama)} ${per}</title><style>
@@ -316,7 +317,7 @@ V.tg = () => { const ms = months(), cm = today().slice(0, 7); return `<div class
 I.tg = () => {
   const f = () => {
     const m = $('#pr').value, l = S.D.filter((d) => ymOf(d.date) === m), o = l.reduce((a, d) => a + d.cp, 0), ins = l.reduce((a, d) => a + d.insf, 0), ni = l.filter((d) => d.ins).length
-    const pp = l.reduce((a, d) => a + (d.cp + d.insf) * scr(d.cl), 0), tot = o + ins + pp
+    const pp = l.reduce((a, d) => a + (d.cp + d.insf) * scr(d.cl), 0), pk = l.reduce((a, d) => a + (d.pkf || 0), 0), tot = o + ins + pp + pk
     FL = l
     $('#tgr').innerHTML = `<div class="g k4"><div class="c kpi"><small>Jumlah kiriman</small><div>${l.length}</div></div><div class="c kpi"><small>Ongkos kirim</small><div style="font-size:20px">${rp(o)}</div></div><div class="c kpi"><small>Premi asuransi (${ni} kiriman)</small><div style="font-size:20px">${rp(ins)}</div></div><div class="c kpi"><small>Service charge 1,1%</small><div style="font-size:20px">${pp ? rp(pp) : 'Tidak dikenakan'}</div></div><div class="c kpi"><small>Total tagihan berjalan</small><div style="font-size:20px;color:var(--pr)">${rp(tot)}</div></div></div>
 <div class="c" style="margin-top:14px"><h3>Rekap per vendor</h3><div class="tw"><table><tr><th>Vendor</th><th>Kiriman</th><th>Ongkos kirim</th></tr>${VN.concat([...new Set(l.map((d) => d.vendor))].filter((v) => !VN.includes(v))).map((v) => { const x = l.filter((d) => d.vendor === v); return `<tr><td>${e(v)}</td><td>${x.length}</td><td>${rp(x.reduce((a, d) => a + d.cp, 0))}</td></tr>` }).join('')}</table></div></div><div id="ivx"></div>`

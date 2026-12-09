@@ -61,7 +61,7 @@ X.ivStatusCell = (x) => (x.st === 'Draft' ? `<span class="b in">Draft</span> <bu
 // Biaya tambahan: packing kayu, wrapping (ditambah) dan diskon % dari ongkir (dikurangi, hanya bila dicentang).
 export const totals = (lines, sc, x = {}) => {
   const sub = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0), ins = lines.reduce((a, l) => a + (Number(l.insurance_fee) || 0), 0)
-  const pack = Number(x.packa) || 0, wrap = Number(x.wrapa) || 0, disc = Number(x.discp) > 0 ? Math.round((sub * Number(x.discp)) / 100) : 0
+  const pack = lines.reduce((a, l) => a + (Number(l.packing_fee) || 0), 0) + (Number(x.packa) || 0), wrap = Number(x.wrapa) || 0, disc = Number(x.discp) > 0 ? Math.round((sub * Number(x.discp)) / 100) : 0
   const svc = sc ? Math.round((sub + ins) * 0.011) : 0, base = Math.max(0, sub + ins + svc + pack + wrap - disc), meterai = base >= 5000000
   // Biaya e-Meterai ditagihkan ke klien hanya bila wajib (≥ Rp5 juta sebelum meterai) dan dicentang di draft.
   const mtf = meterai ? Number(x.mtf) || 0 : 0
@@ -105,9 +105,9 @@ async function createDraft({ cl, ym, term, replaces }) {
   let lines
   if (replaces) {
     const { data: ol } = await S.sb.from('invoice_lines').select('*, invoice_line_internal(*)').eq('invoice_id', replaces).order('ship_date').order('awb')
-    if (ol?.length) lines = ol.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { awb: l.awb, vendor: l.vendor, external_no: l.external_no, ship_date: l.ship_date, destination: l.destination, service: l.service, weight_kg: l.weight_kg, qty: l.qty || 1, amount: l.amount, insurance_fee: l.insurance_fee, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0 } })
+    if (ol?.length) lines = ol.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { awb: l.awb, vendor: l.vendor, external_no: l.external_no, ship_date: l.ship_date, destination: l.destination, service: l.service, weight_kg: l.weight_kg, qty: l.qty || 1, amount: l.amount, insurance_fee: l.insurance_fee, packing_fee: l.packing_fee || 0, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0 } })
   }
-  if (!lines) lines = mo2(cl, ym).slice().sort((a, b) => a.ymd.localeCompare(b.ymd) || a.awb.localeCompare(b.awb)).map((d) => ({ awb: d.awb, vendor: d.vendor, external_no: d.ext || null, ship_date: d.ymd, destination: d.dst, service: d.svc, weight_kg: d.w, qty: 1, amount: d.cp, insurance_fee: d.insf, original: d.cp, titipan: d.tt || 0 }))
+  if (!lines) lines = mo2(cl, ym).slice().sort((a, b) => a.ymd.localeCompare(b.ymd) || a.awb.localeCompare(b.awb)).map((d) => ({ awb: d.awb, vendor: d.vendor, external_no: d.ext || null, ship_date: d.ymd, destination: d.dst, service: d.svc, weight_kg: d.w, qty: 1, amount: d.cp, insurance_fee: d.insf, packing_fee: d.pkf || 0, original: d.cp, titipan: d.tt || 0 }))
   if (!lines.length) throw new Error('Tidak ada kiriman untuk periode ini')
   const o = (replaces && S.INV.find((x) => x.id === replaces)) || {}, ex = { packa: o.packa || 0, wrapa: o.wrapa || 0, discp: o.discp || 0 }
   let t = totals(lines, !!S.SC[cl], ex)
@@ -116,7 +116,7 @@ async function createDraft({ cl, ym, term, replaces }) {
   const { data: inv, error } = await S.sb.from('invoices').insert({ invoice_no, client_id: cl, period_start: ps, period_end: pe, total: t.total, subtotal: t.sub, insurance_total: t.ins, service_total: t.svc, service_charge: !!S.SC[cl], meterai: t.meterai, term_days: term, status: 'Draft', created_by: S.me.id, replaces: replaces || null, packing_qty: o.packq || 0, packing_amount: ex.packa, wrapping_qty: o.wrapq || 0, wrapping_amount: ex.wrapa, discount_amount: t.disc, discount_pct: ex.discp, meterai_fee: t.mtf, attach_detail: !!o.attach }).select().single()
   if (error) throw error
   for (const part of chunk(lines, 500)) {
-    const { data: ins, error: e1 } = await S.sb.from('invoice_lines').insert(part.map((l) => ({ invoice_id: inv.id, awb: l.awb, vendor: l.vendor, external_no: l.external_no, ship_date: l.ship_date, destination: l.destination, service: l.service, weight_kg: l.weight_kg, qty: l.qty || 1, amount: l.amount, insurance_fee: l.insurance_fee }))).select('id,awb')
+    const { data: ins, error: e1 } = await S.sb.from('invoice_lines').insert(part.map((l) => ({ invoice_id: inv.id, awb: l.awb, vendor: l.vendor, external_no: l.external_no, ship_date: l.ship_date, destination: l.destination, service: l.service, weight_kg: l.weight_kg, qty: l.qty || 1, amount: l.amount, insurance_fee: l.insurance_fee, packing_fee: l.packing_fee || 0 }))).select('id,awb')
     if (e1) { await S.sb.from('invoices').delete().eq('id', inv.id); throw e1 }
     const by = Object.fromEntries(part.map((l) => [l.awb, l]))
     const { error: e2 } = await S.sb.from('invoice_line_internal').insert(ins.map((r) => ({ line_id: r.id, original_price: by[r.awb].original, titipan: by[r.awb].titipan })))
@@ -136,7 +136,7 @@ export async function openDraft(id) {
   $('#m').innerHTML = '<div class="c">Memuat draft...</div>'
   const { data, error } = await S.sb.from('invoice_lines').select('*, invoice_line_internal(*)').eq('invoice_id', id).order('ship_date').order('awb')
   if (error) return ($('#m').innerHTML = `<div class="c err">Gagal memuat draft: ${e(error.message)}</div>`)
-  DR = { v, lines: data.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { ...l, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0, orig_amount: l.amount, orig_qty: l.qty, orig_ins: l.insurance_fee } }) }
+  DR = { v, lines: data.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { ...l, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0, orig_amount: l.amount, orig_qty: l.qty, orig_ins: l.insurance_fee, orig_pk: l.packing_fee } }) }
   drawDraft()
 }
 const draftTotals = () => { const t = totals(DR.lines, DR.v.sc, DR.v); DR.v.disc = t.disc; return t }
@@ -145,8 +145,8 @@ function drawDraft() {
   $('#m').innerHTML = `<p><button class="btn s" id="dv-back">← Kembali ke Invoice & Pembayaran</button></p>
   <div class="note">DRAFT · belum terlihat klien. Ubah kolom <b>Harga tagih</b> (misalnya untuk titipan cashback). Harga jual asli tetap tersimpan di draft dan tidak ditampilkan ke klien. Klien hanya melihat harga tagih setelah Anda klik <b>Terbitkan ke klien</b>.</div>
   <div class="g k4"><div class="c kpi"><small>No invoice</small><div style="font-size:18px">${e(v.no)}</div><small>${e(cn(v.cl))} · ${e(v.ym)}${prev ? ' · revisi dari ' + e(prev.no) : ''}</small></div><div class="c kpi"><small>Harga jual asli</small><div style="font-size:20px">${rp(lines.reduce((a, l) => a + Number(l.original), 0))}</div></div><div class="c kpi"><small>Ongkir ditagih</small><div style="font-size:20px" id="dv-sub">${rp(t.sub)}</div></div><div class="c kpi"><small>Biaya lain (asuransi, packing, diskon, dll)</small><div style="font-size:20px" id="dv-x">${rp(t.total - t.sub)}</div></div><div class="c kpi"><small>Total invoice</small><div style="font-size:20px;color:var(--pr)" id="dv-tot">${rp(t.total)}</div><small id="dv-mt">${t.meterai ? '<span class="b wa">Wajib e-Meterai (≥ Rp5 juta)</span>' : 'Tanpa meterai (< Rp5 juta)'}</small></div></div>
-  <div class="c" style="margin-top:14px"><div class="tools"><label style="color:var(--mu)">Termin ${termSel('dv-term', v.term || 14)}</label><label style="color:var(--mu)">Packing kayu: qty <input type="number" id="dv-pq" min="0" value="${v.packq || 0}" style="width:60px"> Rp <input type="number" id="dv-pa" min="0" step="100" value="${v.packa || 0}" style="width:110px"></label><label style="color:var(--mu)">Wrapping: qty <input type="number" id="dv-wq" min="0" value="${v.wrapq || 0}" style="width:60px"> Rp <input type="number" id="dv-wa" min="0" step="100" value="${v.wrapa || 0}" style="width:110px"></label><label style="color:var(--mu)"><input type="checkbox" id="dv-dc"${v.discp > 0 ? ' checked' : ''}> Diskon <input type="number" id="dv-dp" min="0" max="100" step="0.1" value="${v.discp || ''}" placeholder="%" style="width:70px"${v.discp > 0 ? '' : ' disabled'}> % dari ongkir <b id="dv-dv">${v.discp > 0 ? '(−' + rp(t.disc) + ')' : ''}</b></label><label style="color:var(--mu)" id="dv-ml"><input type="checkbox" id="dv-mc"${v.mtf > 0 ? ' checked' : ''}> Tagihkan biaya e-Meterai Rp <input type="number" id="dv-mf" min="0" step="1000" value="${v.mtf || MTF}" style="width:90px"${v.mtf > 0 ? '' : ' disabled'}> <small id="dv-mh"></small></label><label style="color:var(--mu)"><input type="checkbox" id="dv-att"${v.attach ? ' checked' : ''}> Lampirkan rincian resi</label><label style="color:var(--mu)">Setelah terbit <select id="dv-st"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select></label><button class="btn s" id="dv-save">💾 Simpan draft</button><button class="btn s" id="dv-xl">⬇ Unduh draft Excel</button><label class="btn s" style="display:inline-block">⬆ Unggah Excel hasil edit<input type="file" id="dv-up" accept=".xlsx" hidden></label><button class="btn s" id="dv-print">🖨 Pratinjau cetak</button><button class="btn s" id="dv-del">Hapus draft</button><button class="btn" id="dv-pub">✔ Terbitkan ke klien</button></div><p id="dv-msg" style="color:var(--mu);margin:0"></p>
-  <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Resi</th><th>No Eksternal</th><th>Tanggal</th><th>Tujuan</th><th>Layanan</th><th>Berat</th>${noQty(v.cl) ? '' : '<th>Qty</th>'}<th>Harga jual asli</th><th>Titipan</th><th>Harga tagih (ke klien)</th><th>Asuransi (Rp)</th></tr>${lines.map((l, i) => `<tr><td>${i + 1}</td><td><b>${e(l.awb)}</b></td><td>${e(l.external_no || '–')}</td><td>${fd(l.ship_date)}</td><td>${e(l.destination)}</td><td>${e(l.service)}</td><td>${e(l.weight_kg)} kg</td>${noQty(v.cl) ? '' : `<td><input type="number" min="1" step="1" data-qt="${i}" value="${l.qty || 1}" style="width:64px"></td>`}<td>${rp(l.original)}</td><td>${l.titipan ? rp(l.titipan) : '–'}</td><td><input type="number" min="0" step="100" data-ln="${i}" value="${l.amount}" style="width:130px${l.amount !== Number(l.original) ? ';border-color:var(--pr);background:var(--pl)' : ''}"></td><td><input type="number" min="0" step="100" data-if="${i}" value="${Number(l.insurance_fee) || 0}" style="width:110px"></td></tr>`).join('')}</table></div></div>`
+  <div class="c" style="margin-top:14px"><div class="tools"><label style="color:var(--mu)">Termin ${termSel('dv-term', v.term || 14)}</label><label style="color:var(--mu)">Packing kayu tambahan (manual): qty <input type="number" id="dv-pq" min="0" value="${v.packq || 0}" style="width:60px"> Rp <input type="number" id="dv-pa" min="0" step="100" value="${v.packa || 0}" style="width:110px"></label><label style="color:var(--mu)">Wrapping: qty <input type="number" id="dv-wq" min="0" value="${v.wrapq || 0}" style="width:60px"> Rp <input type="number" id="dv-wa" min="0" step="100" value="${v.wrapa || 0}" style="width:110px"></label><label style="color:var(--mu)"><input type="checkbox" id="dv-dc"${v.discp > 0 ? ' checked' : ''}> Diskon <input type="number" id="dv-dp" min="0" max="100" step="0.1" value="${v.discp || ''}" placeholder="%" style="width:70px"${v.discp > 0 ? '' : ' disabled'}> % dari ongkir <b id="dv-dv">${v.discp > 0 ? '(−' + rp(t.disc) + ')' : ''}</b></label><label style="color:var(--mu)" id="dv-ml"><input type="checkbox" id="dv-mc"${v.mtf > 0 ? ' checked' : ''}> Tagihkan biaya e-Meterai Rp <input type="number" id="dv-mf" min="0" step="1000" value="${v.mtf || MTF}" style="width:90px"${v.mtf > 0 ? '' : ' disabled'}> <small id="dv-mh"></small></label><label style="color:var(--mu)"><input type="checkbox" id="dv-att"${v.attach ? ' checked' : ''}> Lampirkan rincian resi</label><label style="color:var(--mu)">Setelah terbit <select id="dv-st"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select></label><button class="btn s" id="dv-save">💾 Simpan draft</button><button class="btn s" id="dv-xl">⬇ Unduh draft Excel</button><label class="btn s" style="display:inline-block">⬆ Unggah Excel hasil edit<input type="file" id="dv-up" accept=".xlsx" hidden></label><button class="btn s" id="dv-print">🖨 Pratinjau cetak</button><button class="btn s" id="dv-del">Hapus draft</button><button class="btn" id="dv-pub">✔ Terbitkan ke klien</button></div><p id="dv-msg" style="color:var(--mu);margin:0"></p>
+  <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Resi</th><th>No Eksternal</th><th>Tanggal</th><th>Tujuan</th><th>Layanan</th><th>Berat</th>${noQty(v.cl) ? '' : '<th>Qty</th>'}<th>Harga jual asli</th><th>Titipan</th><th>Harga tagih (ke klien)</th><th>Asuransi (Rp)</th><th>Packing kayu (Rp)</th></tr>${lines.map((l, i) => `<tr><td>${i + 1}</td><td><b>${e(l.awb)}</b></td><td>${e(l.external_no || '–')}</td><td>${fd(l.ship_date)}</td><td>${e(l.destination)}</td><td>${e(l.service)}</td><td>${e(l.weight_kg)} kg</td>${noQty(v.cl) ? '' : `<td><input type="number" min="1" step="1" data-qt="${i}" value="${l.qty || 1}" style="width:64px"></td>`}<td>${rp(l.original)}</td><td>${l.titipan ? rp(l.titipan) : '–'}</td><td><input type="number" min="0" step="100" data-ln="${i}" value="${l.amount}" style="width:130px${l.amount !== Number(l.original) ? ';border-color:var(--pr);background:var(--pl)' : ''}"></td><td><input type="number" min="0" step="100" data-if="${i}" value="${Number(l.insurance_fee) || 0}" style="width:110px"></td><td><input type="number" min="0" step="100" data-pk="${i}" value="${Number(l.packing_fee) || 0}" style="width:110px"></td></tr>`).join('')}</table></div></div>`
   const mtHint = () => { const t3 = draftTotals(); $('#dv-mh').textContent = t3.meterai ? '' : '(hanya ditagihkan bila total ≥ Rp5 juta)' }
   const refresh = () => { const t2 = draftTotals(); mtHint(); $('#dv-sub').textContent = rp(t2.sub); $('#dv-x').textContent = rp(t2.total - t2.sub); $('#dv-tot').textContent = rp(t2.total); $('#dv-mt').innerHTML = t2.meterai ? '<span class="b wa">Wajib e-Meterai (≥ Rp5 juta)</span>' : 'Tanpa meterai (< Rp5 juta)' }
   $('#dv-pq').oninput = () => { DR.v.packq = Math.max(0, Math.round(Number($('#dv-pq').value) || 0)) }
@@ -159,6 +159,7 @@ function drawDraft() {
   const setMt = () => { const on = $('#dv-mc').checked; $('#dv-mf').disabled = !on; DR.v.mtf = on ? Math.max(0, Math.round(Number($('#dv-mf').value) || 0)) : 0; refresh() }
   $('#dv-mc').onchange = setMt; $('#dv-mf').oninput = setMt
   mtHint()
+  document.querySelectorAll('[data-pk]').forEach((inp) => (inp.oninput = () => { DR.lines[inp.dataset.pk].packing_fee = Math.max(0, Math.round(Number(inp.value) || 0)); refresh() }))
   document.querySelectorAll('[data-if]').forEach((inp) => (inp.oninput = () => { DR.lines[inp.dataset.if].insurance_fee = Math.max(0, Math.round(Number(inp.value) || 0)); refresh() }))
   $('#dv-att').onchange = () => { DR.v.attach = $('#dv-att').checked }
   document.querySelectorAll('[data-qt]').forEach((inp) => (inp.oninput = () => { DR.lines[inp.dataset.qt].qty = Math.max(1, Math.round(Number(inp.value) || 1)) }))
@@ -166,7 +167,7 @@ function drawDraft() {
   $('#dv-back').onclick = () => go('iv')
   $('#dv-save').onclick = async () => { if (await saveDraft()) tst('Draft tersimpan') }
   $('#dv-xl').onclick = async () => {
-    await writeExcelFile([['Resi', 'No Eksternal', 'Tanggal', 'Tujuan', 'Layanan', 'Berat (kg)', 'Qty', 'Harga jual asli', 'Titipan', 'Harga tagih (ubah kolom ini)', 'Asuransi (boleh diubah)'], ...lines.map((l) => [l.awb, l.external_no || '', l.ship_date, l.destination || '', l.service || '', Number(l.weight_kg) || 0, Number(l.qty) || 1, Number(l.original), Number(l.titipan) || 0, Number(l.amount), Number(l.insurance_fee)])]).toFile(`draft-${v.no}.xlsx`)
+    await writeExcelFile([['Resi', 'No Eksternal', 'Tanggal', 'Tujuan', 'Layanan', 'Berat (kg)', 'Qty', 'Harga jual asli', 'Titipan', 'Harga tagih (ubah kolom ini)', 'Asuransi (boleh diubah)', 'Packing kayu (boleh diubah)'], ...lines.map((l) => [l.awb, l.external_no || '', l.ship_date, l.destination || '', l.service || '', Number(l.weight_kg) || 0, Number(l.qty) || 1, Number(l.original), Number(l.titipan) || 0, Number(l.amount), Number(l.insurance_fee)])]).toFile(`draft-${v.no}.xlsx`)
     logEv('export.invoice_draft_excel', v.no, { baris: lines.length })
   }
   $('#dv-up').onchange = async (ev) => {
@@ -175,13 +176,13 @@ function drawDraft() {
     if (!f) return
     let raw
     try { raw = await readSheet(f) } catch { return tst('File tidak bisa dibaca') }
-    const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()), ia = h.indexOf('resi'), ip = h.findIndex((x) => x.startsWith('harga tagih')), iq = h.indexOf('qty'), ii = h.findIndex((x) => x.startsWith('asuransi'))
+    const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()), ia = h.indexOf('resi'), ip = h.findIndex((x) => x.startsWith('harga tagih')), iq = h.indexOf('qty'), ii = h.findIndex((x) => x.startsWith('asuransi')), ik = h.findIndex((x) => x.startsWith('packing'))
     if (ia < 0 || ip < 0) return tst('Kolom "Resi" dan "Harga tagih" tidak ditemukan. Pakai file dari tombol Unduh draft Excel.')
     const by = Object.fromEntries(DR.lines.map((l, i) => [l.awb, i]))
     let n = 0, miss = 0
-    raw.slice(1).forEach((r) => { const i = by[String(r[ia] ?? '').trim()], p = Math.round(Number(r[ip])); if (i === undefined) { if (r[ia]) miss++; return } if (p >= 0 && p !== DR.lines[i].amount) { DR.lines[i].amount = p; n++ } if (iq >= 0 && Number(r[iq]) >= 1) DR.lines[i].qty = Math.round(Number(r[iq])); if (ii >= 0 && r[ii] !== '' && r[ii] != null && Number(r[ii]) >= 0 && Math.round(Number(r[ii])) !== Number(DR.lines[i].insurance_fee)) { DR.lines[i].insurance_fee = Math.round(Number(r[ii])); n++ } })
+    raw.slice(1).forEach((r) => { const i = by[String(r[ia] ?? '').trim()], p = Math.round(Number(r[ip])); if (i === undefined) { if (r[ia]) miss++; return } if (p >= 0 && p !== DR.lines[i].amount) { DR.lines[i].amount = p; n++ } if (iq >= 0 && Number(r[iq]) >= 1) DR.lines[i].qty = Math.round(Number(r[iq])); if (ii >= 0 && r[ii] !== '' && r[ii] != null && Number(r[ii]) >= 0 && Math.round(Number(r[ii])) !== Number(DR.lines[i].insurance_fee)) { DR.lines[i].insurance_fee = Math.round(Number(r[ii])); n++ } if (ik >= 0 && r[ik] !== '' && r[ik] != null && Number(r[ik]) >= 0 && Math.round(Number(r[ik])) !== Number(DR.lines[i].packing_fee || 0)) { DR.lines[i].packing_fee = Math.round(Number(r[ik])); n++ } })
     drawDraft()
-    $('#dv-msg').textContent = `${n} harga tagih/asuransi diperbarui dari Excel${miss ? `, ${miss} resi di file tidak ada di draft (diabaikan)` : ''}. Klik Simpan draft atau Terbitkan.`
+    $('#dv-msg').textContent = `${n} harga tagih/asuransi/packing diperbarui dari Excel${miss ? `, ${miss} resi di file tidak ada di draft (diabaikan)` : ''}. Klik Simpan draft atau Terbitkan.`
   }
   $('#dv-print').onclick = () => printInvoice({ ...v, term: Number($('#dv-term').value) }, { lines: DR.lines, draft: true })
   $('#dv-del').onclick = async () => {
@@ -194,11 +195,11 @@ function drawDraft() {
   $('#dv-pub').onclick = publishDraft
 }
 async function saveDraft() {
-  const { v, lines } = DR, changed = lines.filter((l) => l.amount !== l.orig_amount || (l.qty || 1) !== (l.orig_qty || 1) || Number(l.insurance_fee) !== Number(l.orig_ins))
+  const { v, lines } = DR, changed = lines.filter((l) => l.amount !== l.orig_amount || (l.qty || 1) !== (l.orig_qty || 1) || Number(l.insurance_fee) !== Number(l.orig_ins) || Number(l.packing_fee) !== Number(l.orig_pk))
   for (const l of changed) {
-    const { error } = await S.sb.from('invoice_lines').update({ amount: l.amount, qty: l.qty || 1, insurance_fee: Number(l.insurance_fee) || 0 }).eq('id', l.id)
+    const { error } = await S.sb.from('invoice_lines').update({ amount: l.amount, qty: l.qty || 1, insurance_fee: Number(l.insurance_fee) || 0, packing_fee: Number(l.packing_fee) || 0 }).eq('id', l.id)
     if (error) { tst('Gagal menyimpan: ' + error.message); return false }
-    l.orig_amount = l.amount; l.orig_qty = l.qty; l.orig_ins = l.insurance_fee
+    l.orig_amount = l.amount; l.orig_qty = l.qty; l.orig_ins = l.insurance_fee; l.orig_pk = l.packing_fee
   }
   const t = draftTotals(), term = Number($('#dv-term').value)
   const { error } = await S.sb.from('invoices').update({ total: t.total, subtotal: t.sub, insurance_total: t.ins, service_total: t.svc, meterai: t.meterai, term_days: term, packing_qty: v.packq || 0, packing_amount: v.packa || 0, wrapping_qty: v.wrapq || 0, wrapping_amount: v.wrapa || 0, discount_amount: t.disc, discount_pct: v.discp || 0, meterai_fee: t.mtf, attach_detail: !!v.attach }).eq('id', v.id)
@@ -370,6 +371,10 @@ I.vd = () => {
     if (save) save.onclick = saveVendor
   }
 }
+// Kolom asuransi / packing kayu di laporan vendor (bila ada) ikut tersimpan ke kiriman.
+const INSCOL = (k) => /asuransi|insurance/.test(k) && !/value|nilai|harga barang/.test(k)
+const PKCOL = (k) => /packing|kayu|wood/.test(k)
+const numCol = (r, f) => { const k = Object.keys(r).find(f); const n = k ? Math.round(Number(String(r[k] ?? '').replace(/[^0-9.-]/g, '')) || 0) : 0; return n > 0 ? n : 0 }
 function importPreview(file, j) {
   const need = ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status', 'shipper name']
   const miss = need.filter((n) => !(n in (j[0] || {})))
@@ -389,8 +394,8 @@ function importPreview(file, j) {
     }
     const shipper = String(r['shipper name'] ?? '').trim().toUpperCase(), client_id = M.aliases[shipper]
     if (!client_id) { unmatched[shipper || '(kosong)'] = (unmatched[shipper || '(kosong)'] || 0) + 1; continue }
-    const vc = Math.round(Number(r['total amount rate']) || 0)
-    add.push({ awb, client_id, ship_date: toDate(r['booking date']) ?? today(), vendor: 'Lion Parcel', destination: String(r['destination city name'] ?? '').trim(), weight_kg: Number(r['chargeable weight']) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, price: defaultPrice(client_id, vc), last })
+    const vc = Math.round(Number(r['total amount rate']) || 0), insf = numCol(r, INSCOL), pkf = numCol(r, PKCOL)
+    add.push({ awb, client_id, ship_date: toDate(r['booking date']) ?? today(), vendor: 'Lion Parcel', destination: String(r['destination city name'] ?? '').trim(), weight_kg: Number(r['chargeable weight']) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, price: defaultPrice(client_id, vc), insf, pkf, last })
   }
   VRX = { file, upd, add }
   const nUn = Object.values(unmatched).reduce((a, b) => a + b, 0)
@@ -411,7 +416,7 @@ async function saveVendor() {
   await S.sb.storage.from('vendor-reports').upload(path, file)
   try {
     for (const part of chunk(add, 500)) {
-      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, status: a.status, issue: a.issue })))
+      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, status: a.status, issue: a.issue, insured: a.insf > 0, insurance_fee: a.insf || 0, packing_fee: a.pkf || 0 })))
       if (r.error) throw r.error
       r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, vendor_cost: a.vc, our_price: a.price, titipan: 0, cashback_cut: 0, profit: a.price - a.vc })))
       if (r.error) throw r.error
