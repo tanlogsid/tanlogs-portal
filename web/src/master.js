@@ -871,13 +871,14 @@ const showCreds = (email, password, title, admin) => {
   $('#cr-copy').onclick = () => navigator.clipboard.writeText(`Portal TANLOGS\nAlamat: ${location.origin}/${admin ? 'admin.html' : ''}\nEmail: ${email}\nPassword: ${password}`).then(() => tst('Disalin'), () => tst('Gagal menyalin'))
 }
 const emDrawer = (p) => {
-  $('#dr').innerHTML = `<button class="x">×</button><h3>Ganti email login</h3><p>Email sekarang: <b>${e(p.email || '–')}</b></p><input id="em-new" type="email" placeholder="Email baru" autocomplete="off" style="width:100%"><p style="color:var(--mu)">Email baru langsung bisa dipakai login (tanpa email konfirmasi). Password tetap sama. Tercatat di Audit Log.</p><p><button class="btn" id="em-save">Simpan</button></p><p class="err" id="em-err"></p>`
+  $('#dr').innerHTML = `<button class="x">×</button><h3>Ganti email login</h3><p>Email sekarang: <b>${e(p.email || '–')}</b></p><input id="em-new" type="email" placeholder="Email baru" autocomplete="off" style="width:100%"><p style="color:var(--mu)">Email baru langsung bisa dipakai login (tanpa email konfirmasi). Password baru dibuat otomatis dan password lama tidak berlaku lagi. Tercatat di Audit Log.</p><p><button class="btn" id="em-save">Simpan</button></p><p class="err" id="em-err"></p>`
   $('#dr').classList.add('o')
   $('#em-save').onclick = async () => {
     const email = $('#em-new').value.trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return ($('#em-err').textContent = 'Format email tidak valid.')
     $('#em-save').disabled = true
-    const { data, error } = await S.sb.functions.invoke('invite-user', { body: { action: 'set_email', user_id: p.id, email } })
+    const password = genPw()
+    const { data, error } = await S.sb.functions.invoke('invite-user', { body: { action: 'set_email', user_id: p.id, email, password } })
     $('#em-save').disabled = false
     if (error || !data?.ok) {
       let msg = data?.error
@@ -885,9 +886,8 @@ const emDrawer = (p) => {
       return ($('#em-err').textContent = msg || 'Gagal. Pastikan fungsi invite-user versi terbaru sudah dipasang (Deploy ulang).')
     }
     p.email = email
-    tst('Email login diganti menjadi ' + email)
-    $('#dr').classList.remove('o')
     go('mk')
+    showCreds(email, password, 'Email dan password diganti', p.role === 'master')
   }
 }
 const pwDrawer = (p) => {
