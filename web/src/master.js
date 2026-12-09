@@ -594,7 +594,7 @@ const ROWS = {
   'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: null, svc: String(r['nama produk'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, last, map: LION[last] } },
   // ID Express (rumus dashboard asli): biaya vendor = Biaya Pengiriman Standar setelah diskon PKS (iDtruck 15%, Reguler 30%)
   // + asuransi + biaya penanganan/lainnya. Asuransi ID Express ikut di harga dan biaya vendor (titipan murni), bukan baris asuransi terpisah.
-  'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: null, ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + ins + oth, insf: 0, pkf: 0, last, map: idxStatus(last, r) } },
+  'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: null, ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + ins + oth, insf: 0, pkf: 0, nv, last, map: idxStatus(last, r) } },
 }
 const NEED = {
   'Lion Parcel': ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status', 'shipper name'],
@@ -639,7 +639,7 @@ function vRow(x) {
   const { add } = VRX
   if (x.ai != null) {
     const a = add[x.ai], i = x.ai
-    return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${x.no}</td><td><b>${e(a.awb)}</b></td><td><select data-ci="${i}"><option value="">— pilih klien —</option>${VRX.opts}</select>${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : a.hint === 'excel' ? ' <small>(dari Excel)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"><br><small data-ph="${i}" style="color:var(--mu)">${e(a.how || '')}</small></td></tr>`
+    return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${x.no}</td><td><b>${e(a.awb)}</b></td><td><select data-ci="${i}"><option value="">— pilih klien —</option>${VRX.opts}</select>${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : a.hint === 'excel' ? ' <small>(dari Excel)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : a.ins ? rp(a.ins) + '<br><small style="color:var(--mu)">termasuk di harga</small>' : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"><br><small data-ph="${i}" style="color:var(--mu)">${e(a.how || '')}</small></td></tr>`
   }
   const u = x.u
   return `<tr><td>${x.no}</td><td>${e(x.awb)}</td><td>${e(cn(x.cl))}</td><td>${e(x.shipper || '–')}</td><td>${u ? `Sudah ada · ${u.stCh ? `status → <span class="b ${bd(u.to)}">${ST[u.to]}</span>${u.issue ? ` <small>${e(u.issue)}</small>` : ''}` : ''}${u.extra.length ? ' ' + e(u.extra.join(', ')) : ''}` : 'Sudah ada · tidak berubah'}</td><td>${e(x.last)}</td><td colspan="6"></td></tr>`
@@ -678,6 +678,7 @@ function importPreview(j, kinds, pickCl) {
       if (stCh || solved) { patch.status = ns ?? old.st; patch.issue = map?.[1] ?? (ns === 5 ? null : old.issue) }
       if (solved) extra.push('kendala selesai (POD)')
       if (r.insf > 0 && r.insf !== old.insf) { patch.insurance_fee = r.insf; patch.insured = true; extra.push('asuransi ' + rp(r.insf)) }
+      if (r.ins > 0 && !r.insf && !old.ins) { patch.insured = true; if (r.nv > 0) patch.goods_value = r.nv; extra.push('asuransi ' + rp(r.ins) + ' (termasuk di harga)') }
       if (r.pkf > 0 && r.pkf !== (old.pkf || 0)) { patch.packing_fee = r.pkf; extra.push('packing kayu ' + rp(r.pkf)) }
       if (r.ext && !old.ext) { patch.external_no = r.ext; extra.push('no eksternal ' + r.ext) }
       if (r.pod && !old.pod) { patch.pod = r.pod; extra.push('foto POD') }
@@ -704,7 +705,7 @@ function importPreview(j, kinds, pickCl) {
     if (m.how === 'mirip' && shipper) fuzzy[shipper] = client_id
     const { vc, insf, pkf } = r
     all.push({ awb, shipper: r.shipper, last, ai: add.length })
-    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, rk: r.rk || 0, fw: r.fw || 0, std: r.std || 0, ins: r.ins || 0, oth: r.oth || 0, svc: r.svc || '', w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
+    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, vc, rk: r.rk || 0, fw: r.fw || 0, std: r.std || 0, ins: r.ins || 0, oth: r.oth || 0, nv: r.nv || 0, svc: r.svc || '', w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
     { const a = add[add.length - 1], q = priceFor(client_id, { ...a, vc, dst: a.destination }); a.price = q.price; a.how = q.how }
   }
   // Urutan tampilan: resi baru yang perlu diisi (klien/harga kosong) dulu, lalu resi baru lain, lalu yang berubah, lalu yang tidak berubah.
@@ -746,7 +747,7 @@ async function saveVendor() {
   }
   try {
     for (const part of chunk(add, 500)) {
-      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, service: a.svc || null, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, insured: a.insf > 0 || a.ins > 0, insurance_fee: a.insf || 0, packing_fee: a.pkf || 0 })))
+      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, service: a.svc || null, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, insured: a.insf > 0 || a.ins > 0, goods_value: a.nv || 0, insurance_fee: a.insf || 0, packing_fee: a.pkf || 0 })))
       if (r.error) throw r.error
       r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, ...costRow(a.client_id, { ...a, dst: a.destination }, a.price) })))
       if (r.error) throw r.error
