@@ -389,6 +389,7 @@ I.vd = () => {
     const v = kind || $('#vs').value, ok = VM[v].filter((c) => h.includes(c.toLowerCase()))
     if (!j.length) { $('#vimp').innerHTML = ''; return ($('#vr').innerHTML = `<div class="note" style="color:var(--er)">File ini tidak berisi data resi${h.length <= 2 ? ` (hanya ada kolom: ${e((raw[0] || []).join(', '))})` : ''}. Ekspor ulang dari portal vendor dengan semua kolom dan rentang tanggal yang benar.</div>`) }
     $('#vr').innerHTML = `<p><span class="b ${ok.length >= 4 ? 'ok' : 'er'}">${ok.length}/${VM[v].length} kolom cocok format ${v}</span> · ${j.length} baris terbaca</p><div class="tw"><table><tr>${VM[v].map((c, i) => `<th>${STD[i]}</th>`).join('')}</tr>${j.slice(0, 8).map((r) => `<tr>${VM[v].map((c) => `<td>${e(r[c.toLowerCase()] ?? '-')}</td>`).join('')}</tr>`).join('')}</table></div>` + (lion ? lpSum(j) : '')
+    OWN = {}
     const draw = (cl) => {
       $('#vimp').innerHTML = kind ? importPreview(f, j, kind, cl) : ''
       const save = $('#vsave')
@@ -398,6 +399,13 @@ I.vd = () => {
       document.querySelectorAll('[data-ci]').forEach((c) => (c.onchange = () => { const a = VRX.add[c.dataset.ci], pi = document.querySelector(`[data-pi="${c.dataset.ci}"]`); a.client_id = c.value; c.closest('tr').style.background = c.value ? '' : '#fff3b0'; if (pi && !pi.value && c.value) pi.value = defaultPrice(c.value, a.vc) ?? '' }))
       const only = $('#vonly')
       if (only) only.onchange = () => document.querySelectorAll('#vall tr').forEach((tr, k) => { if (k) tr.style.display = only.checked && !tr.dataset.new ? 'none' : '' })
+      const own = $('#vown')
+      if (own) own.onchange = async (ev) => {
+        const of = ev.target.files[0]
+        ev.target.value = ''
+        if (!of) return
+        try { const { out, bad } = await readOwners(of); OWN = out; draw(pick?.value || ''); $('#vownm').textContent = `${Object.keys(out).length} resi dari Excel pemilik dipakai` + (bad.length ? `. Klien tidak dikenali: ${bad.slice(0, 5).join(', ')}` : ''); logEv('import.owner_list', of.name, { resi: Object.keys(out).length }) } catch (err) { tst('Gagal membaca: ' + (err.message || err)) }
+      }
       const xl = $('#vxl')
       if (xl) xl.onclick = async () => {
         const rows = VRX.all.map((x) => { const a = x.ai != null ? VRX.add[x.ai] : null, c = a ? a.client_id : x.cl; return [x.awb, c ? cn(c) : 'BELUM ADA KLIEN', c || '', String(x.shipper || ''), a ? 'Baru' : 'Sudah ada', String(x.last || '')] })
@@ -438,6 +446,23 @@ const NEED = {
   'Lion Parcel (portal)': ['nomor stt', 'tanggal booking', 'kota tujuan', 'berat kena biaya', 'status terakhir'],
   'ID Express': ['nomor waybill', 'tanggal order dibuat', 'kota tujuan', 'berat (kg)', 'biaya pengiriman standar (rp)', 'status order'],
 }
+// Daftar pemilik resi dari Excel (kolom Resi + Kode klien / Klien), mis. hasil "Unduh daftar resi & pemilik" yang sudah diisi.
+let OWN = {}
+const resolveClient = (code, name) => {
+  const c = String(code ?? '').trim().toUpperCase(), n = String(name ?? '').trim()
+  if (c && S.CL.some((x) => x.id === c)) return c
+  if (!n || /^belum ada klien$/i.test(n)) return null
+  const byName = S.CL.find((x) => x.nama.toUpperCase() === n.toUpperCase() || x.id === n.toUpperCase())
+  return byName?.id || matchClient(n)?.id || null
+}
+async function readOwners(f) {
+  const raw = await readSheet(f), h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase())
+  const ia = h.indexOf('resi'), ic = h.indexOf('kode klien'), ik = h.indexOf('klien')
+  if (ia < 0 || (ic < 0 && ik < 0)) throw new Error('Kolom "Resi" dan "Klien" / "Kode klien" tidak ditemukan')
+  const out = {}, bad = []
+  raw.slice(1).forEach((r) => { const awb = String(r[ia] ?? '').trim(); if (!awb) return; const name = ik >= 0 ? r[ik] : null, id = resolveClient(ic >= 0 ? r[ic] : null, name); if (id) out[awb] = id; else if (name && !/^belum ada klien$/i.test(String(name).trim())) bad.push(`${awb} (${name})`) })
+  return { out, bad }
+}
 const VEND = { 'Lion Parcel': 'Lion Parcel', 'Lion Parcel (portal)': 'Lion Parcel', 'ID Express': 'ID Express' }
 const NOSHIP = (kind) => kind !== 'Lion Parcel' // format tanpa nama shipper: klien dipilih per resi
 function importPreview(file, j, kind, pickCl) {
@@ -462,13 +487,15 @@ function importPreview(file, j, kind, pickCl) {
       if (r.insf > 0 && r.insf !== old.insf) { patch.insurance_fee = r.insf; patch.insured = true; extra.push('asuransi ' + rp(r.insf)) }
       if (r.pkf > 0 && r.pkf !== (old.pkf || 0)) { patch.packing_fee = r.pkf; extra.push('packing kayu ' + rp(r.pkf)) }
       if (r.ext && !old.ext) { patch.external_no = r.ext; extra.push('no eksternal ' + r.ext) }
+      if (OWN[awb] && OWN[awb] !== old.cl) { patch.client_id = OWN[awb]; extra.push('pindah klien ke ' + cn(OWN[awb])) }
       const u = { awb, from: old.st, to: patch.status ?? old.st, issue: patch.issue ?? old.issue, last, stCh, extra, patch }
       if (Object.keys(patch).length) upd.push(u)
-      all.push({ awb, cl: old.cl, shipper: r.shipper, last, u: Object.keys(patch).length ? u : null })
+      all.push({ awb, cl: patch.client_id || old.cl, shipper: r.shipper, last, u: Object.keys(patch).length ? u : null })
       continue
     }
     let m = null
-    if (NOSHIP(kind)) m = (pickCl && { id: pickCl, how: 'pilih' }) || (r.ext && matchClient(r.ext)) || { id: '', how: 'kosong' }
+    if (OWN[awb]) m = { id: OWN[awb], how: 'excel' }
+    else if (NOSHIP(kind)) m = (pickCl && { id: pickCl, how: 'pilih' }) || (r.ext && matchClient(r.ext)) || { id: '', how: 'kosong' }
     else m = matchClient(r.shipper)
     const shipper = String(r.shipper ?? '').trim().toUpperCase()
     if (!m) { unmatched[shipper || '(kosong)'] = (unmatched[shipper || '(kosong)'] || 0) + 1; m = { id: '', how: 'kosong' } }
@@ -493,11 +520,11 @@ function importPreview(file, j, kind, pickCl) {
     <h3>Semua resi di file (${all.length}) dan pemiliknya</h3>
     <div class="tw"><table><tr><th>Klien</th><th>Resi</th></tr>${Object.entries(all.reduce((o, x) => { const c = x.ai != null ? add[x.ai].client_id : x.cl; o[c || ''] = (o[c || ''] || 0) + 1; return o }, {})).sort((p, q) => q[1] - p[1]).map(([c, n]) => `<tr${c ? '' : ' style="background:#fff3b0"'}><td>${c ? e(cn(c)) + ' · ' + e(c) : '<b>Belum ada klien</b>'}</td><td>${n}</td></tr>`).join('')}</table></div>
     <p style="color:var(--mu)">Baris <span style="background:#fff3b0;padding:0 6px">kuning</span> = klien belum diketahui: pilih kliennya di kolom Klien (atau tambahkan alias shipper di Master Klien supaya berikutnya otomatis). Resi kuning yang tidak dipilih kliennya dilewati saat simpan. Harga awal resi baru = biaya vendor + markup klien, dibulatkan ke atas Rp100; klien publish rate, cashback, atau aturan khusus HKM diisi manual.</p>
-    <p><button class="btn s" id="vxl">⬇ Unduh daftar resi & pemilik (Excel)</button> <label style="color:var(--mu)"><input type="checkbox" id="vonly"> Tampilkan hanya yang kuning / baru</label></p>
+    <p><button class="btn s" id="vxl">⬇ Unduh daftar resi & pemilik (Excel)</button> <label class="btn s" style="display:inline-block">⬆ Isi klien dari Excel daftar pemilik<input type="file" id="vown" accept=".xlsx" hidden></label> <span id="vownm" style="color:var(--mu)">${Object.keys(OWN).length ? Object.keys(OWN).length + ' resi dari Excel pemilik dipakai' : ''}</span> <label style="color:var(--mu)"><input type="checkbox" id="vonly"> Tampilkan hanya yang kuning / baru</label></p>
     <div class="tw"><table id="vall"><tr><th>#</th><th>Resi</th><th>Klien</th><th>Shipper di file</th><th>Keterangan</th><th>Status vendor</th><th>Tanggal</th><th>Tujuan</th><th>Biaya vendor</th><th>Asuransi</th><th>Packing kayu</th><th>Harga klien</th></tr>${all.map((x, k) => {
       if (x.ai != null) {
         const a = add[x.ai], i = x.ai
-        return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${k + 1}</td><td><b>${e(a.awb)}</b></td><td>${clSel(i, a.client_id)}${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"></td></tr>`
+        return `<tr data-new="1"${a.client_id ? '' : ' style="background:#fff3b0"'}><td>${k + 1}</td><td><b>${e(a.awb)}</b></td><td>${clSel(i, a.client_id)}${a.hint === 'mirip' ? ' <small>(tebakan)</small>' : a.hint === 'excel' ? ' <small>(dari Excel)</small>' : ''}</td><td>${e(x.shipper || '–')}</td><td><span class="b ok">Baru</span></td><td>${e(x.last)}</td><td>${fd(a.ship_date)}</td><td>${e(a.destination)}</td><td>${a.vc ? rp(a.vc) : '–'}</td><td>${a.insf ? rp(a.insf) : '–'}</td><td>${a.pkf ? rp(a.pkf) : '–'}</td><td><input type="number" min="0" step="100" data-pi="${i}" value="${a.price ?? ''}" placeholder="isi harga" style="width:120px"></td></tr>`
       }
       const u = x.u
       return `<tr><td>${k + 1}</td><td>${e(x.awb)}</td><td>${e(cn(x.cl))}</td><td>${e(x.shipper || '–')}</td><td>${u ? `Sudah ada · ${u.stCh ? `status → <span class="b ${bd(u.to)}">${ST[u.to]}</span>${u.issue ? ` <small>${e(u.issue)}</small>` : ''}` : ''}${u.extra.length ? ' ' + e(u.extra.join(', ')) : ''}` : 'Sudah ada · tidak berubah'}</td><td>${e(x.last)}</td><td colspan="6"></td></tr>`
