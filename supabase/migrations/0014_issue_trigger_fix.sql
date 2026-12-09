@@ -39,6 +39,13 @@ begin
   return null;
 end $$;
 drop trigger if exists track_issue on public.shipments;
-create trigger track_issue after insert or update on public.shipments
-  for each row execute function public.track_shipment_issue();
+-- Pasang pencatat riwayat hanya bila tabel shipment_issues (dari 0012) sudah ada.
+do $$ begin
+  if to_regclass('public.shipment_issues') is not null then
+    create trigger track_issue after insert or update on public.shipments
+      for each row execute function public.track_shipment_issue();
+  else
+    raise notice 'Tabel shipment_issues belum ada: jalankan 0012 (sudah termasuk perbaikan ini).';
+  end if;
+end $$;
 commit;
