@@ -2,7 +2,7 @@
 // Akses data master hanya untuk akun berperan master yang aktif, dijaga oleh RLS.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
-import { S as UI, startUI, stopUI, mapShip, mapInv, scope } from './ui.js'
+import { S as UI, logEv, startUI, stopUI, mapShip, mapInv, scope } from './ui.js'
 import { M } from './master.js'
 
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
@@ -43,6 +43,7 @@ $('#f-login').onsubmit = async (e) => {
   clearTimeout(t)
   busy(false)
   $('#lg-pass').value = ''
+  if (!error) justLoggedIn = true
   if (error) {
     const why = { invalid_credentials: 'Email atau password salah.', email_not_confirmed: 'Email akun belum dikonfirmasi di Supabase.',
       user_banned: 'Akun diblokir.', over_request_rate_limit: 'Terlalu banyak percobaan. Tunggu beberapa menit.' }
@@ -50,7 +51,8 @@ $('#f-login').onsubmit = async (e) => {
   }
 }
 
-$('#lo').onclick = () => sb.auth.signOut()
+let justLoggedIn = false
+$('#lo').onclick = async () => { await logEv('auth.logout', 'admin'); sb.auth.signOut() }
 
 // Admin mengganti password sendiri setelah masuk.
 $('#cpw').onclick = () => {
@@ -68,6 +70,7 @@ $('#cpw').onclick = () => {
     const { error } = await sb.auth.updateUser({ password: a })
     $('#cp-go').disabled = false
     if (error) return ($('#cp-err').textContent = /same|different/i.test(error.message) ? 'Password baru harus berbeda dari yang lama.' : 'Gagal menyimpan: ' + error.message)
+    logEv('auth.password_change', 'admin')
     dr.innerHTML = '<button class="x">×</button><h3>Password tersimpan</h3><p>Gunakan password baru saat masuk berikutnya.</p>'
   }
 }
@@ -119,6 +122,7 @@ async function start() {
   await loadAll()
   show($('#lg'), false)
   startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGS Master (Internal)')
+  if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
 }
 
 async function loadAll() {

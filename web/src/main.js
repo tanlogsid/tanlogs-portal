@@ -4,7 +4,7 @@
 // memuat data, password, atau kolom internal apa pun.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
-import { S as UI, startUI, stopUI, mapShip, mapInv } from './ui.js'
+import { S as UI, logEv, startUI, stopUI, mapShip, mapInv } from './ui.js'
 
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
@@ -40,6 +40,7 @@ $('#f-login').onsubmit = async (e) => {
   const { error } = await sb.auth.signInWithPassword({ email: $('#lu').value.trim(), password: $('#lp').value })
   $('#lp').value = ''
   if (error) $('#le').textContent = 'Email atau password salah.'
+  else justLoggedIn = true
 }
 $('#lp').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#f-login').requestSubmit() } }
 
@@ -63,7 +64,7 @@ $('#f-newpass').onsubmit = async (e) => {
   start()
 }
 
-$('#lo').onclick = () => sb.auth.signOut()
+$('#lo').onclick = async () => { await logEv('auth.logout', 'portal'); sb.auth.signOut() }
 
 // Klien mengganti password sendiri setelah masuk.
 $('#cpw').onclick = () => {
@@ -81,10 +82,12 @@ $('#cpw').onclick = () => {
     const { error } = await sb.auth.updateUser({ password: a })
     $('#cp-go').disabled = false
     if (error) return ($('#cp-err').textContent = /same|different/i.test(error.message) ? 'Password baru harus berbeda dari yang lama.' : 'Gagal menyimpan: ' + error.message)
+    logEv('auth.password_change', 'portal')
     dr.innerHTML = '<button class="x">×</button><h3>Password tersimpan</h3><p>Gunakan password baru saat masuk berikutnya.</p>'
   }
 }
 
+let justLoggedIn = false
 let needNewPassword = /type=(invite|recovery)/.test(location.hash)
 sb.auth.onAuthStateChange((event, session) => {
   if (event === 'PASSWORD_RECOVERY') needNewPassword = true
@@ -133,6 +136,7 @@ async function start() {
     const cls = UI.CL.map((c) => c.id)
     const nama = prof.display_name || (cls.length > 1 ? 'Akun grup' : UI.CL[0]?.nama || '')
     startUI({ role: 'c', cls }, nama)
+    if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'portal') }
   } finally {
     starting = false
   }

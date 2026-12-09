@@ -3,11 +3,10 @@
 // penerbitan invoice dan verifikasi pembayaran. Disalin dari dashboard HTML asli.
 import { readSheet } from 'read-excel-file/browser'
 import writeExcelFile from 'write-excel-file/browser'
-import { $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd } from './ui.js'
+import { logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd } from './ui.js'
 
 // Data internal master (tidak pernah dimuat di portal klien).
 export const M = { pricing: {}, aliases: {}, groups: [], profiles: [], reload: null }
-const audit = (action, target, detail) => S.sb.from('audit_log').insert({ actor: S.me.id, action, target, detail })
 
 // ---------- perhitungan harga (sama dengan dashboard asli) ------------------------------
 const c100 = (x) => Math.ceil(Math.round(x * 100) / 100 / 100 - 1e-12) * 100
@@ -78,7 +77,6 @@ X.ivInit = () => {
     const due = new Date(Date.now() + (c?.top || 14) * 864e5).toISOString().slice(0, 10)
     const { data, error } = await S.sb.from('invoices').insert({ invoice_no, client_id: cl, period_start: ps, period_end: pe, total, service_charge: !!S.SC[cl], status: $('#ms').value, due_date: due, pdf_path, created_by: S.me.id }).select().single()
     if (error) { $('#mi').disabled = false; return tst('Gagal: ' + error.message) }
-    await audit('invoice.issue', invoice_no, { total })
     S.INV.unshift(mapInv(data))
     tst('Invoice ' + invoice_no + ' diterbitkan')
     go('iv')
@@ -91,7 +89,6 @@ document.addEventListener('change', async (ev) => {
     const v = S.INV.find((y) => y.id === s.dataset.s)
     const { error } = await S.sb.from('invoices').update({ status: s.value }).eq('id', v.id)
     if (error) { s.value = v.st; return tst('Gagal mengubah status: ' + error.message) }
-    await audit('invoice.status', v.no, { from: v.st, to: s.value })
     v.st = s.value
     return go('iv')
   }
@@ -99,7 +96,6 @@ document.addEventListener('change', async (ev) => {
   if (sc) {
     const { error } = await S.sb.from('client_pricing').update({ service_charge: sc.checked }).eq('client_id', sc.dataset.sc)
     if (error) { sc.checked = !sc.checked; return tst('Gagal menyimpan: ' + error.message) }
-    await audit('client.service_charge', sc.dataset.sc, { on: sc.checked })
     S.SC[sc.dataset.sc] = sc.checked
     return go('mk')
   }
@@ -120,7 +116,7 @@ document.addEventListener('click', async (ev) => {
   if (b.dataset.proof) {
     const p = S.PAY.find((x) => x.id === b.dataset.proof)
     const { data } = await S.sb.storage.from('payment-proofs').createSignedUrl(p.proof_path, 300)
-    if (data) window.open(data.signedUrl, '_blank', 'noopener'); else tst('Bukti tidak tersedia')
+    if (data) { logEv('view.payment_proof', S.INV.find((i) => i.id === p.invoice_id)?.no ?? p.invoice_id, { klien: p.client_id }); window.open(data.signedUrl, '_blank', 'noopener') } else tst('Bukti tidak tersedia')
   }
   if (b.dataset.acc || b.dataset.rej) {
     b.disabled = true
@@ -234,7 +230,7 @@ async function saveVendor() {
       if (r.error) throw r.error
     }
     await S.sb.from('vendor_reports').insert({ vendor: 'Lion Parcel', file_path: path, uploaded_by: S.me.id, rows_new: add.length, rows_updated: upd.length, rows_failed: 0 })
-    await audit('vendor.import', path, { new: add.length, updated: upd.length })
+    await logEv('import.vendor_report', path, { vendor: 'Lion Parcel', resi_baru: add.length, status_diperbarui: upd.length })
   } catch (err) {
     $('#vs-err').textContent = 'Sebagian gagal disimpan: ' + err.message + '. Upload ulang file yang sama aman; resi yang sudah masuk akan dilewati.'
     btn.disabled = false; btn.textContent = 'Simpan ke database'
@@ -307,7 +303,6 @@ I.mk = () => {
     const p = M.profiles.find((x) => x.id === b.dataset.act)
     const { error } = await S.sb.from('profiles').update({ active: !p.active }).eq('id', p.id).select().single()
     if (error) return tst('Gagal: ' + error.message)
-    await audit(p.active ? 'account.deactivate' : 'account.activate', p.email)
     p.active = !p.active
     go('mk')
   }
@@ -365,7 +360,7 @@ I.bk = () => {
       (list().map((b) => `<tr><td>${fd(b.created_at)}</td><td>${e(cn(b.client_id))}</td><td>${e(b.receiver_name)}</td><td style="white-space:normal">${e(b.address)}</td><td>${e(b.city)}</td><td>${e(b.phone)}</td><td>${e(b.weight_kg)} kg</td><td>${e(b.service || '')}</td><td>${e(b.contents || '')}</td><td>${b.status === 'Menunggu' ? `<input data-bawb="${e(b.id)}" placeholder="No resi" style="width:150px">` : e(b.awb || '–')}</td><td>${b.status === 'Menunggu' ? `<button class="btn s" data-proc="${e(b.id)}">Diproses</button> <button class="btn s" data-cancel="${e(b.id)}">Batalkan</button>` : `<span class="b ${b.status === 'Diproses' ? 'ok' : 'er'}">${e(b.status)}</span>`}</td></tr>`).join('') || '<tr><td colspan="11" style="color:var(--mu)">Tidak ada booking.</td></tr>')
   }
   $('#bf').onchange = draw
-  $('#bex').onclick = () => writeExcelFile([['Tanggal', 'Kode klien', 'Klien', 'Nama Penerima', 'Alamat', 'Kota', 'Telepon', 'Berat', 'Layanan', 'Isi Barang', 'Status', 'Resi'], ...list().map((b) => [b.created_at.slice(0, 10), b.client_id, cn(b.client_id), b.receiver_name, b.address, b.city, b.phone, Number(b.weight_kg), b.service || '', b.contents || '', b.status, b.awb || ''])]).toFile(`booking-${today()}.xlsx`)
+  $('#bex').onclick = () => (logEv('export.booking_excel', 'Booking Masuk', { baris: list().length, filter: $('#bf').value || 'Semua' }), writeExcelFile([['Tanggal', 'Kode klien', 'Klien', 'Nama Penerima', 'Alamat', 'Kota', 'Telepon', 'Berat', 'Layanan', 'Isi Barang', 'Status', 'Resi'], ...list().map((b) => [b.created_at.slice(0, 10), b.client_id, cn(b.client_id), b.receiver_name, b.address, b.city, b.phone, Number(b.weight_kg), b.service || '', b.contents || '', b.status, b.awb || ''])]).toFile(`booking-${today()}.xlsx`))
   $('#m').onclick = async (ev) => {
     const b = ev.target.closest('[data-proc],[data-cancel]')
     if (!b) return
@@ -380,12 +375,64 @@ I.bk = () => {
 }
 
 // ---------- Audit log --------------------------------------------------------------------
-V.au = () => '<div class="c"><h3>Audit log (200 terakhir)</h3><div class="tw"><table id="atb"><tr><td style="color:var(--mu)">Memuat...</td></tr></table></div></div>'
+const TBL = { client_groups: 'grup klien', clients: 'data klien', client_pricing: 'aturan harga klien', client_aliases: 'alias klien', profiles: 'akun', shipments: 'kiriman', shipment_costs: 'biaya & keuntungan kiriman', invoices: 'invoice', payments: 'pembayaran', bookings: 'booking', tickets: 'tiket', ticket_messages: 'pesan tiket', vendor_reports: 'laporan vendor' }
+const OPS = { insert: 'menambah', update: 'mengubah', delete: 'menghapus' }
+const EVT = { 'auth.login': 'Masuk (login)', 'auth.logout': 'Keluar (logout)', 'auth.password_change': 'Mengganti password sendiri', 'export.excel': 'Ekspor Excel', 'export.csv': 'Salin CSV', 'export.booking_excel': 'Ekspor Excel booking', 'export.audit_excel': 'Ekspor Excel audit log', 'download.invoice_pdf': 'Unduh PDF invoice', 'view.payment_proof': 'Melihat bukti bayar', 'import.vendor_report': 'Impor laporan vendor', 'invoice.approve': 'Klien menyetujui invoice', 'payment.submit': 'Klien mengirim bukti bayar', 'payment.verify': 'Verifikasi pembayaran', 'account.create': 'Membuat akun', 'account.invite': 'Mengundang akun', 'account.set_password': 'Mengganti password akun' }
+const actLabel = (a) => { const [t, op] = String(a).split('.'); return EVT[a] || (TBL[t] && OPS[op] ? `${OPS[op][0].toUpperCase() + OPS[op].slice(1)} ${TBL[t]}` : a) }
+const actKind = (a) => (/^(auth)\./.test(a) ? 'in' : /^(export|download|view)\./.test(a) ? 'wa' : /\.delete$/.test(a) ? 'er' : 'ok')
+const val = (v) => (v === null || v === undefined ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v))
+const summary = (x) => {
+  const d = x.detail || {}
+  if (d.before && d.after) return Object.keys(d.after).slice(0, 3).map((k) => `${k}: ${val(d.before[k])} → ${val(d.after[k])}`).join(' · ') + (Object.keys(d.after).length > 3 ? ' …' : '')
+  if (d.after || d.before) return Object.entries(d.after || d.before).filter(([, v]) => v !== null && v !== '').slice(0, 3).map(([k, v]) => `${k}: ${val(v)}`).join(' · ') + ' …'
+  return Object.entries(d).slice(0, 4).map(([k, v]) => `${k}: ${val(v)}`).join(' · ')
+}
+let AU = [], auDone = false
+const auQuery = (from) => {
+  let q = S.sb.from('audit_log').select('*').order('at', { ascending: false }).order('id', { ascending: false })
+  const who = $('#af-who')?.value, kind = $('#af-kind')?.value, d1 = $('#af-d1')?.value, d2 = $('#af-d2')?.value, t = $('#af-q')?.value.trim()
+  if (who) q = q.eq('actor_email', who)
+  if (kind === 'auth') q = q.like('action', 'auth.%')
+  if (kind === 'out') q = q.or('action.like.export.%,action.like.download.%,action.like.view.%')
+  if (kind === 'data') q = q.or('action.like.%.insert,action.like.%.update,action.like.%.delete')
+  if (kind && kind.startsWith('t:')) q = q.like('action', kind.slice(2) + '.%')
+  if (d1) q = q.gte('at', d1 + 'T00:00:00+07:00')
+  if (d2) q = q.lte('at', d2 + 'T23:59:59+07:00')
+  if (t) q = q.ilike('target', '%' + t.replace(/[%_,()]/g, '') + '%')
+  return q.range(from, from + 499)
+}
+V.au = () => `<div class="note">Semua yang dijalankan setiap akun: login, perubahan data (dengan nilai sebelum dan sesudah), unduhan, dan ekspor. Catatan ini tidak bisa diubah atau dihapus dari aplikasi. Klik baris untuk melihat rinciannya.</div><div class="c"><div class="tools"><select id="af-who"><option value="">Semua akun</option>${M.profiles.filter((p) => p.email).map((p) => `<option value="${e(p.email)}">${e(p.email)}</option>`).join('')}</select><select id="af-kind"><option value="">Semua aktivitas</option><option value="auth">Login / logout</option><option value="data">Perubahan data</option><option value="out">Unduh, ekspor, lihat file</option>${Object.entries(TBL).map(([k, v]) => `<option value="t:${k}">Perubahan ${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="af-d1"></label><label class="mu">Sampai <input type="date" id="af-d2"></label><input id="af-q" placeholder="Cari resi / invoice / target"><button class="btn s" id="af-go">Terapkan</button><button class="btn s" id="af-ex">⬇ Ekspor Excel</button><span id="af-n" class="mu"></span></div><div class="tw"><table><thead><tr><th>Waktu</th><th>Akun</th><th>Aktivitas</th><th>Target</th><th>Rincian</th></tr></thead><tbody id="atb"><tr><td colspan="5" style="color:var(--mu)">Memuat...</td></tr></tbody></table></div><p><button class="btn s" id="af-more" hidden>Muat 500 lagi</button></p></div>`
+const auRow = (x, i) => `<tr class="au" data-au="${i}" style="cursor:pointer"><td>${new Date(x.at).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'medium' })}</td><td>${e(x.actor_email || (x.actor_role === 'sistem' ? 'Sistem' : x.actor || '–'))}${x.actor_role && x.actor_role !== 'sistem' ? ` <small style="color:var(--mu)">${e(x.actor_role === 'master' ? 'admin' : x.actor_role === 'group' ? 'grup' : 'klien')}</small>` : ''}</td><td><span class="b ${actKind(x.action)}">${e(actLabel(x.action))}</span></td><td>${e(x.target || '')}</td><td style="white-space:normal;max-width:420px;color:var(--mu);font-size:12px">${e(summary(x))}</td></tr>`
 I.au = async () => {
-  const { data } = await S.sb.from('audit_log').select('*').order('at', { ascending: false }).limit(200)
-  const who = (id) => M.profiles.find((p) => p.id === id)?.email ?? id ?? '–'
-  if (!$('#atb')) return
-  $('#atb').innerHTML = '<tr><th>Waktu</th><th>Akun</th><th>Aksi</th><th>Target</th></tr>' + (data ?? []).map((a) => `<tr><td>${new Date(a.at).toLocaleString('id-ID')}</td><td>${e(who(a.actor))}</td><td>${e(a.action)}</td><td>${e(a.target || '')}</td></tr>`).join('')
+  const load = async (more) => {
+    if (!more) { AU = []; auDone = false }
+    const { data, error } = await auQuery(AU.length)
+    if (!$('#atb')) return
+    if (error) return ($('#atb').innerHTML = `<tr><td colspan="5" class="err">Gagal memuat: ${e(error.message)}</td></tr>`)
+    AU.push(...data); auDone = data.length < 500
+    $('#atb').innerHTML = AU.map(auRow).join('') || '<tr><td colspan="5" style="color:var(--mu)">Tidak ada catatan.</td></tr>'
+    $('#af-n').textContent = AU.length + ' catatan' + (auDone ? '' : '+')
+    $('#af-more').hidden = auDone
+  }
+  $('#af-go').onclick = () => load(false)
+  ;['#af-who', '#af-kind', '#af-d1', '#af-d2'].forEach((s) => ($(s).onchange = () => load(false)))
+  $('#af-q').onkeydown = (ev) => { if (ev.key === 'Enter') load(false) }
+  $('#af-more').onclick = () => load(true)
+  $('#af-ex').onclick = async () => {
+    await writeExcelFile([['Waktu', 'Akun', 'Peran', 'Aktivitas', 'Kode aksi', 'Target', 'Rincian', 'Detail lengkap (JSON)'], ...AU.map((x) => [new Date(x.at).toLocaleString('id-ID'), x.actor_email || '', x.actor_role || '', actLabel(x.action), x.action, x.target || '', summary(x), JSON.stringify(x.detail ?? {})])]).toFile(`audit-log-${today()}.xlsx`)
+    logEv('export.audit_excel', 'Audit Log', { baris: AU.length })
+  }
+  $('#atb').onclick = (ev) => {
+    const r = ev.target.closest('tr[data-au]')
+    if (!r) return
+    const x = AU[+r.dataset.au], d = x.detail || {}
+    const keys = [...new Set(Object.keys(d.before || {}).concat(Object.keys(d.after || {})))]
+    $('#dr').innerHTML = `<button class="x">×</button><h3>${e(actLabel(x.action))}</h3><p>${new Date(x.at).toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'medium' })}<br>Oleh: <b>${e(x.actor_email || 'Sistem')}</b>${x.actor_role ? ' (' + e(x.actor_role) + ')' : ''}<br>Target: ${e(x.target || '–')}<br><small style="color:var(--mu)">Kode aksi: ${e(x.action)}</small></p>` +
+      (keys.length ? `<div class="tw"><table style="min-width:0"><tr><th>Kolom</th>${d.before ? '<th>Sebelum</th>' : ''}${d.after ? '<th>Sesudah</th>' : ''}</tr>${keys.map((k) => `<tr><td>${e(k)}</td>${d.before ? `<td style="white-space:normal">${e(val(d.before[k]))}</td>` : ''}${d.after ? `<td style="white-space:normal"><b>${e(val(d.after[k]))}</b></td>` : ''}</tr>`).join('')}</table></div>`
+        : `<div class="tw"><table style="min-width:0">${Object.entries(d).map(([k, v]) => `<tr><td>${e(k)}</td><td style="white-space:normal">${e(val(v))}</td></tr>`).join('') || '<tr><td style="color:var(--mu)">Tidak ada rincian.</td></tr>'}</table></div>`)
+    $('#dr').classList.add('o')
+  }
+  load(false)
 }
 
 export { mapShip, mapInv, again }

@@ -66,6 +66,9 @@ export const mo = (cl, ym) => S.ALL.filter((d) => d.cl === cl && ymOf(d.date) ==
 export const mo2 = (cl, ym) => (pj(cl) ? mo(cl, ym).filter((d) => d.st === 5) : mo(cl, ym))
 export const months = () => [...new Set(S.ALL.map((d) => ymOf(d.date)).concat(today().slice(0, 7)))].sort().reverse()
 
+// Catat aktivitas tanpa perubahan data (login, unduh, ekspor) ke audit log di server.
+export const logEv = (action, target, detail) => (S.sb ? S.sb.rpc('log_event', { p_action: action, p_target: target ?? null, p_detail: detail ?? null }).then(() => {}, () => {}) : Promise.resolve())
+
 // ---------- toast & ekspor ---------------------------------------------------------
 export const tst = (t) => {
   let el = document.getElementById('tst')
@@ -80,10 +83,11 @@ const toRows = (objs) => { const h = Object.keys(objs[0] || { Resi: '' }); retur
 const bx = (g, n) => {
   $('#ex').onclick = async () => {
     const l = g(), nm = 'laporan-' + (typeof n === 'function' ? n() : n) + '.xlsx'
-    try { await writeExcelFile(toRows(xr(l))).toFile(nm); tst('Excel disimpan: ' + nm + ' (' + l.length + ' resi)') } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + '). Gunakan Salin CSV.') }
+    try { await writeExcelFile(toRows(xr(l))).toFile(nm); logEv('export.excel', nm, { menu: cur, baris: l.length, klien: S.U.cl || 'semua' }); tst('Excel disimpan: ' + nm + ' (' + l.length + ' resi)') } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + '). Gunakan Salin CSV.') }
   }
   $('#cp').onclick = () => {
     const csv = toRows(xr(g())).map((r) => r.map((v) => { const s = String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }).join(',')).join('\n')
+    logEv('export.csv', typeof n === 'function' ? n() : n, { menu: cur, baris: g().length, klien: S.U.cl || 'semua' })
     navigator.clipboard.writeText(csv).then(() => tst('CSV disalin'), () => tst('Gagal menyalin'))
   }
 }
@@ -303,7 +307,7 @@ async function openInvoice(id) {
     ${canPay ? '<p><button class="btn" id="ivpay">Unggah bukti bayar</button><input type="file" id="ivpf" accept="image/*,.pdf" hidden></p>' : ''}
     <h3>Riwayat status</h3><ul class="tl">${hist.map((h) => `<li class="d"><b>${e(h.s)}</b><small>${h.t ? new Date(h.t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</small></li>`).join('')}</ul>`)
   const pdf = $('#ivpdf')
-  if (pdf) pdf.onclick = async () => { const { data, error } = await S.sb.storage.from('invoices').createSignedUrl(v.pdf, 300); if (error) return tst('File invoice tidak tersedia'); window.open(data.signedUrl, '_blank', 'noopener') }
+  if (pdf) pdf.onclick = async () => { const { data, error } = await S.sb.storage.from('invoices').createSignedUrl(v.pdf, 300); if (error) return tst('File invoice tidak tersedia'); logEv('download.invoice_pdf', v.no, { klien: v.cl }); window.open(data.signedUrl, '_blank', 'noopener') }
   const pay = $('#ivpay')
   if (pay) {
     pay.onclick = () => $('#ivpf').click()
