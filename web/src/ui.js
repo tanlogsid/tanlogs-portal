@@ -4,7 +4,7 @@
 // File ini TIDAK memuat aturan harga, tarif vendor, atau data internal apa pun;
 // bagian khusus master ada di master.js dan hanya dibundel di admin.
 import writeExcelFile from 'write-excel-file/browser'
-import { readSheet } from 'read-excel-file/browser'
+import { readSheet } from 'read-excel-file/universal-single-thread'
 
 export const $ = (s) => document.querySelector(s)
 export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>

@@ -1,7 +1,7 @@
 // Bagian khusus master (hanya dibundel di admin.html): kolom internal, Top klien,
 // Laporan Vendor, Master Klien, Kalkulator Internal, Booking masuk, Audit log,
 // penerbitan invoice dan verifikasi pembayaran. Disalin dari dashboard HTML asli.
-import { readSheet } from 'read-excel-file/browser'
+import { readSheet } from 'read-excel-file/universal-single-thread'
 import writeExcelFile from 'write-excel-file/browser'
 import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd } from './ui.js'
 
