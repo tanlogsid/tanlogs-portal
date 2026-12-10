@@ -54,7 +54,7 @@ X.tpx = () => {
 
 // ---------- Invoice (master) ---------------------------------------------------------------------
 // Nomor invoice mengikuti contoh: INVTAN.bulan/tahun/nomor urut 6 digit (berlanjut, tidak reset).
-// Nomor diberikan saat draft DITERBITKAN, supaya draft yang dihapus tidak membuat nomor loncat.
+// Nomor diberikan saat draft DITERBITKAN (atau saat "Unduh final" untuk dibubuhi e-Meterai lebih dulu).
 const nextInvoiceNo = () => {
   const d = new Date(), used = S.INV.map((x) => /^INVTAN\.\d{2}\/\d{4}\/(\d+)$/.exec(x.no)).filter(Boolean).map((m) => Number(m[1]))
   const n = Math.max(Number(M.settings.invoice_last_number) || 0, ...used) + 1
@@ -146,7 +146,35 @@ export async function openDraft(id) {
   const { data, error } = await S.sb.from('invoice_lines').select('*, invoice_line_internal(*)').eq('invoice_id', id).order('ship_date').order('awb')
   if (error) return ($('#m').innerHTML = `<div class="c err">Gagal memuat draft: ${e(error.message)}</div>`)
   DR = { v, lines: data.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { ...l, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0, orig_amount: l.amount, orig_qty: l.qty, orig_ins: l.insurance_fee, orig_pk: l.packing_fee } }) }
+  const added = v.replaces ? 0 : await addNewResi()
   drawDraft()
+  if (added) $('#dv-msg').textContent = `${added} resi baru di periode ini otomatis ditambahkan ke draft.`
+}
+// Resi baru di periode & klien yang sama otomatis masuk ke draft. Bila draft memakai harga titipan,
+// resi baru ikut memakai perbandingan titipan yang sama (harga tagih / harga asli).
+async function addNewResi() {
+  const { v } = DR, have = new Set(DR.lines.map((l) => l.awb))
+  const fresh = mo2(v.cl, v.ym).filter((d) => !have.has(d.awb))
+  if (!fresh.length) return 0
+  const so = DR.lines.reduce((a, l) => a + Number(l.original || 0), 0), sa = DR.lines.reduce((a, l) => a + Number(l.amount || 0), 0), k = so > 0 ? sa / so : 1
+  const rows = fresh.map((d) => ({ invoice_id: v.id, awb: d.awb, vendor: d.vendor, external_no: d.ext || null, ship_date: d.ymd, destination: d.dst, service: d.svc, weight_kg: d.w, qty: 1, amount: Math.round(d.cp * k), insurance_fee: d.insf || 0, packing_fee: d.pkf || 0 }))
+  const { data: ins, error } = await S.sb.from('invoice_lines').insert(rows).select()
+  if (error) { tst('Resi baru gagal ditambahkan ke draft: ' + error.message); return 0 }
+  const cp = Object.fromEntries(fresh.map((d) => [d.awb, d.cp]))
+  await S.sb.from('invoice_line_internal').insert(ins.map((r) => ({ line_id: r.id, original_price: cp[r.awb], titipan: r.amount - cp[r.awb] })))
+  for (const r of ins) DR.lines.push({ ...r, original: cp[r.awb], titipan: r.amount - cp[r.awb], orig_amount: r.amount, orig_qty: r.qty, orig_ins: r.insurance_fee, orig_pk: r.packing_fee })
+  DR.lines.sort((a, b) => String(a.ship_date).localeCompare(String(b.ship_date)) || a.awb.localeCompare(b.awb))
+  await saveDraft(true)
+  logEv('import.invoice_draft_autoadd', v.no, { resi: ins.length })
+  return ins.length
+}
+// Bagi total titipan ke setiap resi sebanding harga asli (pembulatan Rp, sisa ke resi terbesar).
+function applyTitipanTotal(target) {
+  const L = DR.lines, so = L.reduce((a, l) => a + Number(l.original || 0), 0)
+  if (!(so > 0)) return
+  L.forEach((l) => (l.amount = Math.round((Number(l.original || 0) * target) / so)))
+  const diff = target - L.reduce((a, l) => a + l.amount, 0)
+  if (diff) { const big = L.reduce((m, l) => (Number(l.original) > Number(m.original) ? l : m), L[0]); big.amount += diff }
 }
 const draftTotals = () => { const t = totals(DR.lines, DR.v.sc, DR.v); DR.v.disc = t.disc; return t }
 function drawDraft() {
@@ -154,7 +182,8 @@ function drawDraft() {
   $('#m').innerHTML = `<p><button class="btn s" id="dv-back">← Kembali ke Invoice & Pembayaran</button></p>
   <div class="note">DRAFT · belum terlihat klien. Ubah kolom <b>Harga tagih</b> (misalnya untuk titipan cashback). Harga jual asli tetap tersimpan di draft dan tidak ditampilkan ke klien. Klien hanya melihat harga tagih setelah Anda klik <b>Terbitkan ke klien</b>.</div>
   <div class="g k4"><div class="c kpi"><small>No invoice</small><div style="font-size:18px">${e(v.no)}</div><small>${e(cn(v.cl))} · ${e(v.ym)}${prev ? ' · revisi dari ' + e(prev.no) : ''}</small></div><div class="c kpi"><small>Harga jual asli</small><div style="font-size:20px">${rp(lines.reduce((a, l) => a + Number(l.original), 0))}</div></div><div class="c kpi"><small>Ongkir ditagih</small><div style="font-size:20px" id="dv-sub">${rp(t.sub)}</div></div><div class="c kpi"><small>Biaya lain (asuransi, packing, diskon, dll)</small><div style="font-size:20px" id="dv-x">${rp(t.total - t.sub)}</div></div><div class="c kpi"><small>Total invoice</small><div style="font-size:20px;color:var(--pr)" id="dv-tot">${rp(t.total)}</div><small id="dv-mt">${t.meterai ? '<span class="b wa">Wajib e-Meterai (≥ Rp5 juta)</span>' : 'Tanpa meterai (< Rp5 juta)'}</small></div></div>
-  <div class="c" style="margin-top:14px"><div class="tools"><label style="color:var(--mu)">Termin ${termSel('dv-term', v.term || 14)}</label><label style="color:var(--mu)">Packing kayu tambahan (manual): qty <input type="number" id="dv-pq" min="0" value="${v.packq || 0}" style="width:60px"> Rp <input type="number" id="dv-pa" min="0" step="100" value="${v.packa || 0}" style="width:110px"></label><label style="color:var(--mu)">Wrapping: qty <input type="number" id="dv-wq" min="0" value="${v.wrapq || 0}" style="width:60px"> Rp <input type="number" id="dv-wa" min="0" step="100" value="${v.wrapa || 0}" style="width:110px"></label><label style="color:var(--mu)"><input type="checkbox" id="dv-dc"${v.discp > 0 ? ' checked' : ''}> Diskon <input type="number" id="dv-dp" min="0" max="100" step="0.1" value="${v.discp || ''}" placeholder="%" style="width:70px"${v.discp > 0 ? '' : ' disabled'}> % dari ongkir <b id="dv-dv">${v.discp > 0 ? '(−' + rp(t.disc) + ')' : ''}</b></label><label style="color:var(--mu)" id="dv-ml"><input type="checkbox" id="dv-mc"${v.mtf > 0 ? ' checked' : ''}> Tagihkan biaya e-Meterai Rp <input type="number" id="dv-mf" min="0" step="1000" value="${v.mtf || MTF}" style="width:90px"${v.mtf > 0 ? '' : ' disabled'}> <small id="dv-mh"></small></label><label style="color:var(--mu)"><input type="checkbox" id="dv-att"${v.attach ? ' checked' : ''}> Lampirkan rincian resi</label><label style="color:var(--mu)">Setelah terbit <select id="dv-st"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select></label><button class="btn s" id="dv-save">💾 Simpan draft</button><button class="btn s" id="dv-xl">⬇ Unduh draft Excel</button><label class="btn s" style="display:inline-block">⬆ Unggah Excel hasil edit<input type="file" id="dv-up" accept=".xlsx" hidden></label><button class="btn s" id="dv-print">🖨 Pratinjau cetak</button><button class="btn s" id="dv-del">Hapus draft</button><button class="btn" id="dv-pub">✔ Terbitkan ke klien</button></div><p id="dv-msg" style="color:var(--mu);margin:0"></p>
+  <div class="c" style="margin-top:14px"><div class="tools"><label style="color:var(--mu)">Termin ${termSel('dv-term', v.term || 14)}</label><label style="color:var(--mu)">Packing kayu tambahan (manual): qty <input type="number" id="dv-pq" min="0" value="${v.packq || 0}" style="width:60px"> Rp <input type="number" id="dv-pa" min="0" step="100" value="${v.packa || 0}" style="width:110px"></label><label style="color:var(--mu)">Wrapping: qty <input type="number" id="dv-wq" min="0" value="${v.wrapq || 0}" style="width:60px"> Rp <input type="number" id="dv-wa" min="0" step="100" value="${v.wrapa || 0}" style="width:110px"></label><label style="color:var(--mu)"><input type="checkbox" id="dv-dc"${v.discp > 0 ? ' checked' : ''}> Diskon <input type="number" id="dv-dp" min="0" max="100" step="0.1" value="${v.discp || ''}" placeholder="%" style="width:70px"${v.discp > 0 ? '' : ' disabled'}> % dari ongkir <b id="dv-dv">${v.discp > 0 ? '(−' + rp(t.disc) + ')' : ''}</b></label><label style="color:var(--mu)" id="dv-ml"><input type="checkbox" id="dv-mc"${v.mtf > 0 ? ' checked' : ''}> Tagihkan biaya e-Meterai Rp <input type="number" id="dv-mf" min="0" step="1000" value="${v.mtf || MTF}" style="width:90px"${v.mtf > 0 ? '' : ' disabled'}> <small id="dv-mh"></small></label><label style="color:var(--mu)"><input type="checkbox" id="dv-att"${v.attach ? ' checked' : ''}> Lampirkan rincian resi</label><label style="color:var(--mu)">Setelah terbit <select id="dv-st"><option value="Menunggu Persetujuan">Minta persetujuan klien</option><option value="Menunggu Pembayaran">Langsung tagih</option></select></label><button class="btn s" id="dv-save">💾 Simpan draft</button><button class="btn s" id="dv-xl">⬇ Unduh draft Excel</button><label class="btn s" style="display:inline-block">⬆ Unggah Excel hasil edit<input type="file" id="dv-up" accept=".xlsx" hidden></label><button class="btn s" id="dv-print">🖨 Pratinjau draft (harga asli)</button><button class="btn s" id="dv-final">⬇ Unduh final (tanpa watermark, harga titipan)</button><button class="btn s" id="dv-del">Hapus draft</button><button class="btn" id="dv-pub">✔ Terbitkan ke klien</button></div><p id="dv-msg" style="color:var(--mu);margin:0"></p>
+  <div class="c" style="margin-top:14px"><h3>Harga titipan (opsional)</h3><p style="color:var(--mu);margin-top:0">Isi total ongkir yang ditagihkan ke klien (mis. harga asli Rp10.000.000 menjadi Rp12.000.000). Sistem membaginya ke setiap resi sebanding harga asli. Pratinjau draft tetap memakai harga asli; <b>Unduh final</b> dan invoice yang <b>terbit</b> memakai harga titipan.</p><div class="tools"><label style="color:var(--mu)">Harga asli <b>${rp(lines.reduce((a, l) => a + Number(l.original || 0), 0))}</b></label><label style="color:var(--mu)">Total ongkir ditagih (titipan) Rp <input type="number" id="dv-tt" min="0" step="1000" value="${lines.reduce((a, l) => a + Number(l.amount || 0), 0)}" style="width:150px"></label><button class="btn s" id="dv-tta">Terapkan</button><button class="btn s" id="dv-ttr">Kembalikan ke harga asli</button></div></div>
   <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Resi</th><th>No Eksternal</th><th>Tanggal</th><th>Tujuan</th><th>Layanan</th><th>Berat</th>${noQty(v.cl) ? '' : '<th>Qty</th>'}<th>Harga jual asli</th><th>Titipan</th><th>Harga tagih (ke klien)</th><th>Asuransi (Rp)</th><th>Packing kayu (Rp)</th></tr>${lines.map((l, i) => `<tr><td>${i + 1}</td><td><b>${e(l.awb)}</b></td><td>${e(l.external_no || '–')}</td><td>${fd(l.ship_date)}</td><td>${e(l.destination)}</td><td>${e(l.service)}</td><td>${e(l.weight_kg)} kg</td>${noQty(v.cl) ? '' : `<td><input type="number" min="1" step="1" data-qt="${i}" value="${l.qty || 1}" style="width:64px"></td>`}<td>${rp(l.original)}</td><td>${l.titipan ? rp(l.titipan) : '–'}</td><td><input type="number" min="0" step="100" data-ln="${i}" value="${l.amount}" style="width:130px${l.amount !== Number(l.original) ? ';border-color:var(--pr);background:var(--pl)' : ''}"></td><td><input type="number" min="0" step="100" data-if="${i}" value="${Number(l.insurance_fee) || 0}" style="width:110px"></td><td><input type="number" min="0" step="100" data-pk="${i}" value="${Number(l.packing_fee) || 0}" style="width:110px"></td></tr>`).join('')}</table></div></div>`
   const mtHint = () => { const t3 = draftTotals(); $('#dv-mh').textContent = t3.meterai ? '' : '(hanya ditagihkan bila total ≥ Rp5 juta)' }
   const refresh = () => { const t2 = draftTotals(); mtHint(); $('#dv-sub').textContent = rp(t2.sub); $('#dv-x').textContent = rp(t2.total - t2.sub); $('#dv-tot').textContent = rp(t2.total); $('#dv-mt').innerHTML = t2.meterai ? '<span class="b wa">Wajib e-Meterai (≥ Rp5 juta)</span>' : 'Tanpa meterai (< Rp5 juta)' }
@@ -193,7 +222,23 @@ function drawDraft() {
     drawDraft()
     $('#dv-msg').textContent = `${n} harga tagih/asuransi/packing diperbarui dari Excel${miss ? `, ${miss} resi di file tidak ada di draft (diabaikan)` : ''}. Klik Simpan draft atau Terbitkan.`
   }
-  $('#dv-print').onclick = () => printInvoice({ ...v, term: Number($('#dv-term').value) }, { lines: DR.lines, draft: true })
+  $('#dv-print').onclick = () => printInvoice({ ...v, term: Number($('#dv-term').value) }, { lines: DR.lines.map((l) => ({ ...l, amount: Number(l.original ?? l.amount) })), draft: true })
+  $('#dv-tta').onclick = () => { const t = Math.round(Number($('#dv-tt').value) || 0); if (!(t > 0)) return tst('Isi total titipan'); applyTitipanTotal(t); drawDraft(); $('#dv-msg').textContent = 'Harga titipan dibagi ke ' + DR.lines.length + ' resi. Klik Simpan draft.' }
+  $('#dv-ttr').onclick = () => { DR.lines.forEach((l) => (l.amount = Number(l.original ?? l.amount))); drawDraft(); $('#dv-msg').textContent = 'Kembali ke harga asli. Klik Simpan draft.' }
+  // Unduh final: nomor INVTAN langsung dipesan untuk draft ini (dipakai lagi saat terbit) supaya PDF bermeterai = invoice terbit.
+  $('#dv-final').onclick = async () => {
+    const b = $('#dv-final'); b.disabled = true
+    if (!(await saveDraft())) return (b.disabled = false)
+    if (!/^INVTAN\./.test(v.no)) {
+      const no = nextInvoiceNo(), { error } = await S.sb.from('invoices').update({ invoice_no: no }).eq('id', v.id)
+      if (error) { b.disabled = false; return tst('Gagal memesan nomor invoice: ' + error.message) }
+      v.no = no
+    }
+    b.disabled = false
+    logEv('download.invoice_final', v.no, { draft: true })
+    printInvoice({ ...v, term: Number($('#dv-term').value) }, { lines: DR.lines })
+    $('#dv-msg').textContent = `Nomor ${v.no} dipakai untuk draft ini dan akan sama saat diterbitkan.`
+  }
   $('#dv-del').onclick = async () => {
     if ($('#dv-del').dataset.sure !== '1') { $('#dv-del').dataset.sure = '1'; $('#dv-del').textContent = 'Klik sekali lagi untuk menghapus'; return }
     const { error } = await S.sb.from('invoices').delete().eq('id', v.id)
@@ -203,14 +248,15 @@ function drawDraft() {
   }
   $('#dv-pub').onclick = publishDraft
 }
-async function saveDraft() {
+async function saveDraft(quiet) {
   const { v, lines } = DR, changed = lines.filter((l) => l.amount !== l.orig_amount || (l.qty || 1) !== (l.orig_qty || 1) || Number(l.insurance_fee) !== Number(l.orig_ins) || Number(l.packing_fee) !== Number(l.orig_pk))
   for (const l of changed) {
     const { error } = await S.sb.from('invoice_lines').update({ amount: l.amount, qty: l.qty || 1, insurance_fee: Number(l.insurance_fee) || 0, packing_fee: Number(l.packing_fee) || 0 }).eq('id', l.id)
     if (error) { tst('Gagal menyimpan: ' + error.message); return false }
+    if (l.amount !== l.orig_amount) await S.sb.from('invoice_line_internal').update({ titipan: l.amount - Number(l.original ?? l.amount) }).eq('line_id', l.id)
     l.orig_amount = l.amount; l.orig_qty = l.qty; l.orig_ins = l.insurance_fee; l.orig_pk = l.packing_fee
   }
-  const t = draftTotals(), term = Number($('#dv-term').value)
+  const t = draftTotals(), term = $('#dv-term') ? Number($('#dv-term').value) : v.term || 14
   const { error } = await S.sb.from('invoices').update({ total: t.total, subtotal: t.sub, insurance_total: t.ins, service_total: t.svc, meterai: t.meterai, term_days: term, packing_qty: v.packq || 0, packing_amount: v.packa || 0, wrapping_qty: v.wrapq || 0, wrapping_amount: v.wrapa || 0, discount_amount: t.disc, discount_pct: v.discp || 0, meterai_fee: t.mtf, attach_detail: !!v.attach }).eq('id', v.id)
   if (error) { tst('Gagal menyimpan: ' + error.message); return false }
   Object.assign(v, { tot: t.total, sub: t.sub, ins: t.ins, svc: t.svc, meterai: t.meterai, term })
@@ -220,7 +266,7 @@ async function publishDraft() {
   const b = $('#dv-pub')
   b.disabled = true
   if (!(await saveDraft())) return (b.disabled = false)
-  const { v } = DR, status = $('#dv-st').value, now = new Date(), no = nextInvoiceNo()
+  const { v } = DR, status = $('#dv-st').value, now = new Date(), no = /^INVTAN\./.test(v.no) ? v.no : nextInvoiceNo()
   const due = new Date(now.getTime() + v.term * 864e5).toISOString().slice(0, 10)
   if (v.replaces) {
     const old = S.INV.find((x) => x.id === v.replaces)
