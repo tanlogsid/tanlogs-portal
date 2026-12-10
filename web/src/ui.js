@@ -58,7 +58,7 @@ export const mapInv = (x) => ({
   id: x.id, no: x.invoice_no, cl: x.client_id, ps: x.period_start, pe: x.period_end, ym: x.period_start.slice(0, 7), tot: Number(x.total), st: x.status,
   sc: !!x.service_charge, due: x.due_date, pdf: x.pdf_path, by: x.approved_by ? 'Klien' : 'Master', created: x.created_at, approved: x.approved_at,
   rnote: x.revision_note, rat: x.revision_requested_at, rreply: x.revision_reply, replaces: x.replaces,
-  term: x.term_days, meterai: !!x.meterai, packq: x.packing_qty || 0, packa: Number(x.packing_amount) || 0, wrapq: x.wrapping_qty || 0, wrapa: Number(x.wrapping_amount) || 0, dorig: !!x.discount_on_original, dorig0: !!x.discount_on_original, disc: Number(x.discount_amount) || 0, discp: Number(x.discount_pct) || 0, mtf: Number(x.meterai_fee) || 0, attach: !!x.attach_detail, published: x.published_at,
+  term: x.term_days, meterai: !!x.meterai, packq: x.packing_qty || 0, packa: Number(x.packing_amount) || 0, wrapq: x.wrapping_qty || 0, wrapa: Number(x.wrapping_amount) || 0, dorig: !!x.discount_on_original, dorig0: !!x.discount_on_original, dcb: !!x.discount_from_cashback, dcb0: !!x.discount_from_cashback, disc: Number(x.discount_amount) || 0, discp: Number(x.discount_pct) || 0, mtf: Number(x.meterai_fee) || 0, attach: !!x.attach_detail, published: x.published_at,
 })
 const prd = (v) => { const a = pdt(v.ps), b = pdt(v.pe); return a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? `${a.getDate()}–${b.getDate()} ${MN[a.getMonth()]} ${a.getFullYear()}` : `${fd(a)} – ${fd(b)}` }
 
