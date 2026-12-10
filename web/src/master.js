@@ -1023,7 +1023,7 @@ I.kl = () => {
 }
 
 // ---------- Booking masuk ------------------------------------------------------------------
-V.bk = () => `<div class="note">Booking yang diunggah klien dari menu Upload Booking. Isi nomor resi lalu tandai Diproses.</div><div class="c"><div class="tools"><select id="bf"><option>Menunggu</option><option>Diproses</option><option>Dibatalkan</option><option value="">Semua</option></select><button class="btn s" id="bex">⬇ Ekspor Excel</button></div><div class="tw"><table id="btb"></table></div></div>`
+V.bk = () => `<div class="note">Booking yang diunggah klien dari menu Upload Booking. Isi nomor resi lalu tandai Diproses.</div><div class="c"><div class="tools"><select id="bf"><option>Menunggu</option><option>Diproses</option><option>Dibatalkan</option><option value="">Semua</option></select><select id="bfv"><option value="">Semua vendor</option>${['Lion Parcel', 'ID Express', 'Sicepat'].map((v) => `<option>${v}</option>`).join('')}<option value="-">Vendor belum diisi</option></select><label class="mu">Dari <input type="date" id="bd1"></label><label class="mu">Sampai <input type="date" id="bd2"></label><button class="btn s" id="bex">⬇ Ekspor Excel (internal)</button><button class="btn" id="bvx" title="Tanpa harga, estimasi, atau data klien internal">⬇ Excel untuk vendor</button></div><p style="color:var(--mu);margin:6px 0 0">Excel untuk vendor hanya berisi data pengiriman (pengirim, penerima, alamat, berat, dimensi, layanan, isi, nilai barang), tanpa harga dan estimasi. Satu sheet per vendor.</p><div class="tw"><table id="btb"></table></div></div>`
 // Estimasi booking: yang tersimpan saat klien unggah, kalau kosong dihitung ulang dari aturan akun.
 const bkEst = (b) => {
   if (b.est_price) return { price: Number(b.est_price), how: b.est_note || 'estimasi saat unggah' }
@@ -1031,12 +1031,24 @@ const bkEst = (b) => {
   return r ? { price: r.price, how: r.how + ' (sistem)' } : null
 }
 I.bk = () => {
-  const list = () => S.BK.filter((b) => (!$('#bf').value || b.status === $('#bf').value) && (!S.U.cl || b.client_id === S.U.cl))
+  const list = () => { const v = $('#bfv').value, d1 = $('#bd1').value, d2 = $('#bd2').value; return S.BK.filter((b) => (!$('#bf').value || b.status === $('#bf').value) && (!S.U.cl || b.client_id === S.U.cl) && (!v || (v === '-' ? !b.vendor : b.vendor === v)) && (!d1 || b.created_at.slice(0, 10) >= d1) && (!d2 || b.created_at.slice(0, 10) <= d2)) }
   const draw = () => {
     $('#btb').innerHTML = '<tr><th>Tanggal</th><th>Klien</th><th>Pengirim</th><th>Penerima</th><th>Alamat</th><th>Kota</th><th>Telepon</th><th>Berat aktual</th><th>Dimensi (cm)</th><th>Berat ditagih</th><th>Vendor</th><th>Layanan</th><th>Isi</th><th>Nilai barang</th><th>Estimasi ongkir</th><th>Resi</th><th></th></tr>' +
       (list().map((b) => { const es = bkEst(b); return `<tr><td>${fd(b.created_at)}</td><td>${e(cn(b.client_id))}</td><td>${e(b.shipper_name || '–')}</td><td>${e(b.receiver_name)}</td><td style="white-space:normal">${e(b.address)}</td><td>${e(b.city)}</td><td>${e(b.phone)}</td><td>${e(b.weight_kg)} kg</td><td>${b.length_cm ? `${b.length_cm}×${b.width_cm}×${b.height_cm}` : '–'}</td><td>${b.chargeable_kg ? b.chargeable_kg + ' kg' : '–'}</td><td>${e(b.vendor || '–')}</td><td>${e(b.service || '')}</td><td style="white-space:normal">${e(b.contents || '')}</td><td>${b.goods_value ? rp(b.goods_value) : '–'}</td><td>${es ? `<b>${rp(es.price)}</b><br><small style="color:var(--mu)">${e(es.how)}</small>` : '–'}</td><td>${b.status === 'Menunggu' ? `<input data-bawb="${e(b.id)}" placeholder="No resi" style="width:150px">` : e(b.awb || '–')}</td><td>${b.status === 'Menunggu' ? `<button class="btn s" data-proc="${e(b.id)}">Diproses</button> <button class="btn s" data-cancel="${e(b.id)}">Batalkan</button>` : `<span class="b ${b.status === 'Diproses' ? 'ok' : 'er'}">${e(b.status)}</span>`}</td></tr>` }).join('') || '<tr><td colspan="17" style="color:var(--mu)">Tidak ada booking.</td></tr>')
   }
-  $('#bf').onchange = draw
+  $('#bf').onchange = draw; $('#bfv').onchange = draw; $('#bd1').onchange = draw; $('#bd2').onchange = draw
+  // Excel untuk dibagikan ke vendor (belum ada API): tanpa harga/estimasi/kode klien.
+  $('#bvx').onclick = async () => {
+    const L = list(); if (!L.length) return tst('Tidak ada booking sesuai filter')
+    const H = ['No', 'Tanggal Booking', 'No Referensi', 'Nama Pengirim', 'Nama Penerima', 'No HP Penerima', 'Alamat Penerima', 'Kota/Kabupaten Tujuan', 'Layanan', 'Berat Aktual (kg)', 'Panjang (cm)', 'Lebar (cm)', 'Tinggi (cm)', 'Berat Ditagih (kg)', 'Isi Barang', 'Nilai Barang (Rp)', 'Asuransi']
+    const bold = (v) => ({ value: v, fontWeight: 'bold', color: '#FFFFFF', backgroundColor: '#800020' })
+    const n = (x) => (x == null || x === '' ? null : Number(x))
+    const by = {}; L.forEach((b) => (by[b.vendor || 'Vendor belum diisi'] ||= []).push(b))
+    const sheets = Object.entries(by).map(([v, l]) => ({ sheet: v.slice(0, 31), columns: H.map((h) => ({ width: /Alamat/.test(h) ? 40 : /Nama|Kota|Isi/.test(h) ? 22 : 14 })), data: [H.map(bold), ...l.map((b, i) => [i + 1, b.created_at.slice(0, 10), 'BK-' + String(b.id).slice(0, 8).toUpperCase(), b.shipper_name || '', b.receiver_name, { value: String(b.phone || ''), type: String }, b.address, b.city, b.service || '', n(b.weight_kg), n(b.length_cm), n(b.width_cm), n(b.height_cm), n(b.chargeable_kg), b.contents || '', n(b.goods_value), b.goods_value ? 'Ya' : 'Tidak'])] }))
+    const nm = `booking-vendor-${$('#bfv').value && $('#bfv').value !== '-' ? $('#bfv').value.replace(/\s+/g, '-').toLowerCase() + '-' : ''}${today()}.xlsx`
+    await writeExcelFile(sheets).toFile(nm)
+    logEv('export.booking_vendor', nm, { baris: L.length, vendor: Object.keys(by).join(', ') })
+  }
   $('#bex').onclick = () => (logEv('export.booking_excel', 'Booking Masuk', { baris: list().length, filter: $('#bf').value || 'Semua' }), writeExcelFile([['Tanggal', 'Kode klien', 'Klien', 'Nama Pengirim', 'Nama Penerima', 'Alamat', 'Kota', 'Telepon', 'Berat aktual (kg)', 'Panjang (cm)', 'Lebar (cm)', 'Tinggi (cm)', 'Berat ditagih (kg)', 'Vendor', 'Layanan', 'Isi Barang', 'Nilai barang', 'Estimasi ongkir', 'Status', 'Resi'], ...list().map((b) => [b.created_at.slice(0, 10), b.client_id, cn(b.client_id), b.shipper_name || '', b.receiver_name, b.address, b.city, b.phone, Number(b.weight_kg), b.length_cm == null ? null : Number(b.length_cm), b.width_cm == null ? null : Number(b.width_cm), b.height_cm == null ? null : Number(b.height_cm), b.chargeable_kg == null ? null : Number(b.chargeable_kg), b.vendor || '', b.service || '', b.contents || '', b.goods_value == null ? null : Number(b.goods_value), bkEst(b)?.price ?? null, b.status, b.awb || ''])]).toFile(`booking-${today()}.xlsx`))
   $('#m').onclick = async (ev) => {
     const b = ev.target.closest('[data-proc],[data-cancel]')
