@@ -3,7 +3,9 @@
 -- Keuntungan bersih = keuntungan kiriman (harga kita - biaya vendor - cashback dipotong)
 --                     - pajak vendor 1,1% - dampak diskon invoice terbit ke harga asli kita - e-Meterai yang ditanggung.
 -- Titipan dan asuransi hanya diteruskan, jadi tidak dihitung sebagai keuntungan.
-create or replace function public.owner_profit_summary(p_from date, p_to date)
+-- Catatan: 0018 menggantikan fungsi ini (versi dengan asuransi & e-Meterai). Cukup jalankan 0018 saja.
+drop function if exists public.owner_profit_summary(date, date);
+create function public.owner_profit_summary(p_from date, p_to date)
 returns table (ym text, client_id text, client_name text, resi bigint, omzet bigint, titipan bigint,
                vendor_cost bigint, cashback_cut bigint, vendor_tax bigint, discount_impact bigint,
                meterai_absorbed bigint, net_profit bigint)
