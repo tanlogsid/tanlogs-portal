@@ -5,6 +5,7 @@
 // bagian khusus master ada di master.js dan hanya dibundel di admin.
 import writeExcelFile from 'write-excel-file/browser'
 import { readSheet } from 'read-excel-file/universal-single-thread'
+import { vendorTariff, tariffDests, LION_SVC } from './tariff.js'
 
 export const $ = (s) => document.querySelector(s)
 export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
@@ -33,7 +34,7 @@ const tkb = (s) => (s === 'Selesai' ? 'ok' : s === 'Baru' ? 'er' : 'wa')
 
 // ---------- state ---------------------------------------------------------------
 // U.role: 'm' master, 'c' klien/grup. U.cls: daftar klien yang boleh dipilih. U.cl: klien terpilih.
-export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [], PAY: [], TK: [], BK: [], ISS: [], SC: {}, reload: null }
+export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [], PAY: [], TK: [], BK: [], ISS: [], QF: [], SC: {}, reload: null }
 // Titik sambung untuk master.js. Untuk klien semuanya kosong.
 export const X = {
   enrich: null, th: () => '', row: () => '', xr: () => ({}), tp: () => '', tabs: [],
@@ -119,7 +120,7 @@ export const STD = ['AWB / STT', 'Tanggal', 'Destinasi', 'Berat', 'Biaya', 'Stat
 export { VM }
 
 // ---------- navigasi --------------------------------------------------------------------
-const tabs = [['rs', 'Ringkasan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['pt', 'Peta Pelacakan'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
+const tabs = [['rs', 'Ringkasan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['pt', 'Peta Pelacakan'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['ok', 'Cek Ongkir'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
 let cur = 'rs'
 export const V = {}, I = {}
 const mn = () => {
@@ -387,12 +388,22 @@ export const bkKg = (kg, p, l, t) => { const vol = p > 0 && l > 0 && t > 0 ? (p 
 export const estBook = (cl, vendor, svc, city, kg) => {
   if (!cl || !city || !(kg > 0)) return null
   if (X.estBook) { const r = X.estBook(cl, vendor, svc, city, kg); if (r?.price) return r }
+  const f = quoteTariff(cl, vendor || vendOf('', svc), svc, city, kg); if (f) return f
   const c = dnorm(city), sv = snorm(svc)
   let best = null
   for (const d of S.ALL) if (d.cl === cl && d.cp > 0 && d.w > 0 && dnorm(d.dst) === c && snorm(d.svc) === sv && (!vendor || d.vendor === vendor) && (!best || d.ymd > best.ymd)) best = d
   if (!best) return null
   const per = best.cp / kgUp(best.w)
   return { price: Math.round((per * kg) / 100) * 100, how: `≈ ${rp(Math.round(per))}/kg dari kiriman ${fd(best.ymd)}` }
+}
+// Harga Cek Ongkir dari tarif publish resmi × faktor harga akun (dihitung admin dari aturan Master Klien).
+export const svcKey = (vendor, svc) => { const s = String(svc || '').toUpperCase().replace(/[^A-Z]/g, ''); return vendor === 'Sicepat' ? (/GOKIL|CARGO|KARGO/.test(s) ? 'GOKIL' : /BEST/.test(s) ? 'BEST' : 'REG') : s }
+export const quoteTariff = (cl, vendor, svc, city, kg) => {
+  const k = svcKey(vendor, svc), f = S.QF.find((q) => q.client_id === cl && q.vendor === vendor && q.service === k)
+  if (!f) return null
+  const t = vendorTariff(vendor, k === 'REG' && vendor === 'Sicepat' ? 'Reguler' : k, city, kg)
+  if (!t) return null
+  return { price: Math.round((t.price * Number(f.factor)) / 100) * 100, how: 'tarif ' + vendor + ' ' + k + ' sesuai harga akun' }
 }
 const bkIns = (cl, vendor, nv) => (nv > 0 ? Math.round(nv * (cl === 'KT100102' ? ({ 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }[vendor] || 0.003) : 0.003)) : 0)
 const bkTpl = () => {
@@ -447,6 +458,36 @@ const bookOut = (o, cl) => ({
 // Bila SQL 0019 belum dijalankan: simpan data tambahan ke kolom lama supaya booking tetap terkirim.
 const bookOld = (b) => ({ client_id: b.client_id, receiver_name: b.receiver_name, address: b.address, city: b.city, phone: b.phone, weight_kg: b.weight_kg, service: [b.vendor, b.service].filter(Boolean).join(' ').slice(0, 100) || null,
   contents: [b.contents, b.client_ref && 'Ref: ' + b.client_ref, 'Pengirim: ' + b.shipper_name, b.length_cm && `Dimensi ${b.length_cm}×${b.width_cm}×${b.height_cm} cm`, 'Berat ditagih ' + b.chargeable_kg + ' kg', b.goods_value && 'Nilai barang Rp' + b.goods_value.toLocaleString('id-ID'), b.est_price && 'Estimasi Rp' + b.est_price.toLocaleString('id-ID')].filter(Boolean).join(' · ').slice(0, 300) })
+// ---------- Cek Ongkir (permintaan user 2026-12-10) ----------
+const OKS = () => [...LION_SVC.map((s) => ['Lion Parcel', s]), ['Sicepat', 'REG'], ['Sicepat', 'BEST'], ['Sicepat', 'GOKIL']]
+let OK = { city: '', kg: 1, p: '', l: '', t: '', nv: '' }
+V.ok = () => {
+  const cl = bookClient(), dl = [...new Set([...S.ALL.filter((d) => !cl || d.cl === cl).map((d) => d.dst), ...tariffDests()])].filter(Boolean)
+  return `<div class="note">Cek perkiraan ongkos kirim dari Jakarta sesuai harga akun Anda. Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000), dibulatkan ke atas. Harga final mengikuti resi dan invoice.</div>
+  <div class="c"><div class="tools"><label class="mu">Kota/Kabupaten tujuan<br><input id="ok-c" list="ok-dl" value="${e(OK.city)}" placeholder="mis. Bandung" style="width:220px"></label><datalist id="ok-dl">${dl.map((d) => `<option value="${e(d)}">`).join('')}</datalist>
+  <label class="mu">Berat (kg)<br><input id="ok-kg" type="number" min="0.1" step="0.1" value="${e(OK.kg)}" style="width:90px"></label><label class="mu">P (cm)<br><input id="ok-p" type="number" min="0" value="${e(OK.p)}" style="width:70px"></label><label class="mu">L (cm)<br><input id="ok-l" type="number" min="0" value="${e(OK.l)}" style="width:70px"></label><label class="mu">T (cm)<br><input id="ok-t" type="number" min="0" value="${e(OK.t)}" style="width:70px"></label><label class="mu">Nilai barang (opsional, untuk asuransi)<br><input id="ok-nv" type="number" min="0" value="${e(OK.nv)}" style="width:150px"></label><button class="btn" id="ok-go">Cek ongkir</button></div>${cl ? '' : '<div class="note">Pilih satu klien di pojok kanan atas dulu.</div>'}<div id="ok-r" style="margin-top:12px"></div></div>`
+}
+export const okRows = (cl, city, kgAct, p, l, t, nv) => {
+  const w = bkKg(kgAct, p, l, t), out = []
+  for (const [v, sv] of OKS()) { const kg = sv === 'GOKIL' ? Math.max(10, w.kg) : w.kg, r = quoteTariff(cl, v, sv, city, kg); if (r) out.push({ v, sv, kg, price: r.price, ins: bkIns(cl, v, nv), how: r.how }) }
+  // Vendor / layanan tanpa tarif resmi (mis. ID Express): dari riwayat kiriman akun ini ke kota yang sama.
+  const seen = new Set(out.map((o) => o.v + '|' + svcKey(o.v, o.sv)))
+  for (const d of S.ALL) { if (d.cl !== cl || dnorm(d.dst) !== dnorm(city)) continue; const k = d.vendor + '|' + svcKey(d.vendor, d.svc); if (seen.has(k)) continue; seen.add(k); const r = estBook(cl, d.vendor, d.svc, city, w.kg); if (r) out.push({ v: d.vendor, sv: d.svc, kg: w.kg, price: r.price, ins: bkIns(cl, d.vendor, nv), how: r.how }) }
+  return { w, out: out.sort((a, b) => a.price + a.ins - (b.price + b.ins)) }
+}
+I.ok = () => {
+  const run = () => {
+    OK = { city: $('#ok-c').value.trim(), kg: $('#ok-kg').value, p: $('#ok-p').value, l: $('#ok-l').value, t: $('#ok-t').value, nv: $('#ok-nv').value }
+    const cl = bookClient(); if (!cl || !OK.city || !(Number(OK.kg) > 0)) return ($('#ok-r').innerHTML = '<p class="mu">Isi kota tujuan dan berat.</p>')
+    const { w, out } = okRows(cl, OK.city, Number(OK.kg), Number(OK.p) || 0, Number(OK.l) || 0, Number(OK.t) || 0, Number(OK.nv) || 0)
+    $('#ok-r').innerHTML = `<p>Berat aktual <b>${String(OK.kg).replace('.', ',')} kg</b>${w.vol ? ` · volume <b>${String(w.vol).replace('.', ',')} kg</b>` : ''} · ditagih <b>${w.kg} kg</b></p>` + (out.length ? `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Berat ditagih</th><th>Ongkir</th>${Number(OK.nv) > 0 ? '<th>Asuransi</th>' : ''}<th>Total</th><th>Keterangan</th></tr>${out.map((o, i) => `<tr><td><b>${e(o.v)}</b>${i === 0 ? ' <span class="b ok">Termurah</span>' : ''}</td><td>${e(o.sv)}</td><td>${o.kg} kg</td><td>${rp(o.price)}</td>${Number(OK.nv) > 0 ? `<td>${rp(o.ins)}</td>` : ''}<td><b>${rp(o.price + o.ins)}</b></td><td style="color:var(--mu)">${e(o.how)}</td></tr>`).join('')}</table></div><small style="color:var(--mu)">Biaya forward ke daerah terpencil (bila ada) belum termasuk.</small>` : '<p class="mu">Belum ada tarif untuk tujuan ini di akun Anda. Silakan hubungi tim TANLOGS atau kirim booking, tim kami akan menghitungkan.</p>')
+    logEv('view.cek_ongkir', OK.city, { kg: w.kg })
+  }
+  $('#ok-go').onclick = run
+  $('#m').querySelectorAll('#ok-c,#ok-kg,#ok-p,#ok-l,#ok-t,#ok-nv').forEach((x) => (x.onkeydown = (ev) => ev.key === 'Enter' && run()))
+  if (OK.city) run()
+}
+
 V.up = () => `<div class="note">Unggah Excel kiriman Anda. Data divalidasi lalu dikirim ke TANLOGS untuk dibuatkan resi/AWB/STT. Paling mudah: unduh template, isi sheet "Booking" (petunjuk ada di sheet "Petunjuk"), lalu unggah di sini.</div><div class="c"><div class="tools"><button class="btn" id="tpl">⬇ Unduh template booking</button></div><div class="drop"><input type="file" id="uf" accept=".xlsx"><p>Kolom wajib: ${BF.filter((f) => f.req).map((f) => f.h).join(', ')}. Opsional: ${BF.filter((f) => !f.req).map((f) => f.h).join(', ')}.</p></div><div id="ur" style="margin-top:14px"></div></div>
 <div class="c" style="margin-top:14px"><h3>Booking terkirim</h3><div class="tw"><table><tr><th>Tanggal</th>${sk() ? '<th>Klien</th>' : ''}<th>No Referensi</th><th>Pengirim</th><th>Penerima</th><th>Kota</th><th>Berat</th><th>Estimasi ongkir</th><th>Status</th><th>Resi</th></tr>${S.BK.filter((b) => (S.U.cl ? b.client_id === S.U.cl : true)).slice(0, 100).map((b) => `<tr><td>${fd(b.created_at)}</td>${sk() ? `<td>${e(cn(b.client_id))}</td>` : ''}<td>${e(b.client_ref || '–')}</td><td>${e(b.shipper_name || '–')}</td><td>${e(b.receiver_name)}</td><td>${e(b.city)}</td><td>${e(b.chargeable_kg || b.weight_kg)} kg</td><td>${b.est_price ? rp(b.est_price) : '–'}</td><td><span class="b ${b.status === 'Diproses' ? 'ok' : b.status === 'Dibatalkan' ? 'er' : 'wa'}">${e(b.status)}</span></td><td>${e(b.awb || '–')}</td></tr>`).join('') || '<tr><td colspan="11" style="color:var(--mu)">Belum ada booking.</td></tr>'}</table></div></div>`
 I.up = () => {

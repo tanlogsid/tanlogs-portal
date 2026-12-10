@@ -160,6 +160,9 @@ async function loadAll() {
   // Riwayat kendala (tabel dari 0012; bila belum dijalankan, dibiarkan kosong tanpa pesan error).
   const iss = await fetchAll(() => sb.from('shipment_issues').select('*').order('opened_at', { ascending: false }).order('id'))
   UI.ISS = iss.error ? [] : iss.data
+  // Faktor Cek Ongkir (0021); bila tabel belum ada, Cek Ongkir memakai riwayat kiriman saja.
+  const qf = await sb.from('client_quote_factor').select('client_id,vendor,service,factor,updated_at')
+  UI.QF = qf.error ? [] : qf.data
   // Service charge mengikuti invoice terakhir klien (aturan harga internal tidak dibuka ke klien).
   UI.SC = {}
   ;[...UI.INV].reverse().forEach((x) => { UI.SC[x.cl] = x.sc })

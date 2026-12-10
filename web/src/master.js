@@ -4,9 +4,8 @@
 import { readSheet } from 'read-excel-file/universal-single-thread'
 import IDXA from './idx-areas.json'
 import writeExcelFile from 'write-excel-file/browser'
-import LION_T from './rates-lion-cgk.json'
-import SC_T from './rates-sicepat-cgk.json'
-import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd, estBook } from './ui.js'
+import { nDst, kgUp, lionTariff, sicepatTariff, vendorTariff, tariffDests, LION_SVC } from './tariff.js'
+import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd, estBook, svcKey, quoteTariff, bkKg } from './ui.js'
 
 // Data internal master (tidak pernah dimuat di portal klien).
 export const M = { pricing: {}, aliases: {}, groups: [], profiles: [], settings: {}, reload: null }
@@ -455,7 +454,6 @@ const toDate = (v) => {
 // - publish rate (website): tidak ada di laporan vendor; pakai harga terakhir klien ini ke tujuan & berat yang sama, bila ada.
 const pctOf = (s) => { const m = String(s ?? '').match(/(\d+(?:[.,]\d+)?)\s*%/); return m ? Number(m[1].replace(',', '.')) / 100 : 0 }
 // Indeks harga terakhir per klien|vendor|tujuan|berat, dibangun sekali (bukan dicari ulang per baris).
-const nDst = (v) => String(v ?? '').trim().toUpperCase().replace(/\bKAB\b\.?/g, 'KABUPATEN').replace(/\s+/g, ' ')
 let LP = null, LPsrc = null
 const lastPrice = () => {
   if (LP && LPsrc === S.ALL) return LP
@@ -474,43 +472,6 @@ const webIdx = () => {
     if (kg > 0 && (!o || d.ymd > o.ymd)) WR.set(k, { kg, ymd: d.ymd })
   }
   return WR
-}
-// Tarif publish resmi asal Jakarta: Lion "All Indonesia 1 Oktober 2026" dan Sicepat "Special Rate Reg, BEST & Gokil publish rate".
-const kgUp = (w) => Math.max(1, Math.ceil((Number(w) || 0) - 1e-9))
-const LDST = (dst) => { const d = nDst(dst); return [d, d.replace(/ KABUPATEN$/, ' KAB'), d.replace(/^KOTA /, ''), d.replace(/^KAB(UPATEN)?\.? /, '') + ' KAB'] }
-function lionTariff(x) {
-  const t = LION_T[String(x.svc ?? '').toUpperCase().replace(/\s+/g, '')]; if (!t) return null
-  let bands = null; for (const k of LDST(x.dst)) if (t[k]) { bands = t[k]; break }
-  if (!bands) return null
-  const w = Number(x.w) || 0
-  if (bands.length === 1 && !/-/.test(bands[0][0])) return { price: bands[0][1] * kgUp(w), how: `tarif Lion ${rp(bands[0][1])}/kg` }
-  if (bands.length === 1) return { price: bands[0][1], how: 'tarif Lion (flat)' }
-  // Bigpack: pita pertama (mis. 1-10 kg) harga flat, kg berikutnya × tarif per kg pita tempat berat itu berada.
-  const rg = bands.map(([b, r]) => { const [lo, hi] = String(b).split('-').map(Number); return { lo, hi, r } }).sort((p, q) => p.lo - q.lo)
-  const kg = kgUp(w), first = rg[0]
-  if (kg <= first.hi) return { price: first.r, how: `tarif Lion ${first.lo}-${first.hi} kg flat` }
-  const band = rg.find((q) => kg >= q.lo && kg <= q.hi) || rg[rg.length - 1]
-  return { price: first.r + (kg - first.hi) * band.r, how: `tarif Lion ${rp(first.r)} + ${kg - first.hi} kg × ${rp(band.r)}` }
-}
-const sNorm = (v) => String(v ?? '').toLowerCase().replace(/kota administrasi|kabupaten|kab\.?|kota/g, ' ').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim()
-let SCX = null
-const scKey = (dst) => {
-  if (!SCX) { SCX = new Map(); for (const k of Object.keys(SC_T.reg).concat(Object.keys(SC_T.gokil))) { const n = sNorm(k), o = SCX.get(n); if (!o || /^Kota/.test(k)) SCX.set(n, k) } }
-  const raw = String(dst ?? '').trim(); if (SC_T.reg[raw] || SC_T.gokil[raw]) return raw
-  return SCX.get(sNorm(raw)) || null
-}
-function sicepatTariff(x) {
-  const k = scKey(x.dst); if (!k) return null
-  const svc = String(x.svc ?? '').toLowerCase(), w = Number(x.w) || 0
-  if (/gokil|cargo|kargo/.test(svc)) {
-    let g = SC_T.gokil[k]; if (!g) return null
-    if (!Array.isArray(g)) g = g[x.kec] || g._
-    const [first, next, min] = g, kg = Math.max(min, kgUp(w))
-    return { price: first + (kg - min) * next, how: `tarif Sicepat Gokil min ${min} kg` }
-  }
-  const r = SC_T.reg[k]; if (!r) return null
-  const per = /best/.test(svc) ? r[2] : r[1]; if (!per) return null
-  return { price: per * Math.max(r[0] || 1, kgUp(w)), how: `tarif Sicepat ${/best/.test(svc) ? 'Best' : 'Reguler'} ${rp(per)}/kg` }
 }
 function webRate(x) {
   const fw = Number(x.fw) || 0
@@ -531,12 +492,59 @@ export function idxParts(d) {
   const pass = Math.max(0, d.vc - Math.round(std * (1 - disc)))
   return { std, oth: pass, ins: d.insf || 0 }
 }
-// Estimasi booking (admin): klien publish rate memakai tarif resmi Lion / Sicepat (forward daerah terpencil belum termasuk).
-X.estBook = (cl, vendor, svc, city, kg) => {
-  const p = M.pricing[cl]
-  if (!p || !/publish/i.test(p.price_basis ?? '') || !['Lion Parcel', 'Sicepat'].includes(vendor)) return null
-  const t = vendor === 'Lion Parcel' ? lionTariff({ svc, dst: city, w: kg }) : sicepatTariff({ svc, dst: city, w: kg })
-  return t ? { price: t.price, how: t.how + ' (publish)' } : null
+// ---------- Mesin harga per klien (Kalkulator Internal, estimasi booking admin, faktor Cek Ongkir) ----------
+// Rasio biaya PKS terhadap tarif publish: tetap (aturan vendor) atau median dari resi lama.
+const PKS_FIX = { 'Sicepat|REG': 0.65, 'Sicepat|BEST': 0.8, 'Sicepat|GOKIL': 0.85, 'Lion Parcel|REGPACK': 0.85 }
+let PR = null, PRsrc = null
+const pksRatio = (vendor, svc) => {
+  const k = vendor + '|' + svcKey(vendor, svc)
+  if (PKS_FIX[k]) return { r: PKS_FIX[k], how: 'aturan PKS' }
+  if (!PR || PRsrc !== S.ALL) {
+    PR = {}; PRsrc = S.ALL; const acc = {}
+    for (const d of S.ALL) { if (!(d.vc > 0) || !['Lion Parcel', 'Sicepat'].includes(d.vendor)) continue; const t = vendorTariff(d.vendor, d.svc, d.dst, d.w); if (!t?.price) continue; const kk = d.vendor + '|' + svcKey(d.vendor, d.svc); (acc[kk] ||= []).push((d.vc - (d.fw || 0)) / t.price) }
+    for (const [kk, a] of Object.entries(acc)) if (a.length >= 3) { a.sort((x, y) => x - y); PR[kk] = a[Math.floor(a.length / 2)] }
+  }
+  return PR[k] ? { r: PR[k], how: 'rasio PKS dari resi lama' } : { r: 0.85, how: 'rasio PKS perkiraan 85%' }
+}
+// ID Express (tanpa tabel tarif): biaya vendor & tarif standar per kg dari resi terakhir ke tujuan + layanan yang sama.
+const idxHist = (svc, city) => {
+  const k = svcKey('ID Express', svc), c = nDst(city).replace(/^KOTA /, ''); let best = null
+  for (const d of S.ALL) if (d.vendor === 'ID Express' && d.vc > 0 && d.w > 0 && svcKey('ID Express', d.svc) === k && nDst(d.dst).replace(/^KOTA /, '') === c && (!best || d.ymd > best.ymd)) best = d
+  if (!best) return null
+  const kg = kgUp(best.w), p = idxParts(best)
+  return { vc: best.vc / kg, std: p.std ? p.std / kg : null, ymd: best.ymd }
+}
+export const quote = (cl, vendor, svc, city, kgIn) => {
+  const kg = kgUp(kgIn)
+  let x, pub = null, vhow = ''
+  if (vendor === 'ID Express') {
+    const h = idxHist(svc, city); if (!h) return null
+    x = { vendor, svc, dst: city, w: kg, vc: Math.round(h.vc * kg), std: h.std ? Math.round(h.std * kg) : 0, oth: 0 }
+    pub = x.std || null; vhow = `biaya ID Express dari resi ${fd(h.ymd)}`
+  } else {
+    const t = vendorTariff(vendor, svc, city, kg); if (!t) return null
+    const pr = pksRatio(vendor, svc); pub = t.price
+    x = { vendor, svc, dst: city, w: kg, vc: Math.round(t.price * pr.r), rk: Math.round(t.price * pr.r), fw: 0 }
+    vhow = `${t.how}; ${pr.how}`
+  }
+  const q = priceFor(cl, x)
+  const ours = q.ours ?? q.price, ko = Math.round((q.profit_cut_rate || 0) * Math.max((ours || 0) - x.vc, 0))
+  return { kg, pub, vc: x.vc, price: q.price, ours, titipan: q.titipan || 0, ko, how: q.how, vhow }
+}
+X.estBook = (cl, vendor, svc, city, kg) => { const q = vendor && quote(cl, vendor, svc, city, kg); return q?.price ? { price: q.price, how: q.how + ' (sistem)' } : null }
+// Faktor Cek Ongkir: harga klien ÷ tarif publish, median dari contoh tujuan, per klien per vendor+layanan.
+const QSVC = () => [...LION_SVC.map((s) => ['Lion Parcel', s]), ['Sicepat', 'REG'], ['Sicepat', 'BEST'], ['Sicepat', 'GOKIL']]
+const sampleDests = (vendor, svc) => { const d = tariffDests().filter((c) => vendorTariff(vendor, svc, c, 1)); return d.filter((_, i) => i % Math.max(1, Math.floor(d.length / 25)) === 0).slice(0, 25) }
+export async function rebuildQuoteFactors() {
+  const rows = [], now = new Date().toISOString()
+  for (const c of S.CL) for (const [v, sv] of QSVC()) {
+    const f = []
+    for (const city of sampleDests(v, sv)) for (const kg of sv === 'GOKIL' ? [10, 20] : [1, 3]) { const q = quote(c.id, v, sv, city, kg); if (q?.price && q.pub) f.push(q.price / q.pub) }
+    if (f.length >= 3) { f.sort((a, b) => a - b); rows.push({ client_id: c.id, vendor: v, service: svcKey(v, sv), factor: Math.round(f[Math.floor(f.length / 2)] * 10000) / 10000, updated_at: now }) }
+  }
+  const { error } = await S.sb.from('client_quote_factor').upsert(rows)
+  if (!error) { S.QF = S.QF.filter((q) => !rows.some((r) => r.client_id === q.client_id && r.vendor === q.vendor && r.service === q.service)).concat(rows); logEv('export.quote_factor', 'Cek Ongkir', { baris: rows.length }) }
+  return { n: rows.length, error }
 }
 export function priceFor(cl, x) {
   const p = M.pricing[cl]
@@ -1007,20 +1015,25 @@ const pwDrawer = (p) => {
 }
 
 // ---------- Kalkulator Internal ----------------------------------------------------------------
-const CT = ['Jakarta', 'Bandung', 'Surabaya', 'Medan', 'Makassar', 'Denpasar', 'Semarang', 'Balikpapan'], SV = ['Reguler', 'Express', 'Cargo']
 V.kl = () => {
-  const f = (id, l, v) => `<label style="font-size:12px;color:var(--mu)">${l}<br><input id="${id}" type="number" value="${v}" style="width:130px"></label>`, o = (a) => a.map((x) => `<option>${x}</option>`).join('')
-  return `<div class="note">Kalkulator internal TANLOGS: biaya vendor, harga jual, dan margin. Tarif per kg adalah contoh, sesuaikan dengan tarif kontrak vendor.</div><div class="g k2"><div class="c"><h3>Input</h3><div class="tools"><select id="kd">${o(CT)}</select><select id="ks">${o(SV)}</select><select id="kv6"><option value="6000">Darat (volumetrik 6000)</option><option value="5000">Udara (volumetrik 5000)</option></select></div><div class="tools">${f('ka', 'Berat aktual (kg)', 3)}${f('kp', 'Panjang (cm)', 30)}${f('kw', 'Lebar (cm)', 20)}${f('kt', 'Tinggi (cm)', 20)}</div><div class="tools">${f('km', 'Markup ongkir (%)', 15)}${f('kn', 'Nilai barang (Rp)', 2000000)}<label><br><input id="ki" type="checkbox" checked> Pakai asuransi</label><label><br><input id="ksc" type="checkbox" checked> Service charge 1,1%</label></div></div><div class="c"><h3>Hasil</h3><div id="kr"></div></div></div>`
+  const cl = S.U.cl || S.CL[0]?.id || '', dl = [...new Set([...S.ALL.map((d) => d.dst), ...tariffDests()])].filter(Boolean)
+  const last = S.QF.reduce((a, q) => (q.updated_at > a ? q.updated_at : a), '')
+  return `<div class="note">Kalkulator internal per klien: harga jual mengikuti aturan Master Klien (sama dengan import vendor), biaya vendor dari tarif resmi × rasio PKS atau resi lama, dan margin. Kolom "Cek Ongkir klien" = angka yang dilihat klien di menu Cek Ongkir.</div>
+  <div class="c"><div class="tools"><label class="mu">Klien<br><select id="kc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === cl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select></label><label class="mu">Kota/Kabupaten tujuan<br><input id="kx" list="kdl" value="Bandung" style="width:200px"></label><datalist id="kdl">${dl.map((d) => `<option value="${e(d)}">`).join('')}</datalist><label class="mu">Berat (kg)<br><input id="ka" type="number" value="3" style="width:80px"></label><label class="mu">P<br><input id="kp" type="number" value="" style="width:60px"></label><label class="mu">L<br><input id="kw" type="number" value="" style="width:60px"></label><label class="mu">T<br><input id="kt" type="number" value="" style="width:60px"></label><label class="mu">Nilai barang<br><input id="kn" type="number" value="" style="width:120px"></label><label class="mu"><br><input type="checkbox" id="ksc"> Service charge 1,1%</label></div><div id="kr" style="margin-top:12px"></div></div>
+  <div class="c" style="margin-top:14px"><h3>Tarif Cek Ongkir klien</h3><p class="mu">Klien melihat tarif resmi Lion/Sicepat × faktor harga akunnya (tanpa biaya vendor dan markup). Perbarui setelah mengubah aturan harga di Master Klien. Terakhir diperbarui: <b>${last ? fd(last) : 'belum pernah'}</b>${S.QF.length ? ` (${S.QF.length} faktor)` : ''}.</p><button class="btn" id="kqf">Perbarui tarif Cek Ongkir semua klien</button> <span id="kqm" class="mu"></span></div>`
 }
 I.kl = () => {
-  const T = { 'Lion Parcel': 9500, 'ID Express': 8800, Sicepat: 8500 }, IV = { 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }, SM = { Reguler: 1, Express: 1.5, Cargo: 0.7 }, DM = { Jakarta: 0.7, Bandung: 0.85, Semarang: 0.9, Surabaya: 1, Denpasar: 1.15, Balikpapan: 1.35, Makassar: 1.4, Medan: 1.5 }, g = (id) => +$('#' + id).value || 0
+  const g = (id) => Number($('#' + id).value) || 0
   const f = () => {
-    const act = g('ka'), vol = (g('kp') * g('kw') * g('kt')) / +$('#kv6').value, ch = Math.max(1, Math.ceil(Math.max(act, vol))), nv = g('kn'), ia = $('#ki').checked, sc = $('#ksc').checked, mk = g('km') / 100, m = SM[$('#ks').value] * DM[$('#kd').value]
-    const R = VN.map((v) => { const vo = T[v] * m * ch, vi = ia ? nv * IV[v] : 0, sub = vo * (1 + mk) + (ia ? nv * INS : 0), tot = sub * (1 + (sc ? 0.011 : 0)), mg = sub - vo - vi; return [v, vo + vi, tot, mg, (mg / sub) * 100] }), best = Math.min(...R.map((r) => r[2]))
-    $('#kr').innerHTML = `<p>Berat aktual <b>${act} kg</b> · volumetrik <b>${vol.toFixed(1)} kg</b> · dikenakan <b>${ch} kg</b></p><div class="tw"><table style="min-width:420px"><tr><th>Vendor</th><th>Biaya vendor</th><th>Harga jual + service charge</th><th>Margin</th></tr>${R.map((r) => `<tr><td>${r[0]}${r[2] === best ? ' <span class="b ok">Termurah</span>' : ''}</td><td>${rp(r[1])}</td><td><b>${rp(r[2])}</b></td><td>${rp(r[3])} (${r[4].toFixed(1)}%)</td></tr>`).join('')}</table></div><small style="color:var(--mu)">Asuransi dijual 0,3% (biaya vendor: Lion 0,27%, ID Express 0,2%, Sicepat 0,25%). Service charge 1,1% (bisa dimatikan).</small>`
+    const cl = $('#kc').value, city = $('#kx').value.trim(), w = bkKg(g('ka'), g('kp'), g('kw'), g('kt')), nv = g('kn'), sc = $('#ksc').checked
+    if (!city || !(g('ka') > 0)) return ($('#kr').innerHTML = '<p class="mu">Isi kota dan berat.</p>')
+    const svcs = [...LION_SVC.map((s) => ['Lion Parcel', s]), ['Sicepat', 'REG'], ['Sicepat', 'BEST'], ['Sicepat', 'GOKIL'], ['ID Express', 'Reguler'], ['ID Express', 'iDtruck']]
+    const R = svcs.map(([v, sv]) => { const kg = svcKey(v, sv) === 'GOKIL' ? Math.max(10, w.kg) : w.kg, q = quote(cl, v, sv, city, kg); if (!q) return null; const insS = nv > 0 ? Math.round(nv * (/jannah/i.test(cn(cl)) ? ({ 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }[v]) : 0.003)) : 0, insC = nv > 0 ? Math.round(nv * { 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }[v]) : 0, qt = quoteTariff(cl, v, sv, city, kg); const tot = Math.round(((q.price || 0) + insS) * (sc ? 1.011 : 1)), mg = (q.ours || 0) - q.vc - q.ko + insS - insC; return { v, sv, ...q, insS, insC, tot, mg, qt } }).filter(Boolean)
+    $('#kr').innerHTML = `<p>Berat aktual <b>${g('ka')} kg</b>${w.vol ? ` · volume <b>${w.vol} kg</b>` : ''} · ditagih <b>${w.kg} kg</b></p>` + (R.length ? `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Kg</th><th>Tarif publish</th><th>Biaya vendor</th><th>Harga klien</th><th>Titipan</th><th>Cashback dipotong</th><th>Asuransi jual / vendor</th><th>Total ke klien</th><th>Margin bersih</th><th>Cek Ongkir klien</th><th>Dasar</th></tr>${R.map((r) => `<tr><td><b>${e(r.v)}</b></td><td>${e(r.sv)}</td><td>${r.kg}</td><td>${r.pub ? rp(r.pub) : '–'}</td><td>${rp(r.vc)}</td><td><b>${r.price ? rp(r.price) : '–'}</b></td><td>${r.titipan ? rp(r.titipan) : '–'}</td><td>${r.ko ? '−' + rp(r.ko) : '–'}</td><td>${r.insS ? rp(r.insS) + ' / ' + rp(r.insC) : '–'}</td><td><b>${r.price ? rp(r.tot) : '–'}</b></td><td style="color:var(--${r.mg >= 0 ? 'ok' : 'er'})">${r.price ? rp(r.mg) + (r.ours ? ` (${((r.mg / r.ours) * 100).toFixed(1).replace('.', ',')}%)` : '') : '–'}</td><td>${r.qt ? rp(r.qt.price) : r.v === 'ID Express' ? '<small>riwayat</small>' : '<small>belum ada</small>'}</td><td style="white-space:normal;min-width:220px;color:var(--mu)"><small>${e(r.how || '')}; ${e(r.vhow)}</small></td></tr>`).join('')}</table></div><small style="color:var(--mu)">Margin bersih = harga kita (tanpa titipan) − biaya vendor − cashback dipotong + selisih asuransi. Biaya forward Lion ke daerah terpencil belum termasuk. ID Express dihitung dari resi terakhir ke tujuan yang sama.</small>` : '<p class="mu">Tidak ada tarif untuk tujuan ini.</p>')
   }
-  ;['ka', 'kp', 'kw', 'kt', 'km', 'kn', 'ki', 'ksc', 'kd', 'ks', 'kv6'].forEach((i) => { $('#' + i).oninput = f; $('#' + i).onchange = f })
+  ;['kc', 'kx', 'ka', 'kp', 'kw', 'kt', 'kn', 'ksc'].forEach((i) => { $('#' + i).oninput = f; $('#' + i).onchange = f })
   f()
+  $('#kqf').onclick = async () => { $('#kqf').disabled = true; $('#kqm').textContent = 'Menghitung…'; await new Promise((r) => setTimeout(r, 30)); const r = await rebuildQuoteFactors(); $('#kqf').disabled = false; $('#kqm').textContent = r.error ? (/client_quote_factor/.test(r.error.message) ? 'Jalankan SQL 0021 dulu.' : r.error.message) : `${r.n} faktor tersimpan.`; if (!r.error) f() }
 }
 
 // ---------- Booking masuk ------------------------------------------------------------------

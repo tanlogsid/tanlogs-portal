@@ -169,5 +169,7 @@ async function loadAll() {
   // Riwayat kendala (tabel dari 0012; bila belum dijalankan, dibiarkan kosong tanpa pesan error).
   const iss = await fetchAll(() => sb.from('shipment_issues').select('*').order('opened_at', { ascending: false }).order('id'))
   UI.ISS = iss.error ? [] : iss.data.filter((r) => keep(r.client_id))
+  const qf = await sb.from('client_quote_factor').select('*')
+  UI.QF = qf.error ? [] : qf.data.filter((r) => keep(r.client_id))
 }
 M.reload = async () => { await loadAll(); scope(UI.U?.cl || '') }
