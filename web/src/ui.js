@@ -129,7 +129,7 @@ const mn = () => {
 export function go(t) {
   cur = t
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === t))
-  $('#m').innerHTML = V[t]()
+  $('#m').innerHTML = (X.banner ? X.banner() : '') + V[t]()
   if (I[t]) I[t]()
   $('#dr').classList.remove('o')
 }

@@ -1252,7 +1252,7 @@ const MNS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt
 async function npLoad() {
   const { data, error } = await S.sb.rpc('owner_profit_summary', { p_from: NP.from, p_to: NP.to })
   NP.err = error ? (/owner_profit_summary|function/i.test(error.message) && !/Khusus/.test(error.message) ? 'Jalankan SQL 0016, 0017, lalu 0018 dulu.' : error.message) : ''
-  NP.rows = error ? [] : data || []
+  NP.rows = error ? [] : (data || []).filter((r) => /^KTDEMO/i.test(r.client_id || '') === !!M.demo?.())
   if (!error) logEv('view.owner_profit', `${NP.from}..${NP.to}`, { baris: NP.rows.length })
   again()
 }
