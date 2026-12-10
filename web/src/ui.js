@@ -473,7 +473,13 @@ export const bindArea = (run) => {
   const fill = (id, list) => { const d = $('#' + id); if (d) d.innerHTML = list.map((x) => `<option value="${e(x)}">`).join('') }
   kotaList().then((l) => fill('af-okl', l))
   const okc = () => kecList($('#af-ok').value).then((l) => fill('af-okcl', l)), dkc = () => kecList($('#af-dk').value).then((l) => fill('af-dkcl', l)), dkl = () => kelList($('#af-dk').value, $('#af-dkc').value).then((l) => fill('af-dkll', l))
-  $('#af-ok').onchange = okc; $('#af-dk').onchange = () => { dkc(); dkl() }; $('#af-dkc').onchange = dkl
+  // Ganti kota mengosongkan kecamatan/kelurahan lama (yang tidak ada di kota baru), lalu hitung ulang otomatis.
+  let tm = null
+  const auto = () => { clearTimeout(tm); tm = setTimeout(() => { if ($('#af-go')?.isConnected && $('#af-dk').value.trim() && Number($('#af-kg').value) > 0) go_() }, 250) }
+  $('#af-ok').onchange = () => { $('#af-okc').value = ''; okc(); auto() }
+  $('#af-dk').onchange = () => { $('#af-dkc').value = ''; $('#af-dkl').value = ''; dkc(); dkl(); auto() }
+  $('#af-dkc').onchange = () => { $('#af-dkl').value = ''; dkl(); auto() }
+  for (const id of ['af-okc', 'af-dkl', 'af-kg', 'af-p', 'af-l', 'af-t', 'af-nv']) $('#' + id).onchange = auto
   okc(); dkc(); dkl()
   const go_ = () => { AF = { ok: $('#af-ok').value.trim(), okc: $('#af-okc').value.trim(), dk: $('#af-dk').value.trim(), dkc: $('#af-dkc').value.trim(), dkl: $('#af-dkl').value.trim(), kg: $('#af-kg').value, p: $('#af-p').value, l: $('#af-l').value, t: $('#af-t').value, nv: $('#af-nv').value }; try { localStorage.setItem('tanlogs_area', JSON.stringify(AF)) } catch { /* abaikan */ } run(AF) }
   $('#af-go').onclick = go_
