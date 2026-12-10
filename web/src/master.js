@@ -600,7 +600,7 @@ const idxStatus = (s, r) => {
 const n0 = (v) => Math.round(Number(String(v ?? '').replace(/[^0-9.-]/g, '')) || 0)
 // Ubah baris file vendor ke bentuk standar.
 // Kolom penanda klien yang boleh ditambahkan tim sendiri di file vendor (mis. kolom "Inisial" berisi "Jannah Firdaus").
-const TAGCOL = ['inisial', 'klien', 'nama klien', 'pengirim', 'nama pengirim', 'shipper', 'kode klien']
+const TAGCOL = ['inisial', 'klien', 'nama klien', 'pengirim', 'nama pengirim', 'shipper', 'pemilik']
 const tagCol = (r) => { for (const k of TAGCOL) { const v = String(r[k] ?? '').trim(); if (v) return v } return null }
 const ROWS = {
   'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], svc: String(r['product'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['forward rate']), pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), last, map: LION[last] } },
@@ -711,8 +711,8 @@ function importPreview(j, kinds, pickCl) {
     }
     let m = null
     if (OWN[awb]) m = { id: OWN[awb], how: 'excel' }
-    else if (!r.shipper) m = (pickCl && { id: pickCl, how: 'pilih' }) || (r.ext && matchClient(r.ext)) || { id: '', how: 'kosong' }
-    else m = matchClient(r.shipper)
+    // Urutan: shipper / kolom inisial, lalu no referensi eksternal (mis. .../PTEPJ, LTS-...), lalu pilihan "isi semua".
+    else m = (r.shipper && matchClient(r.shipper)) || (r.ext && matchClient(r.ext)) || (pickCl && { id: pickCl, how: 'pilih' }) || (!r.shipper && { id: '', how: 'kosong' }) || null
     const shipper = String(r.shipper ?? '').trim().toUpperCase()
     if (!m) { unmatched[shipper || '(kosong)'] = (unmatched[shipper || '(kosong)'] || 0) + 1; m = { id: '', how: 'kosong' } }
     const client_id = m.id
