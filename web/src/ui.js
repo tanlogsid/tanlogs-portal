@@ -345,29 +345,81 @@ I.kd = () => {
   }
 }
 
-const BOOK = ['Nama Penerima', 'Alamat', 'Kota', 'Telepon', 'Berat', 'Layanan', 'Isi Barang']
+// Template booking (permintaan user 2026-12-10): kolom jelas + contoh + sheet Petunjuk; pembaca menerima variasi nama kolom.
+const BF = [
+  { k: 'name', h: 'Nama Penerima', req: 1, syn: ['nama penerima', 'penerima', 'nama', 'receiver', 'receiver name', 'consignee', 'nama konsumen', 'nama pembeli'], ex: ['CONTOH Budi Santoso', 'CONTOH Siti Aminah'], note: 'Nama lengkap penerima paket.' },
+  { k: 'phone', h: 'No HP Penerima', req: 1, syn: ['no hp penerima', 'no hp', 'nomor hp', 'hp', 'telepon', 'telp', 'no telp', 'no telepon', 'nomor telepon', 'phone', 'whatsapp', 'wa', 'kontak'], ex: ['081234567890', '085712345678'], note: 'Boleh diawali 08 atau 62. Angka 0 di depan otomatis dipulihkan bila hilang di Excel.' },
+  { k: 'addr', h: 'Alamat Lengkap', req: 1, syn: ['alamat lengkap', 'alamat', 'alamat penerima', 'address', 'alamat tujuan'], ex: ['Jl. Merdeka No. 10 RT 02/RW 05', 'Perum Griya Asri Blok C3 No. 7'], note: 'Nama jalan, nomor, RT/RW, patokan.' },
+  { k: 'kec', h: 'Kecamatan', syn: ['kecamatan', 'kec', 'district', 'subdistrict'], ex: ['Sumur Bandung', 'Tembalang'], note: 'Opsional, membantu kurir.' },
+  { k: 'city', h: 'Kota/Kabupaten Tujuan', req: 1, syn: ['kota kabupaten tujuan', 'kota tujuan', 'kota', 'kabupaten', 'kota kabupaten', 'tujuan', 'destinasi', 'city', 'destination'], ex: ['Bandung', 'Semarang'], note: 'Nama kota atau kabupaten tujuan.' },
+  { k: 'zip', h: 'Kode Pos', syn: ['kode pos', 'kodepos', 'zip', 'postal code'], ex: ['40111', '50275'], note: 'Opsional.' },
+  { k: 'kg', h: 'Berat (kg)', req: 1, syn: ['berat kg', 'berat', 'weight', 'berat kg aktual', 'kg'], ex: [1, 2.5], note: 'Angka dalam kilogram, mis. 1 atau 2,5.' },
+  { k: 'svc', h: 'Layanan', req: 1, syn: ['layanan', 'service', 'produk', 'jenis layanan', 'servis'], ex: ['REGPACK', 'REG'], note: 'Contoh Lion Parcel: REGPACK / BOSSPACK / JAGOPACK / BIGPACK. ID Express: Reguler / iDtruck. Sicepat: REG / BEST / GOKIL.' },
+  { k: 'isi', h: 'Isi Barang', req: 1, syn: ['isi barang', 'isi', 'isi paket', 'barang', 'deskripsi', 'deskripsi barang', 'nama barang', 'contents', 'item'], ex: ['Pakaian', 'Sparepart motor'], note: 'Jenis barang di dalam paket.' },
+  { k: 'nv', h: 'Nilai Barang (Rp)', syn: ['nilai barang rp', 'nilai barang', 'harga barang', 'nilai', 'goods value'], ex: [150000, 2000000], note: 'Opsional. Isi bila barang ingin diasuransikan.' },
+  { k: 'note', h: 'Catatan', syn: ['catatan', 'keterangan', 'note', 'notes', 'instruksi'], ex: ['', 'Mohon diasuransikan'], note: 'Opsional, catatan untuk tim TANLOGS.' },
+]
+const hnorm = (x) => String(x ?? '').toLowerCase().replace(/\*/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+const BMAP = (() => { const m = {}; BF.forEach((f) => [f.h, ...f.syn].forEach((s) => (m[hnorm(s)] = f.k))); return m })()
 const bookClient = () => S.U.cl || (S.U.cls.length === 1 ? S.U.cls[0] : null)
-V.up = () => `<div class="note">Unggah Excel kiriman Anda. Data divalidasi lalu dikirim ke TANLOGS untuk dibuatkan resi/AWB/STT.</div><div class="c"><div class="tools"><button class="btn s" id="tpl">⬇ Unduh template</button></div><div class="drop"><input type="file" id="uf" accept=".xlsx"><p>Kolom wajib: Nama Penerima, Alamat, Kota, Telepon, Berat, Layanan, Isi Barang</p></div><div id="ur" style="margin-top:14px"></div></div>
+const bkTpl = () => {
+  const hd = (t, req) => ({ value: t + (req ? ' *' : ''), fontWeight: 'bold', color: '#FFFFFF', backgroundColor: req ? '#800020' : '#8A6D74' })
+  const book = [BF.map((f) => hd(f.h, f.req)), ...[0, 1].map((i) => BF.map((f) => (f.k === 'phone' || f.k === 'zip' ? { value: String(f.ex[i]), type: String } : f.ex[i] === '' ? null : f.ex[i])))]
+  const help = [[{ value: 'Petunjuk pengisian template booking TANLOGS', fontWeight: 'bold' }], [], ['1. Isi data di sheet "Booking", satu baris = satu paket.'], ['2. Kolom bertanda * (warna merah marun) wajib diisi. Kolom abu-abu opsional.'], ['3. Hapus 2 baris CONTOH sebelum mengunggah (baris yang namanya diawali CONTOH otomatis dilewati).'], ['4. Jangan ubah baris judul kolom. Simpan sebagai .xlsx lalu unggah di menu Upload Booking.'], ['5. Maksimal 1.000 baris per file.'], [],
+    [{ value: 'Kolom', fontWeight: 'bold' }, { value: 'Wajib', fontWeight: 'bold' }, { value: 'Keterangan', fontWeight: 'bold' }, { value: 'Contoh', fontWeight: 'bold' }], ...BF.map((f) => [f.h, f.req ? 'Ya' : 'Tidak', f.note, String(f.ex[0])])]
+  return writeExcelFile([
+    { sheet: 'Booking', data: book, columns: BF.map((f) => ({ width: f.k === 'addr' ? 40 : f.k === 'svc' || f.k === 'name' || f.k === 'city' ? 22 : 16 })) },
+    { sheet: 'Petunjuk', data: help, columns: [{ width: 24 }, { width: 8 }, { width: 90 }, { width: 24 }] },
+  ]).toFile('template-booking-tanlogs.xlsx')
+}
+// Baca file booking: cari baris judul (10 baris pertama), cocokkan nama kolom secara longgar.
+const parseBook = (raw) => {
+  let hi = -1, map = []
+  for (let i = 0; i < Math.min(raw.length, 10); i++) { const m = (raw[i] || []).map((x) => BMAP[hnorm(x)] || null); if (m.filter(Boolean).length >= 3) { hi = i; map = m; break } }
+  if (hi < 0) return { err: 'Baris judul kolom tidak ditemukan. Pakai template dari tombol "Unduh template".' }
+  const seen = new Set(), unk = []
+  map = map.map((k, i) => { if (!k) { const t = String(raw[hi][i] ?? '').trim(); if (t) unk.push(t); return null } if (seen.has(k)) return null; seen.add(k); return k })
+  const missCol = BF.filter((f) => f.req && !seen.has(f.k)).map((f) => f.h)
+  const str = (v) => (v == null ? '' : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).trim())
+  let skipped = 0
+  const rows = raw.slice(hi + 1).filter((r) => (r || []).some((v) => v !== null && v !== '')).map((r) => { const o = {}; map.forEach((k, i) => k && (o[k] = str(r[i]))); return o }).filter((o) => (/^contoh\b/i.test(o.name || '') ? (skipped++, false) : true))
+  rows.forEach((o) => {
+    let ph = (o.phone || '').replace(/[^\d+]/g, '').replace(/^\+/, '')
+    if (/^8\d{7,}$/.test(ph)) ph = '0' + ph
+    o.phone = ph
+    o.kgn = Number(String(o.kg || '').toLowerCase().replace('kg', '').replace(',', '.').trim())
+    o.miss = BF.filter((f) => f.req && (f.k === 'kg' ? !(o.kgn > 0) : !o[f.k])).map((f) => f.h)
+    if (o.phone && !/^(0|62)\d{7,14}$/.test(o.phone) && !o.miss.includes('No HP Penerima')) o.miss.push('No HP tidak valid')
+  })
+  return { rows, missCol, unk, skipped, cols: [...seen] }
+}
+const bookOut = (o, cl) => ({
+  client_id: cl, receiver_name: o.name.slice(0, 300),
+  address: [o.addr, o.kec && 'Kec. ' + o.kec.replace(/^kec(amatan)?\.?\s*/i, ''), o.zip].filter(Boolean).join(', ').slice(0, 300),
+  city: o.city.slice(0, 300), phone: o.phone.slice(0, 50), weight_kg: o.kgn, service: o.svc.slice(0, 100) || null,
+  contents: [o.isi, o.nv && 'Nilai barang Rp' + Number(String(o.nv).replace(/[^\d]/g, '')).toLocaleString('id-ID'), o.note && 'Catatan: ' + o.note].filter(Boolean).join(' · ').slice(0, 300) || null,
+})
+V.up = () => `<div class="note">Unggah Excel kiriman Anda. Data divalidasi lalu dikirim ke TANLOGS untuk dibuatkan resi/AWB/STT. Paling mudah: unduh template, isi sheet "Booking" (petunjuk ada di sheet "Petunjuk"), lalu unggah di sini.</div><div class="c"><div class="tools"><button class="btn" id="tpl">⬇ Unduh template booking</button></div><div class="drop"><input type="file" id="uf" accept=".xlsx"><p>Kolom wajib: ${BF.filter((f) => f.req).map((f) => f.h).join(', ')}. Opsional: ${BF.filter((f) => !f.req).map((f) => f.h).join(', ')}.</p></div><div id="ur" style="margin-top:14px"></div></div>
 <div class="c" style="margin-top:14px"><h3>Booking terkirim</h3><div class="tw"><table><tr><th>Tanggal</th>${sk() ? '<th>Klien</th>' : ''}<th>Penerima</th><th>Kota</th><th>Berat</th><th>Status</th><th>Resi</th></tr>${S.BK.filter((b) => (S.U.cl ? b.client_id === S.U.cl : true)).slice(0, 100).map((b) => `<tr><td>${fd(b.created_at)}</td>${sk() ? `<td>${e(cn(b.client_id))}</td>` : ''}<td>${e(b.receiver_name)}</td><td>${e(b.city)}</td><td>${e(b.weight_kg)} kg</td><td><span class="b ${b.status === 'Diproses' ? 'ok' : b.status === 'Dibatalkan' ? 'er' : 'wa'}">${e(b.status)}</span></td><td>${e(b.awb || '–')}</td></tr>`).join('') || '<tr><td colspan="7" style="color:var(--mu)">Belum ada booking.</td></tr>'}</table></div></div>`
 I.up = () => {
-  $('#tpl').onclick = () => writeExcelFile([BOOK, ['Budi', 'Jl. Contoh No 1', 'Bandung', '08123456789', 2, 'REG', 'Pakaian']]).toFile('template-booking-tanlogs.xlsx').catch(() => tst('Unduhan gagal'))
+  $('#tpl').onclick = () => bkTpl().catch(() => tst('Unduhan gagal'))
   $('#uf').onchange = async (ev) => {
     const f = ev.target.files[0]
     if (!f) return
     if (f.size > 5 * 1024 * 1024) return ($('#ur').innerHTML = '<p class="err">File terlalu besar (maks 5 MB).</p>')
     let raw
     try { raw = await readSheet(f) } catch { return ($('#ur').innerHTML = '<p class="err">File tidak bisa dibaca. Pakai template .xlsx.</p>') }
-    const h = (raw[0] || []).map((x) => String(x ?? '').trim())
-    const j = raw.slice(1).filter((r) => r.some((v) => v !== null && v !== '')).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] ?? ''])))
-    const ev_ = (r) => BOOK.filter((c) => r[c] === undefined || String(r[c]).trim() === '' || (c === 'Berat' && !(Number(String(r[c]).replace(',', '.')) > 0)))
-    const bad = j.filter((r) => ev_(r).length).length, cl = bookClient()
-    $('#ur').innerHTML = `<p><span class="b ok">${j.length - bad} valid</span> <span class="b er">${bad} perlu diperbaiki</span></p><div class="tw"><table><tr><th>#</th>${BOOK.map((c) => `<th>${c}</th>`).join('')}<th>Validasi</th></tr>${j.slice(0, 10).map((r, i) => { const m = ev_(r); return `<tr><td>${i + 1}</td>${BOOK.map((c) => `<td>${e(r[c] ?? '')}</td>`).join('')}<td>${m.length ? `<span class="b er">Kurang: ${m.join(', ')}</span>` : '<span class="b ok">OK</span>'}</td></tr>` }).join('')}</table></div>${cl ? '' : '<div class="note">Pilih satu klien di pojok kanan atas sebelum mengirim booking.</div>'}<p><button class="btn" id="snd" ${bad || !cl || !j.length || j.length > 1000 ? 'disabled' : ''}>Kirim ke TANLOGS untuk dibuatkan resi</button></p>`
+    const P = parseBook(raw)
+    if (P.err) return ($('#ur').innerHTML = `<p class="err">${e(P.err)}</p>`)
+    if (P.missCol.length) return ($('#ur').innerHTML = `<p class="err">Kolom wajib tidak ditemukan: ${e(P.missCol.join(', '))}. Pakai template dari tombol "Unduh template booking".</p>`)
+    const j = P.rows, bad = j.filter((r) => r.miss.length).length, cl = bookClient()
+    const show = BF.filter((x) => P.cols.includes(x.k))
+    $('#ur').innerHTML = `<p><span class="b ok">${j.length - bad} valid</span> <span class="b er">${bad} perlu diperbaiki</span>${P.skipped ? ` <span class="b in">${P.skipped} baris CONTOH dilewati</span>` : ''}</p>${P.unk.length ? `<p style="color:var(--mu)">Kolom tidak dikenal (diabaikan): ${e(P.unk.join(', '))}</p>` : ''}${bad ? '<div class="note">Perbaiki baris berwarna kuning di Excel lalu unggah ulang.</div>' : ''}${j.length ? '' : '<div class="note">Belum ada data booking di file. Isi baris baru di bawah judul kolom (baris CONTOH boleh dihapus).</div>'}<div class="tw"><table><tr><th>#</th>${show.map((c) => `<th>${c.h}</th>`).join('')}<th>Validasi</th></tr>${j.slice(0, 1000).map((r, i) => `<tr${r.miss.length ? ' style="background:#fff3b0"' : ''}><td>${i + 1}</td>${show.map((c) => `<td>${e(c.k === 'kg' ? (r.kgn > 0 ? String(r.kgn).replace('.', ',') : r.kg) : r[c.k] ?? '')}</td>`).join('')}<td>${r.miss.length ? `<span class="b er">Kurang: ${e(r.miss.join(', '))}</span>` : '<span class="b ok">OK</span>'}</td></tr>`).join('')}</table></div>${j.length > 1000 ? '<p class="err">Maksimal 1.000 baris per file.</p>' : ''}${cl ? '' : '<div class="note">Pilih satu klien di pojok kanan atas sebelum mengirim booking.</div>'}<p><button class="btn" id="snd" ${bad || !cl || !j.length || j.length > 1000 ? 'disabled' : ''}>Kirim ${j.length} booking ke TANLOGS</button></p>`
     const s = $('#snd')
     if (s) s.onclick = async () => {
       s.disabled = true; s.textContent = 'Mengirim...'
-      const out = j.map((r) => ({ client_id: cl, receiver_name: String(r['Nama Penerima']).trim().slice(0, 300), address: String(r.Alamat).trim().slice(0, 300), city: String(r.Kota).trim().slice(0, 300), phone: String(r.Telepon).trim().slice(0, 50), weight_kg: Number(String(r.Berat).replace(',', '.')), service: String(r.Layanan ?? '').trim().slice(0, 100) || null, contents: String(r['Isi Barang'] ?? '').trim().slice(0, 300) || null }))
-      const { data, error } = await S.sb.from('bookings').insert(out).select()
-      if (error) { s.disabled = false; s.textContent = 'Kirim ke TANLOGS untuk dibuatkan resi'; return tst('Gagal mengirim booking: ' + error.message) }
+      const { data, error } = await S.sb.from('bookings').insert(j.map((o) => bookOut(o, cl))).select()
+      if (error) { s.disabled = false; s.textContent = `Kirim ${j.length} booking ke TANLOGS`; return tst('Gagal mengirim booking: ' + error.message) }
       S.BK.unshift(...data)
       go('up')
       $('#ur').innerHTML = `<div class="note">✅ ${data.length} baris terkirim. Tim TANLOGS akan memproses booking resi/AWB/STT.</div>`
