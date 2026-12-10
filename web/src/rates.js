@@ -10,7 +10,7 @@ export const kgUp = (w) => Math.max(1, Math.ceil((Number(w) || 0) - 1e-9))
 export const tolKg = (w) => { const x = Number(w) || 0; return x <= 1.3 ? 1 : Math.ceil(Math.round((x - 0.3) * 100) / 100 - 1e-9) }
 const rp = (n) => 'Rp' + Math.round(Number(n) || 0).toLocaleString('id-ID')
 const lidx = () => getJ('lion/idx.json')
-export const LPROD = { VIPPACK: 'Vippack (sameday/udara)', REGPACK: 'Regpack (reguler)', JAGOPACK: 'Jagopack (ekonomis)', BOSSPACK: 'Bosspack (cepat)', MINIPACK: 'Minipack', BIGPACK: 'Bigpack (kargo)', BIGPACKFAST: 'Bigpack Fast' }
+export const LPROD = { VIPPACK: 'Vippack (sameday/udara)', REGPACK: 'Regpack (reguler)', JAGOPACK: 'Jagopack (ekonomis)', BOSSPACK: 'Bosspack (cepat)', BIGPACK: 'Bigpack (kargo)', BIGPACKFAST: 'Bigpack Fast' }
 export async function kotaList() { const i = await lidx(); return i ? Object.keys(i.k) : [] }
 // Semua kecamatan/kelurahan di kota (bisa lebih dari satu kode kota Lion, mis. Bandung kota & kabupaten).
 async function areaRows(kota) {
@@ -46,16 +46,17 @@ async function lionQuotes(o, d, kg) {
   const errs = []
   i.p.forEach((p, bit) => {
     const e = oc[p]?.[da.c3]; if (!e || !(da.mask & (1 << bit))) return
+    if (p === 'MINIPACK') return // TANLOGS tidak menawarkan Minipack (user 2026-12-10)
     const big = /^BIGPACK/.test(p), tk = tolKg(kg)
     if (big && tk > 100) return errs.push(`${LPROD[p] || p}: maksimal 100 kg per STT, pecah jadi beberapa STT`)
     if (p === 'VIPPACK' && tk > 10) return errs.push('Vippack: maksimal 10 kg')
-    // Minipack: paket di bawah 300 gram tidak dihitung 1 kg penuh; Bigpack minimal 10 kg.
-    const k = p === 'MINIPACK' && kg > 0 && kg < 0.3 ? Math.round(kg * 100) / 100 : big ? Math.max(10, tk) : tk, bp = bandPrice(e.slice(1), k), fwdKg = (oa.fo || 0) + (da.fd || 0), fwd = fwdKg * k
+    // Bigpack minimal 10 kg.
+    const k = big ? Math.max(10, tk) : tk, bp = bandPrice(e.slice(1), k), fwdKg = (oa.fo || 0) + (da.fd || 0), fwd = fwdKg * k
     const s0 = sla(e[0]), so = sla(oa.so), sd = sla(da.sd), tot = [s0[0] + so[0] + sd[0], s0[1] + so[1] + sd[1]]
     const notes = [`Tarif ${bp.note}`]
     if (fwd) notes.push(`forward ${rp(fwdKg)}/kg (${da.fd ? 'tujuan ' + da.ket : ''}${oa.fo ? (da.fd ? ', ' : '') + 'asal pickup' : ''})`)
     const bands = e.slice(1), terms = [bands.length > 1 || /-/.test(bands[0][0]) ? `Berat ${bands[0][0].replace('-', '–')} kg dihitung flat, selanjutnya per kg` : 'Dihitung per kg']
-    terms.push(big ? 'Kargo minimal 10 kg, maksimal 100 kg per STT' : p === 'MINIPACK' ? 'Untuk paket di bawah 300 gram' : 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)')
+    terms.push(big ? 'Kargo minimal 10 kg, maksimal 100 kg per STT' : 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)')
     if (fwd) terms.push(`Termasuk biaya forward${da.fd ? ' ke area ' + da.ket : ''}${oa.fo ? ' dan dari area pickup' : ''}`)
     rows.push({ terms, vendor: 'Lion Parcel', svc: p, label: LPROD[p] || p, kg: k, base: Math.round(bp.price), fwd, pub: Math.round(bp.price + fwd), sla: slaTxt(tot), slaParts: `kota–kota ${slaTxt(s0) || '–'}${sd[1] ? ', forward tujuan ' + slaTxt(sd) : ''}${so[1] ? ', forward asal ' + slaTxt(so) : ''}`, notes, area: `${da.kel ? da.kel + ', ' : ''}${da.kec}, ${da.kota}` })
   })
@@ -91,10 +92,9 @@ export const TERMS = {
   umum: ['Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000), dibulatkan ke atas per kg.', 'Harga di sini adalah perkiraan sesuai harga akun Anda; tagihan final mengikuti berat dan data di resi serta invoice.', 'Asuransi opsional: 0,3% dari nilai barang (ditagih terpisah, tidak dihitung dalam cashback).', 'SLA adalah estimasi hari kerja sejak paket diproses vendor, belum termasuk hari libur, force majeure, dan kendala alamat.', 'Paket wajib dikemas dengan baik; isi dan nilai barang wajib diisi dengan benar.'],
   'Lion Parcel': [
     'Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000).',
-    'Pembulatan berat (toleransi 0,30 kg): 1,30 kg dibulatkan ke 1 kg, mulai 1,31 kg dibulatkan ke 2 kg, dan seterusnya.',
+    'Pembulatan berat untuk semua layanan Lion (toleransi 0,30 kg): 1,30 kg dibulatkan ke 1 kg, mulai 1,31 kg dibulatkan ke 2 kg, dan seterusnya.',
     'Total = tarif kota–kota (per kg atau per pita berat) + biaya forward per kg bila asal/tujuan di luar jangkauan kota (keterangan "TERUSAN"). SLA total = SLA kota–kota + SLA forward (asal dan tujuan).',
     { t: 'Batas per layanan', l: [
-      'MINIPACK: untuk paket di bawah 300 gram agar tidak dihitung 1 kg penuh.',
       'VIPPACK: pengiriman cepat/sameday antarkota dan antarpulau via udara, maksimal 10 kg.',
       'REGPACK: pengiriman reguler domestik, estimasi 2–3 hari (tidak termasuk Minggu dan hari libur nasional).',
       'BIGPACK / BIGPACK FAST: paket kargo minimal 10 kg, maksimal 100 kg per STT. Pita berat pertama dihitung flat, kg berikutnya per kg.',
