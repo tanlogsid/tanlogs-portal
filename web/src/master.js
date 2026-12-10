@@ -5,7 +5,8 @@ import { readSheet } from 'read-excel-file/universal-single-thread'
 import IDXA from './idx-areas.json'
 import writeExcelFile from 'write-excel-file/browser'
 import { nDst, kgUp, lionTariff, sicepatTariff, vendorTariff, tariffDests, LION_SVC } from './tariff.js'
-import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd, estBook, svcKey, quoteTariff, bkKg } from './ui.js'
+import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd, estBook, svcKey, quoteTariff, bkKg, areaForm, bindArea, termsHtml, areaRowsFor } from './ui.js'
+import { publishQuotes } from './rates.js'
 
 // Data internal master (tidak pernah dimuat di portal klien).
 export const M = { pricing: {}, aliases: {}, groups: [], profiles: [], settings: {}, reload: null }
@@ -474,6 +475,7 @@ const webIdx = () => {
   return WR
 }
 function webRate(x) {
+  if (x.pubT) return { price: x.pubT, how: 'tarif publish per area', tab: true }
   const fw = Number(x.fw) || 0
   const t = x.vendor === 'Lion Parcel' ? lionTariff(x) : x.vendor === 'Sicepat' ? sicepatTariff(x) : null
   if (t) return { price: t.price + fw, how: t.how + (fw ? ' + forward' : ''), tab: true }
@@ -530,6 +532,13 @@ export const quote = (cl, vendor, svc, city, kgIn) => {
   const q = priceFor(cl, x)
   const ours = q.ours ?? q.price, ko = Math.round((q.profit_cut_rate || 0) * Math.max((ours || 0) - x.vc, 0))
   return { kg, pub, vc: x.vc, price: q.price, ours, titipan: q.titipan || 0, ko, how: q.how, vhow }
+}
+// Kalkulator per area: baris tarif publish (asal kecamatan → tujuan kecamatan/kelurahan) → harga klien menurut aturan Master Klien.
+const quoteRow = (cl, r) => {
+  const pr = pksRatio(r.vendor, r.svc), rk = Math.round(r.base * pr.r), vc = rk + (r.fwd || 0)
+  const q = priceFor(cl, { vendor: r.vendor, svc: r.svc, dst: r.area, w: r.kg, vc, rk, fw: r.fwd || 0, pubT: r.pub })
+  const ours = q.ours ?? q.price, ko = Math.round((q.profit_cut_rate || 0) * Math.max((ours || 0) - vc, 0))
+  return { vc, price: q.price, ours, titipan: q.titipan || 0, ko, how: q.how, vhow: pr.how + (r.fwd ? '; forward dibayar penuh ke vendor' : '') }
 }
 X.estBook = (cl, vendor, svc, city, kg) => { const q = vendor && quote(cl, vendor, svc, city, kg); return q?.price ? { price: q.price, how: q.how + ' (sistem)' } : null }
 // Faktor Cek Ongkir: harga klien ÷ tarif publish, median dari contoh tujuan, per klien per vendor+layanan.
@@ -1016,24 +1025,29 @@ const pwDrawer = (p) => {
 
 // ---------- Kalkulator Internal ----------------------------------------------------------------
 V.kl = () => {
-  const cl = S.U.cl || S.CL[0]?.id || '', dl = [...new Set([...S.ALL.map((d) => d.dst), ...tariffDests()])].filter(Boolean)
-  const last = S.QF.reduce((a, q) => (q.updated_at > a ? q.updated_at : a), '')
-  return `<div class="note">Kalkulator internal per klien: harga jual mengikuti aturan Master Klien (sama dengan import vendor), biaya vendor dari tarif resmi × rasio PKS atau resi lama, dan margin. Kolom "Cek Ongkir klien" = angka yang dilihat klien di menu Cek Ongkir.</div>
-  <div class="c"><div class="tools"><label class="mu">Klien<br><select id="kc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === cl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select></label><label class="mu">Kota/Kabupaten tujuan<br><input id="kx" list="kdl" value="Bandung" style="width:200px"></label><datalist id="kdl">${dl.map((d) => `<option value="${e(d)}">`).join('')}</datalist><label class="mu">Berat (kg)<br><input id="ka" type="number" value="3" style="width:80px"></label><label class="mu">P<br><input id="kp" type="number" value="" style="width:60px"></label><label class="mu">L<br><input id="kw" type="number" value="" style="width:60px"></label><label class="mu">T<br><input id="kt" type="number" value="" style="width:60px"></label><label class="mu">Nilai barang<br><input id="kn" type="number" value="" style="width:120px"></label><label class="mu"><br><input type="checkbox" id="ksc"> Service charge 1,1%</label></div><div id="kr" style="margin-top:12px"></div></div>
-  <div class="c" style="margin-top:14px"><h3>Tarif Cek Ongkir klien</h3><p class="mu">Klien melihat tarif resmi Lion/Sicepat × faktor harga akunnya (tanpa biaya vendor dan markup). Perbarui setelah mengubah aturan harga di Master Klien. Terakhir diperbarui: <b>${last ? fd(last) : 'belum pernah'}</b>${S.QF.length ? ` (${S.QF.length} faktor)` : ''}.</p><button class="btn" id="kqf">Perbarui tarif Cek Ongkir semua klien</button> <span id="kqm" class="mu"></span></div>`
+  const cl = S.U.cl || S.CL[0]?.id || '', last = S.QF.reduce((a, q) => (q.updated_at > a ? q.updated_at : a), '')
+  return `<div class="note">Kalkulator internal per klien: tarif publish per area (asal pickup kecamatan → tujuan kecamatan/kelurahan, termasuk forward), harga jual menurut aturan Master Klien, biaya vendor, margin, SLA, dan angka yang dilihat klien di Cek Ongkir.</div>
+  <div class="c"><div class="tools"><label class="mu">Klien<br><select id="kc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === cl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select></label><label class="mu"><br><input type="checkbox" id="ksc"> Service charge 1,1%</label></div>${areaForm()}<div id="kr" style="margin-top:12px"></div></div>
+  <div class="c" style="margin-top:14px"><h3>Tarif Cek Ongkir klien</h3><p class="mu">Klien melihat tarif publish per area × faktor harga akunnya (tanpa biaya vendor dan markup). Perbarui setelah mengubah aturan harga di Master Klien. Terakhir diperbarui: <b>${last ? fd(last) : 'belum pernah'}</b>${S.QF.length ? ` (${S.QF.length} faktor)` : ''}.</p><button class="btn" id="kqf">Perbarui tarif Cek Ongkir semua klien</button> <span id="kqm" class="mu"></span></div>`
 }
 I.kl = () => {
-  const g = (id) => Number($('#' + id).value) || 0
-  const f = () => {
-    const cl = $('#kc').value, city = $('#kx').value.trim(), w = bkKg(g('ka'), g('kp'), g('kw'), g('kt')), nv = g('kn'), sc = $('#ksc').checked
-    if (!city || !(g('ka') > 0)) return ($('#kr').innerHTML = '<p class="mu">Isi kota dan berat.</p>')
-    const svcs = [...LION_SVC.map((s) => ['Lion Parcel', s]), ['Sicepat', 'REG'], ['Sicepat', 'BEST'], ['Sicepat', 'GOKIL'], ['ID Express', 'Reguler'], ['ID Express', 'iDtruck']]
-    const R = svcs.map(([v, sv]) => { const kg = svcKey(v, sv) === 'GOKIL' ? Math.max(10, w.kg) : w.kg, q = quote(cl, v, sv, city, kg); if (!q) return null; const insS = nv > 0 ? Math.round(nv * (/jannah/i.test(cn(cl)) ? ({ 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }[v]) : 0.003)) : 0, insC = nv > 0 ? Math.round(nv * { 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }[v]) : 0, qt = quoteTariff(cl, v, sv, city, kg); const tot = Math.round(((q.price || 0) + insS) * (sc ? 1.011 : 1)), mg = (q.ours || 0) - q.vc - q.ko + insS - insC; return { v, sv, ...q, insS, insC, tot, mg, qt } }).filter(Boolean)
-    $('#kr').innerHTML = `<p>Berat aktual <b>${g('ka')} kg</b>${w.vol ? ` · volume <b>${w.vol} kg</b>` : ''} · ditagih <b>${w.kg} kg</b></p>` + (R.length ? `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Kg</th><th>Tarif publish</th><th>Biaya vendor</th><th>Harga klien</th><th>Titipan</th><th>Cashback dipotong</th><th>Asuransi jual / vendor</th><th>Total ke klien</th><th>Margin bersih</th><th>Cek Ongkir klien</th><th>Dasar</th></tr>${R.map((r) => `<tr><td><b>${e(r.v)}</b></td><td>${e(r.sv)}</td><td>${r.kg}</td><td>${r.pub ? rp(r.pub) : '–'}</td><td>${rp(r.vc)}</td><td><b>${r.price ? rp(r.price) : '–'}</b></td><td>${r.titipan ? rp(r.titipan) : '–'}</td><td>${r.ko ? '−' + rp(r.ko) : '–'}</td><td>${r.insS ? rp(r.insS) + ' / ' + rp(r.insC) : '–'}</td><td><b>${r.price ? rp(r.tot) : '–'}</b></td><td style="color:var(--${r.mg >= 0 ? 'ok' : 'er'})">${r.price ? rp(r.mg) + (r.ours ? ` (${((r.mg / r.ours) * 100).toFixed(1).replace('.', ',')}%)` : '') : '–'}</td><td>${r.qt ? rp(r.qt.price) : r.v === 'ID Express' ? '<small>riwayat</small>' : '<small>belum ada</small>'}</td><td style="white-space:normal;min-width:220px;color:var(--mu)"><small>${e(r.how || '')}; ${e(r.vhow)}</small></td></tr>`).join('')}</table></div><small style="color:var(--mu)">Margin bersih = harga kita (tanpa titipan) − biaya vendor − cashback dipotong + selisih asuransi. Biaya forward Lion ke daerah terpencil belum termasuk. ID Express dihitung dari resi terakhir ke tujuan yang sama.</small>` : '<p class="mu">Tidak ada tarif untuk tujuan ini.</p>')
+  let lastA = null
+  const run = async (a) => {
+    lastA = a
+    const cl = $('#kc').value, sc = $('#ksc').checked, nv = Number(a.nv) || 0
+    if (!a.dk || !(Number(a.kg) > 0)) return ($('#kr').innerHTML = '<p class="mu">Isi kota tujuan, kecamatan, dan berat.</p>')
+    $('#kr').innerHTML = '<p class="mu">Menghitung…</p>'
+    const { w, P, out } = await areaRowsFor(cl, a), IV = { 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }
+    const rows = P.rows.map((r) => { const q = quoteRow(cl, r), insS = out.find((o) => o.vendor === r.vendor && o.svc === r.svc)?.ins || 0, insC = nv > 0 ? Math.round(nv * IV[r.vendor]) : 0, cv = out.find((o) => o.vendor === r.vendor && o.svc === r.svc)?.price; return { ...r, ...q, insS, insC, cv, tot: Math.round(((q.price || 0) + insS) * (sc ? 1.011 : 1)), mg: (q.ours || 0) - q.vc - q.ko + insS - insC } })
+    for (const sv of ['Reguler', 'iDtruck']) { const q = quote(cl, 'ID Express', sv, a.dk, w.kg); if (q) rows.push({ vendor: 'ID Express', svc: sv, label: sv, kg: q.kg, pub: q.pub, fwd: 0, sla: '', slaParts: '', notes: [], ...q, insS: nv > 0 ? Math.round(nv * (/jannah/i.test(cn(cl)) ? 0.002 : 0.003)) : 0, insC: nv > 0 ? Math.round(nv * 0.002) : 0, cv: null }) }
+    rows.forEach((r) => { if (r.vendor === 'ID Express') { r.tot = Math.round(((r.price || 0) + r.insS) * (sc ? 1.011 : 1)); r.mg = (r.ours || 0) - r.vc - r.ko + r.insS - r.insC } })
+    $('#kr').innerHTML = `<p>Berat aktual <b>${a.kg} kg</b>${w.vol ? ` · volume <b>${w.vol} kg</b>` : ''} · ditagih <b>${w.kg} kg</b>${P.lion.da ? ` · tujuan Lion <b>${e((P.lion.da.kel ? P.lion.da.kel + ', ' : '') + P.lion.da.kec + ', ' + P.lion.da.kota)}</b> (${e(P.lion.da.ket)})` : ''}${P.lion.oa ? ` · asal Lion <b>${e(P.lion.oa.kec + ', ' + P.lion.oa.kota)}</b>` : ''}</p>${P.errs.length ? `<p class="mu">${e(P.errs.join(' · '))}</p>` : ''}` +
+      (rows.length ? `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Kg</th><th>Tarif publish</th><th>Forward</th><th>Biaya vendor</th><th>Harga klien</th><th>Titipan</th><th>Cashback dipotong</th><th>Asuransi jual / vendor</th><th>Total ke klien</th><th>Margin bersih</th><th>Cek Ongkir klien</th><th>SLA</th><th>Dasar</th></tr>${rows.map((r) => `<tr><td><b>${e(r.vendor)}</b></td><td>${e(r.label || r.svc)}</td><td>${r.kg}</td><td>${r.pub ? rp(r.pub) : '–'}</td><td>${r.fwd ? rp(r.fwd) : '–'}</td><td>${rp(r.vc)}</td><td><b>${r.price ? rp(r.price) : '–'}</b></td><td>${r.titipan ? rp(r.titipan) : '–'}</td><td>${r.ko ? '−' + rp(r.ko) : '–'}</td><td>${r.insS ? rp(r.insS) + ' / ' + rp(r.insC) : '–'}</td><td><b>${r.price ? rp(r.tot) : '–'}</b></td><td style="color:var(--${r.mg >= 0 ? 'ok' : 'er'})">${r.price ? rp(r.mg) + (r.ours ? ` (${((r.mg / r.ours) * 100).toFixed(1).replace('.', ',')}%)` : '') : '–'}</td><td>${r.cv ? rp(r.cv) : r.vendor === 'ID Express' ? '<small>riwayat</small>' : '<small>belum ada faktor</small>'}</td><td>${e(r.sla || '–')}${r.slaParts ? `<br><small style="color:var(--mu)">${e(r.slaParts)}</small>` : ''}</td><td style="white-space:normal;min-width:240px;color:var(--mu)"><small>${e([...(r.notes || []), r.how, r.vhow].filter(Boolean).join('; '))}</small></td></tr>`).join('')}</table></div><small style="color:var(--mu)">Margin bersih = harga kita (tanpa titipan) − biaya vendor − cashback dipotong + selisih asuransi. Biaya vendor = tarif × rasio PKS + forward penuh.</small>` : '<p class="mu">Tidak ada tarif untuk rute ini.</p>') + termsHtml(['Lion Parcel', 'Sicepat', 'ID Express'])
   }
-  ;['kc', 'kx', 'ka', 'kp', 'kw', 'kt', 'kn', 'ksc'].forEach((i) => { $('#' + i).oninput = f; $('#' + i).onchange = f })
-  f()
-  $('#kqf').onclick = async () => { $('#kqf').disabled = true; $('#kqm').textContent = 'Menghitung…'; await new Promise((r) => setTimeout(r, 30)); const r = await rebuildQuoteFactors(); $('#kqf').disabled = false; $('#kqm').textContent = r.error ? (/client_quote_factor/.test(r.error.message) ? 'Jalankan SQL 0021 dulu.' : r.error.message) : `${r.n} faktor tersimpan.`; if (!r.error) f() }
+  const go_ = bindArea(run)
+  $('#kc').onchange = () => lastA && run(lastA); $('#ksc').onchange = () => lastA && run(lastA)
+  go_()
+  $('#kqf').onclick = async () => { $('#kqf').disabled = true; $('#kqm').textContent = 'Menghitung…'; await new Promise((r) => setTimeout(r, 30)); const r = await rebuildQuoteFactors(); $('#kqf').disabled = false; $('#kqm').textContent = r.error ? (/client_quote_factor/.test(r.error.message) ? 'Jalankan SQL 0021 dulu.' : r.error.message) : `${r.n} faktor tersimpan.`; if (!r.error && lastA) run(lastA) }
 }
 
 // ---------- Booking masuk ------------------------------------------------------------------
