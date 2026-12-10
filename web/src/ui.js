@@ -431,7 +431,7 @@ const parseBook = (raw) => {
 }
 const bookEst = (o, cl) => { const r = estBook(cl, o.vendor, o.svc, o.city, o.ck); return r ? { price: r.price + bkIns(cl, o.vendor, o.nvn), how: r.how + (o.nvn ? ' + asuransi' : '') } : null }
 const bookOut = (o, cl) => ({
-  shipper_name: o.ship.slice(0, 300), length_cm: o.pn || null, width_cm: o.ln || null, height_cm: o.tn || null, chargeable_kg: o.ck, vendor: o.vendor || null, goods_value: o.nvn || null,
+  shipper_name: o.ship.slice(0, 300), district: (o.kec || '').replace(/^kec(amatan)?\.?\s*/i, '').slice(0, 100) || null, zip_code: (o.zip || '').slice(0, 10) || null, length_cm: o.pn || null, width_cm: o.ln || null, height_cm: o.tn || null, chargeable_kg: o.ck, vendor: o.vendor || null, goods_value: o.nvn || null,
   est_price: bookEst(o, cl)?.price ?? null, est_note: bookEst(o, cl)?.how ?? null,
   client_id: cl, receiver_name: o.name.slice(0, 300),
   address: [o.addr, o.kec && 'Kec. ' + o.kec.replace(/^kec(amatan)?\.?\s*/i, ''), o.zip].filter(Boolean).join(', ').slice(0, 300),

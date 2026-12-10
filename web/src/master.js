@@ -2,6 +2,7 @@
 // Laporan Vendor, Master Klien, Kalkulator Internal, Booking masuk, Audit log,
 // penerbitan invoice dan verifikasi pembayaran. Disalin dari dashboard HTML asli.
 import { readSheet } from 'read-excel-file/universal-single-thread'
+import IDXA from './idx-areas.json'
 import writeExcelFile from 'write-excel-file/browser'
 import LION_T from './rates-lion-cgk.json'
 import SC_T from './rates-sicepat-cgk.json'
@@ -1023,7 +1024,41 @@ I.kl = () => {
 }
 
 // ---------- Booking masuk ------------------------------------------------------------------
-V.bk = () => `<div class="note">Booking yang diunggah klien dari menu Upload Booking. Isi nomor resi lalu tandai Diproses.</div><div class="c"><div class="tools"><select id="bf"><option>Menunggu</option><option>Diproses</option><option>Dibatalkan</option><option value="">Semua</option></select><select id="bfv"><option value="">Semua vendor</option>${['Lion Parcel', 'ID Express', 'Sicepat'].map((v) => `<option>${v}</option>`).join('')}<option value="-">Vendor belum diisi</option></select><label class="mu">Dari <input type="date" id="bd1"></label><label class="mu">Sampai <input type="date" id="bd2"></label><button class="btn s" id="bex">⬇ Ekspor Excel (internal)</button><button class="btn" id="bvx" title="Tanpa harga, estimasi, atau data klien internal">⬇ Excel untuk vendor</button></div><p style="color:var(--mu);margin:6px 0 0">Excel untuk vendor hanya berisi data pengiriman (pengirim, penerima, alamat, berat, dimensi, layanan, isi, nilai barang), tanpa harga dan estimasi. Satu sheet per vendor.</p><div class="tw"><table id="btb"></table></div></div>`
+V.bk = () => `<div class="note">Booking yang diunggah klien dari menu Upload Booking. Isi nomor resi lalu tandai Diproses.</div><div class="c"><div class="tools"><select id="bf"><option>Menunggu</option><option>Diproses</option><option>Dibatalkan</option><option value="">Semua</option></select><select id="bfv"><option value="">Semua vendor</option>${['Lion Parcel', 'ID Express', 'Sicepat'].map((v) => `<option>${v}</option>`).join('')}<option value="-">Vendor belum diisi</option></select><label class="mu">Dari <input type="date" id="bd1"></label><label class="mu">Sampai <input type="date" id="bd2"></label><button class="btn s" id="bex">⬇ Ekspor Excel (internal)</button><button class="btn" id="bvx" title="Tanpa harga, estimasi, atau data klien internal">⬇ Excel untuk vendor</button><button class="btn" id="bix" title="Format template upload massal ID Express (sheet Order)">⬇ Upload ID Express</button></div>
+<details class="c" style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Data asal (pickup) untuk file Upload ID Express</summary><p style="color:var(--mu)">Dipakai di kolom Sender Phone, Sender Address, dan Origin Province/City/Area. Nama pengirim diambil dari kolom Nama Pengirim tiap booking. Province/City/Area harus persis sesuai daftar ID Express.</p><div class="tools"><input id="io-ph" placeholder="Sender Phone" value="${e(M.settings.idx_sender_phone || '')}"><input id="io-ad" placeholder="Sender Address" style="min-width:320px" value="${e(M.settings.idx_sender_address || '')}"><input id="io-pv" list="io-pvl" placeholder="Origin Province" value="${e(M.settings.idx_origin_province || 'DKI JAKARTA')}"><input id="io-ct" list="io-ctl" placeholder="Origin City" value="${e(M.settings.idx_origin_city || 'JAKARTA BARAT')}"><input id="io-ar" list="io-arl" placeholder="Origin Area" value="${e(M.settings.idx_origin_area || 'GROGOL PETAMBURAN')}"><button class="btn s" id="io-sv">Simpan</button></div><datalist id="io-pvl">${Object.keys(IDXA).map((p) => `<option value="${e(p)}">`).join('')}</datalist><datalist id="io-ctl"></datalist><datalist id="io-arl"></datalist><p class="err" id="io-err"></p></details><p style="color:var(--mu);margin:6px 0 0">Excel untuk vendor hanya berisi data pengiriman (pengirim, penerima, alamat, berat, dimensi, layanan, isi, nilai barang), tanpa harga dan estimasi. Satu sheet per vendor.</p><div class="tw"><table id="btb"></table></div></div>`
+// ---- Format upload massal ID Express (template "Order" dari user 2026-12-10) ----
+const AN = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+let IDXC = null
+const idxCities = () => IDXC || (IDXC = Object.entries(IDXA).flatMap(([p, cs]) => Object.entries(cs).map(([c, ds]) => ({ p, c, cn: AN(c), ds: new Map(ds.map((d) => [AN(d), d])) }))))
+// Cocokkan kota + kecamatan booking ke Province/City/Area ID Express.
+export const idxArea = (city, district, address) => {
+  const n = AN(city), kab = /^(KAB|KABUPATEN) /.test(n), base = n.replace(/^(KABUPATEN|KAB|KOTA ADMINISTRASI|KOTA ADM|KOTA) /, '')
+  const C = idxCities()
+  let cand = C.filter((x) => (n.startsWith('KOTA ') ? x.cn === 'KOTA ' + base || x.cn === base : kab ? x.cn === base : x.cn === base || x.cn === 'KOTA ' + base))
+  if (!cand.length) cand = C.filter((x) => x.cn.startsWith(base + ' ') || x.cn === 'KOTA ' + base)
+  const kec = AN(district || (String(address || '').match(/kec(?:amatan)?\.?\s+([^,]+)/i) || [])[1] || '').replace(/^(KECAMATAN|KEC) /, '')
+  if (kec) for (const x of cand) if (x.ds.has(kec)) return { p: x.p, c: x.c, d: x.ds.get(kec), ok: true }
+  if (kec) for (const x of C) if (x.ds.has(kec) && (!cand.length || cand.some((y) => y.p === x.p))) return { p: x.p, c: x.c, d: x.ds.get(kec), ok: false, note: `kota disesuaikan dari kecamatan menjadi ${x.c}, mohon dicek` }
+  if (cand.length === 1) return { p: cand[0].p, c: cand[0].c, d: '', ok: false, note: kec ? `kecamatan "${district || kec}" tidak ada di daftar ID Express` : 'kecamatan kosong' }
+  return { p: cand[0]?.p || '', c: '', d: '', ok: false, note: cand.length ? `kota ambigu (${cand.map((x) => x.c).join(' / ')}), isi kecamatan` : `kota "${city}" tidak ada di daftar ID Express` }
+}
+const IDXH = ['No', 'Sender Name', 'Sender Phone', 'Sender Address', 'Origin Province', 'Origin City', 'Origin Area', 'Recipient Name', 'Recipient Phone', 'Destination Province', 'Destination City', 'Destination Area', 'Recipient Address Detail', 'Item Name', 'Item Value', 'Insurance', 'Weight(kg)', 'COD', 'Zip Code', 'Length', 'Width', 'Height', 'Total Quantity', 'Remark']
+async function idxExport(L) {
+  const st = M.settings, str = (v) => ({ value: String(v ?? ''), type: String }), n = (x) => (x == null || x === '' ? null : Number(x))
+  const cek = [['Ref', 'Penerima', 'Kota di booking', 'Kecamatan di booking', 'Masalah']]
+  const rows = L.map((b, i) => {
+    const a = idxArea(b.city, b.district, b.address), ref = 'BK-' + String(b.id).slice(0, 8).toUpperCase()
+    if (!a.ok) cek.push([ref, b.receiver_name, b.city, b.district || '', a.note || ''])
+    const zip = b.zip_code || (String(b.address || '').match(/\b(\d{5})\b(?!.*\b\d{5}\b)/) || [])[1] || ''
+    return [i + 1, b.shipper_name || st.company_name || '', str(st.idx_sender_phone), st.idx_sender_address || '', st.idx_origin_province || '', st.idx_origin_city || '', st.idx_origin_area || '', b.receiver_name, str(b.phone), a.p, a.c, a.d, b.address, b.contents || 'Paket', n(b.goods_value) || 0, b.goods_value > 0 ? 'yes' : 'no', n(b.weight_kg), 'no', str(zip), n(b.length_cm), n(b.width_cm), n(b.height_cm), 1, ref]
+  })
+  const sheets = [{ sheet: 'Order', data: [IDXH.map((h) => ({ value: h, fontWeight: 'bold' })), ...rows], columns: IDXH.map((h, i) => ({ width: i ? 24 : 5 })) }]
+  if (cek.length > 1) sheets.push({ sheet: 'Perlu dicek', data: cek, columns: [{ width: 14 }, { width: 24 }, { width: 24 }, { width: 24 }, { width: 60 }] })
+  const nm = `upload-idexpress-${today()}.xlsx`
+  await writeExcelFile(sheets).toFile(nm)
+  logEv('export.booking_idx', nm, { baris: L.length, perlu_dicek: cek.length - 1 })
+  tst(cek.length > 1 ? `${cek.length - 1} baris perlu dicek (lihat sheet "Perlu dicek"; hapus sheet itu sebelum upload)` : 'File ID Express siap diunggah')
+}
 // Estimasi booking: yang tersimpan saat klien unggah, kalau kosong dihitung ulang dari aturan akun.
 const bkEst = (b) => {
   if (b.est_price) return { price: Number(b.est_price), how: b.est_note || 'estimasi saat unggah' }
@@ -1035,6 +1070,16 @@ I.bk = () => {
   const draw = () => {
     $('#btb').innerHTML = '<tr><th>Tanggal</th><th>Klien</th><th>Pengirim</th><th>Penerima</th><th>Alamat</th><th>Kota</th><th>Telepon</th><th>Berat aktual</th><th>Dimensi (cm)</th><th>Berat ditagih</th><th>Vendor</th><th>Layanan</th><th>Isi</th><th>Nilai barang</th><th>Estimasi ongkir</th><th>Resi</th><th></th></tr>' +
       (list().map((b) => { const es = bkEst(b); return `<tr><td>${fd(b.created_at)}</td><td>${e(cn(b.client_id))}</td><td>${e(b.shipper_name || '–')}</td><td>${e(b.receiver_name)}</td><td style="white-space:normal">${e(b.address)}</td><td>${e(b.city)}</td><td>${e(b.phone)}</td><td>${e(b.weight_kg)} kg</td><td>${b.length_cm ? `${b.length_cm}×${b.width_cm}×${b.height_cm}` : '–'}</td><td>${b.chargeable_kg ? b.chargeable_kg + ' kg' : '–'}</td><td>${e(b.vendor || '–')}</td><td>${e(b.service || '')}</td><td style="white-space:normal">${e(b.contents || '')}</td><td>${b.goods_value ? rp(b.goods_value) : '–'}</td><td>${es ? `<b>${rp(es.price)}</b><br><small style="color:var(--mu)">${e(es.how)}</small>` : '–'}</td><td>${b.status === 'Menunggu' ? `<input data-bawb="${e(b.id)}" placeholder="No resi" style="width:150px">` : e(b.awb || '–')}</td><td>${b.status === 'Menunggu' ? `<button class="btn s" data-proc="${e(b.id)}">Diproses</button> <button class="btn s" data-cancel="${e(b.id)}">Batalkan</button>` : `<span class="b ${b.status === 'Diproses' ? 'ok' : 'er'}">${e(b.status)}</span>`}</td></tr>` }).join('') || '<tr><td colspan="17" style="color:var(--mu)">Tidak ada booking.</td></tr>')
+  }
+  $('#bix').onclick = () => { const L = list().filter((b) => b.vendor === 'ID Express' || (!b.vendor && $('#bfv').value === 'ID Express')); if (!L.length) return tst('Tidak ada booking ID Express sesuai filter'); if (!M.settings.idx_sender_phone || !M.settings.idx_origin_area) tst('Isi dulu Data asal (pickup) di bawah, lalu simpan'); idxExport(L) }
+  const ioUpd = () => { const pv = IDXA[$('#io-pv').value] || {}; $('#io-ctl').innerHTML = Object.keys(pv).map((c) => `<option value="${e(c)}">`).join(''); $('#io-arl').innerHTML = (pv[$('#io-ct').value] || []).map((d) => `<option value="${e(d)}">`).join('') }
+  $('#io-pv').oninput = ioUpd; $('#io-ct').oninput = ioUpd; ioUpd()
+  $('#io-sv').onclick = async () => {
+    const v = { idx_sender_phone: $('#io-ph').value.trim(), idx_sender_address: $('#io-ad').value.trim(), idx_origin_province: $('#io-pv').value.trim(), idx_origin_city: $('#io-ct').value.trim(), idx_origin_area: $('#io-ar').value.trim() }
+    if (!(IDXA[v.idx_origin_province]?.[v.idx_origin_city] || []).includes(v.idx_origin_area)) return ($('#io-err').textContent = 'Province / City / Area tidak cocok dengan daftar ID Express. Pilih dari saran yang muncul.')
+    const { error } = await S.sb.from('app_settings').upsert(Object.entries(v).map(([key, value]) => ({ key, value })))
+    if (error) return ($('#io-err').textContent = error.message)
+    Object.assign(M.settings, v); $('#io-err').textContent = ''; tst('Data asal tersimpan')
   }
   $('#bf').onchange = draw; $('#bfv').onchange = draw; $('#bd1').onchange = draw; $('#bd2').onchange = draw
   // Excel untuk dibagikan ke vendor (belum ada API): tanpa harga/estimasi/kode klien.
