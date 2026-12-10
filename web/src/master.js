@@ -353,6 +353,8 @@ function matchClient0(name) {
   const up = String(name ?? '').trim().toUpperCase()
   if (!up) return null
   if (M.aliases[up]) return { id: M.aliases[up], how: 'alias' }
+  const cc = S.CL.find((c) => c.id.toUpperCase() === up || String(c.nama).toUpperCase() === up || String(c.nama).toUpperCase().replace(/^(PT|CV)\.?\s+/, '') === up)
+  if (cc) return { id: cc.id, how: 'alias' }
   const base = up.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()
   if (M.aliases[base]) return { id: M.aliases[base], how: 'mirip' }
   const n = nrm(base), words = new Set(base.split(/[^A-Z0-9]+/).filter(Boolean))
@@ -597,12 +599,15 @@ const idxStatus = (s, r) => {
 }
 const n0 = (v) => Math.round(Number(String(v ?? '').replace(/[^0-9.-]/g, '')) || 0)
 // Ubah baris file vendor ke bentuk standar.
+// Kolom penanda klien yang boleh ditambahkan tim sendiri di file vendor (mis. kolom "Inisial" berisi "Jannah Firdaus").
+const TAGCOL = ['inisial', 'klien', 'nama klien', 'pengirim', 'nama pengirim', 'shipper', 'kode klien']
+const tagCol = (r) => { for (const k of TAGCOL) { const v = String(r[k] ?? '').trim(); if (v) return v } return null }
 const ROWS = {
   'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], svc: String(r['product'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['forward rate']), pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), last, map: LION[last] } },
-  'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: null, svc: String(r['nama produk'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, last, map: LION[last] } },
+  'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: tagCol(r), svc: String(r['nama produk'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, last, map: LION[last] } },
   // ID Express (rumus dashboard asli): biaya vendor = Biaya Pengiriman Standar setelah diskon PKS (iDtruck 15%, Reguler 30%)
   // + asuransi + biaya penanganan/lainnya. Asuransi ID Express ikut di harga dan biaya vendor (titipan murni), bukan baris asuransi terpisah.
-  'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: null, ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + oth, insf: ins, pkf: 0, nv, last, map: idxStatus(last, r) } },
+  'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: tagCol(r), ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + oth, insf: ins, pkf: 0, nv, last, map: idxStatus(last, r) } },
 }
 const NEED = {
   'Lion Parcel': ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status', 'shipper name'],
