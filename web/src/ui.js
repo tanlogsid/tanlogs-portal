@@ -6,7 +6,7 @@
 import writeExcelFile from 'write-excel-file/browser'
 import { readSheet } from 'read-excel-file/universal-single-thread'
 import { vendorTariff, tariffDests, LION_SVC } from './tariff.js'
-import { publishQuotes, kotaList, kecList, kelList, TERMS } from './rates.js'
+import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg } from './rates.js'
 
 export const $ = (s) => document.querySelector(s)
 export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
@@ -383,7 +383,7 @@ const kgUp = (w) => Math.max(1, Math.ceil((Number(w) || 0) - 1e-9))
 const dnorm = (v) => String(v ?? '').toLowerCase().replace(/kota administrasi|kabupaten|kab\.?|kota/g, ' ').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim()
 const snorm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z]/g, '')
 // Berat ditagih = maks(berat aktual, P×L×T/6000), dibulatkan ke atas per kg.
-export const bkKg = (kg, p, l, t) => { const vol = p > 0 && l > 0 && t > 0 ? (p * l * t) / 6000 : 0; return { vol: Math.round(vol * 100) / 100, kg: kgUp(Math.max(Number(kg) || 0, vol)) } }
+export const bkKg = (kg, p, l, t) => { const vol = p > 0 && l > 0 && t > 0 ? (p * l * t) / 6000 : 0, raw = Math.max(Number(kg) || 0, vol); return { vol: Math.round(vol * 100) / 100, kg: kgUp(raw), idx: idxKg(raw), raw } }
 // Estimasi ongkir per akun: harga/kg dari kiriman terakhir akun ini ke tujuan + layanan yang sama (harga yang memang ditagihkan ke akun ini).
 // Admin memakai X.estBook dulu (tarif publish resmi untuk klien publish rate).
 export const estBook = (cl, vendor, svc, city, kg) => {
@@ -480,15 +480,15 @@ export const bindArea = (run) => {
   document.querySelectorAll('[id^="af-"]').forEach((x) => x.tagName === 'INPUT' && (x.onkeydown = (ev) => ev.key === 'Enter' && go_()))
   return go_
 }
-export const termsHtml = (vendors) => `<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Syarat & ketentuan</summary>${[['Umum', TERMS.umum], ...vendors.filter((v) => TERMS[v]).map((v) => [v, TERMS[v]])].map(([t, l]) => `<p style="margin:8px 0 2px"><b>${e(t)}</b></p><ol style="margin:0 0 0 18px;padding:0">${l.map((x) => `<li style="margin:2px 0">${e(x)}</li>`).join('')}</ol>`).join('')}</details>`
+export const termsHtml = (vendors) => `<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Syarat & ketentuan</summary>${[['Umum', TERMS.umum], ...vendors.filter((v) => TERMS[v]).map((v) => [v, TERMS[v]])].map(([t, l]) => `<p style="margin:8px 0 2px"><b>${e(t)}</b></p><ol style="margin:0 0 0 18px;padding:0">${l.map((x) => typeof x === 'string' ? `<li style="margin:2px 0">${e(x)}</li>` : `<li style="margin:2px 0"><details><summary style="cursor:pointer">${e(x.t)}</summary><ul style="margin:2px 0 4px 16px;padding:0">${x.l.map((y) => `<li style="margin:2px 0">${e(y)}</li>`).join('')}</ul></details></li>`).join('')}</ol>`).join('')}</details>`
 // Hasil untuk klien: tarif publish per area × faktor harga akun; ID Express dari riwayat akun.
 export async function areaRowsFor(cl, a) {
   const w = bkKg(Number(a.kg) || 0, Number(a.p) || 0, Number(a.l) || 0, Number(a.t) || 0), nv = Number(a.nv) || 0
-  const P = await publishQuotes({ kota: a.ok, kec: a.okc }, { kota: a.dk, kec: a.dkc, kel: a.dkl }, w.kg)
+  const P = await publishQuotes({ kota: a.ok, kec: a.okc }, { kota: a.dk, kec: a.dkc, kel: a.dkl }, w.raw)
   const out = []
   for (const r of P.rows) { const f = S.QF.find((q) => q.client_id === cl && q.vendor === r.vendor && q.service === svcKey(r.vendor, r.svc)); out.push({ ...r, price: f ? Math.round((r.pub * Number(f.factor)) / 100) * 100 : null, ins: bkIns(cl, r.vendor, nv) }) }
   const seen = new Set(out.map((o) => o.vendor + '|' + svcKey(o.vendor, o.svc)))
-  for (const d of S.ALL) { if (d.cl !== cl || dnorm(d.dst) !== dnorm(a.dk)) continue; const k = d.vendor + '|' + svcKey(d.vendor, d.svc); if (seen.has(k)) continue; seen.add(k); const r = estBook(cl, d.vendor, d.svc, a.dk, w.kg); if (r) out.push({ vendor: d.vendor, svc: d.svc, label: d.svc, kg: w.kg, pub: null, price: r.price, ins: bkIns(cl, d.vendor, nv), sla: '', slaParts: '', notes: [r.how], hist: true }) }
+  for (const d of S.ALL) { if (d.cl !== cl || dnorm(d.dst) !== dnorm(a.dk)) continue; const k = d.vendor + '|' + svcKey(d.vendor, d.svc); if (seen.has(k)) continue; seen.add(k); const kk = d.vendor === 'ID Express' ? w.idx : w.kg, r = estBook(cl, d.vendor, d.svc, a.dk, kk); if (r) out.push({ vendor: d.vendor, svc: d.svc, label: d.svc, kg: kk, pub: null, price: r.price, ins: bkIns(cl, d.vendor, nv), sla: '', slaParts: '', notes: [r.how], hist: true, ...(d.vendor === 'ID Express' ? { terms: ['Perkiraan dari kiriman Anda sebelumnya ke kota ini', 'Berat dibulatkan dengan toleransi 0,30 kg (0–1,30 kg = 1 kg)'] } : {}) }) }
   return { w, P, out }
 }
 V.ok = () => `<div class="note">Cek perkiraan ongkos kirim sesuai harga akun Anda, dari kecamatan asal pickup ke kecamatan/kelurahan tujuan, lengkap dengan estimasi SLA dan syarat & ketentuan.</div><div class="c">${areaForm()}${bookClient() ? '' : '<div class="note">Pilih satu klien di pojok kanan atas dulu.</div>'}<div id="ok-r" style="margin-top:12px"></div></div>`
@@ -498,7 +498,7 @@ I.ok = () => {
     if (!a.dk || !(Number(a.kg) > 0)) return ($('#ok-r').innerHTML = '<p class="mu">Isi kota tujuan, kecamatan, dan berat.</p>')
     $('#ok-r').innerHTML = '<p class="mu">Menghitung…</p>'
     const { w, P, out } = await areaRowsFor(cl, a), L = out.filter((o) => o.price).sort((x, y) => x.price + x.ins - (y.price + y.ins)), nv = Number(a.nv) || 0
-    $('#ok-r').innerHTML = `<p>Berat aktual <b>${String(a.kg).replace('.', ',')} kg</b>${w.vol ? ` · volume <b>${String(w.vol).replace('.', ',')} kg</b>` : ''} · ditagih <b>${w.kg} kg</b>${P.lion.da ? ` · tujuan <b>${e((P.lion.da.kel ? P.lion.da.kel + ', ' : '') + P.lion.da.kec + ', ' + P.lion.da.kota)}</b>` : ''}</p>${P.errs.length ? `<p class="mu">${e(P.errs.join(' · '))}</p>` : ''}` +
+    $('#ok-r').innerHTML = `<p>Berat aktual <b>${String(a.kg).replace('.', ',')} kg</b>${w.vol ? ` · volume <b>${String(w.vol).replace('.', ',')} kg</b>` : ''} · dasar <b>${String(w.raw).replace('.', ',')} kg</b> (dibulatkan per layanan, lihat kolom berat)${P.lion.da ? ` · tujuan <b>${e((P.lion.da.kel ? P.lion.da.kel + ', ' : '') + P.lion.da.kec + ', ' + P.lion.da.kota)}</b>` : ''}</p>${P.errs.length ? `<p class="mu">${e(P.errs.join(' · '))}</p>` : ''}` +
       (L.length ? `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Berat ditagih</th><th>Ongkir</th>${nv ? '<th>Asuransi</th>' : ''}<th>Total</th><th>Estimasi SLA</th><th>Ketentuan layanan</th></tr>${L.map((o, i) => `<tr><td><b>${e(o.vendor)}</b>${i === 0 ? ' <span class="b ok">Termurah</span>' : ''}</td><td>${e(o.label)}</td><td>${o.kg} kg</td><td>${rp(o.price)}</td>${nv ? `<td>${rp(o.ins)}</td>` : ''}<td><b>${rp(o.price + o.ins)}</b></td><td>${e(o.sla || '–')}${o.slaParts ? `<br><small style="color:var(--mu)">${e(o.slaParts)}</small>` : ''}</td><td style="white-space:normal;min-width:220px"><small>${e((o.terms || (o.hist ? ['Perkiraan dari kiriman Anda sebelumnya ke kota ini'] : [])).join('; ') || '–')}</small></td></tr>`).join('')}</table></div>` : '<p class="mu">Belum ada tarif untuk rute ini di akun Anda. Silakan hubungi tim TANLOGS atau kirim booking, tim kami akan menghitungkan.</p>') + termsHtml(['Lion Parcel', 'Sicepat', 'ID Express'])
     logEv('view.cek_ongkir', `${a.ok}/${a.okc} > ${a.dk}/${a.dkc}`, { kg: w.kg })
   }

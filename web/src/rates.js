@@ -6,9 +6,11 @@ const getJ = (u) => (C[u] ||= fetch('/rates/' + u).then((r) => (r.ok ? r.json() 
 const U = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
 const base = (v) => U(v).replace(/^(KOTA ADMINISTRASI|KOTA ADM|KABUPATEN|KAB|KOTA) /, '')
 export const kgUp = (w) => Math.max(1, Math.ceil((Number(w) || 0) - 1e-9))
+// Toleransi 0,30 kg (S&K Lion & ID Express): 0–1,30 = 1 kg, 1,31–2,30 = 2 kg, dst.
+export const tolKg = (w) => { const x = Number(w) || 0; return x <= 1.3 ? 1 : Math.ceil(Math.round((x - 0.3) * 100) / 100 - 1e-9) }
 const rp = (n) => 'Rp' + Math.round(Number(n) || 0).toLocaleString('id-ID')
 const lidx = () => getJ('lion/idx.json')
-export const LPROD = { REGPACK: 'Regpack (reguler)', JAGOPACK: 'Jagopack (ekonomis)', BOSSPACK: 'Bosspack (cepat)', MINIPACK: 'Minipack', BIGPACK: 'Bigpack (kargo)', BIGPACKFAST: 'Bigpack Fast' }
+export const LPROD = { VIPPACK: 'Vippack (sameday/udara)', REGPACK: 'Regpack (reguler)', JAGOPACK: 'Jagopack (ekonomis)', BOSSPACK: 'Bosspack (cepat)', MINIPACK: 'Minipack', BIGPACK: 'Bigpack (kargo)', BIGPACKFAST: 'Bigpack Fast' }
 export async function kotaList() { const i = await lidx(); return i ? Object.keys(i.k) : [] }
 // Semua kecamatan/kelurahan di kota (bisa lebih dari satu kode kota Lion, mis. Bandung kota & kabupaten).
 async function areaRows(kota) {
@@ -41,17 +43,23 @@ async function lionQuotes(o, d, kg) {
   if (!oa || !da) return { rows: [], err: !oa ? 'Asal tidak ditemukan di data Lion' : 'Tujuan tidak ditemukan di data Lion' }
   const oc = await getJ(`lion/o/${oa.c3}.json`); if (!oc) return { rows: [] }
   const i = await lidx(), rows = []
+  const errs = []
   i.p.forEach((p, bit) => {
     const e = oc[p]?.[da.c3]; if (!e || !(da.mask & (1 << bit))) return
-    const k = kgUp(kg), bp = bandPrice(e.slice(1), k), fwdKg = (oa.fo || 0) + (da.fd || 0), fwd = fwdKg * k
+    const big = /^BIGPACK/.test(p), tk = tolKg(kg)
+    if (big && tk > 100) return errs.push(`${LPROD[p] || p}: maksimal 100 kg per STT, pecah jadi beberapa STT`)
+    if (p === 'VIPPACK' && tk > 10) return errs.push('Vippack: maksimal 10 kg')
+    // Minipack: paket di bawah 300 gram tidak dihitung 1 kg penuh; Bigpack minimal 10 kg.
+    const k = p === 'MINIPACK' && kg > 0 && kg < 0.3 ? Math.round(kg * 100) / 100 : big ? Math.max(10, tk) : tk, bp = bandPrice(e.slice(1), k), fwdKg = (oa.fo || 0) + (da.fd || 0), fwd = fwdKg * k
     const s0 = sla(e[0]), so = sla(oa.so), sd = sla(da.sd), tot = [s0[0] + so[0] + sd[0], s0[1] + so[1] + sd[1]]
     const notes = [`Tarif ${bp.note}`]
     if (fwd) notes.push(`forward ${rp(fwdKg)}/kg (${da.fd ? 'tujuan ' + da.ket : ''}${oa.fo ? (da.fd ? ', ' : '') + 'asal pickup' : ''})`)
     const bands = e.slice(1), terms = [bands.length > 1 || /-/.test(bands[0][0]) ? `Berat ${bands[0][0].replace('-', '–')} kg dihitung flat, selanjutnya per kg` : 'Dihitung per kg']
+    terms.push(big ? 'Kargo minimal 10 kg, maksimal 100 kg per STT' : p === 'MINIPACK' ? 'Untuk paket di bawah 300 gram' : 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)')
     if (fwd) terms.push(`Termasuk biaya forward${da.fd ? ' ke area ' + da.ket : ''}${oa.fo ? ' dan dari area pickup' : ''}`)
     rows.push({ terms, vendor: 'Lion Parcel', svc: p, label: LPROD[p] || p, kg: k, base: Math.round(bp.price), fwd, pub: Math.round(bp.price + fwd), sla: slaTxt(tot), slaParts: `kota–kota ${slaTxt(s0) || '–'}${sd[1] ? ', forward tujuan ' + slaTxt(sd) : ''}${so[1] ? ', forward asal ' + slaTxt(so) : ''}`, notes, area: `${da.kel ? da.kel + ', ' : ''}${da.kec}, ${da.kota}` })
   })
-  return { rows, oa, da }
+  return { rows, oa, da, err: errs.join(' · ') || undefined }
 }
 async function scQuotes(o, d, kg) {
   const ori = await getJ('sc/idx.json'); if (!ori) return { rows: [] }
@@ -76,10 +84,72 @@ export async function publishQuotes(o, d, kg) {
   const [L, Sc] = await Promise.all([lionQuotes(o, d, kg), scQuotes(o, d, kg)])
   return { rows: [...L.rows, ...Sc.rows], errs: [L.err, Sc.err].filter(Boolean), lion: L }
 }
+// Pembulatan berat ID Express (S&K resmi): toleransi 0,30 kg, 0–1,30 = 1 kg, 1,31–2,30 = 2 kg, dst.
+export const idxKg = (w) => tolKg(w)
 // Syarat & ketentuan yang ditampilkan di Cek Ongkir / Kalkulator.
 export const TERMS = {
   umum: ['Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000), dibulatkan ke atas per kg.', 'Harga di sini adalah perkiraan sesuai harga akun Anda; tagihan final mengikuti berat dan data di resi serta invoice.', 'Asuransi opsional: 0,3% dari nilai barang (ditagih terpisah, tidak dihitung dalam cashback).', 'SLA adalah estimasi hari kerja sejak paket diproses vendor, belum termasuk hari libur, force majeure, dan kendala alamat.', 'Paket wajib dikemas dengan baik; isi dan nilai barang wajib diisi dengan benar.'],
-  'Lion Parcel': ['Total = tarif kota–kota (per kg atau per pita berat) + biaya forward per kg bila asal/tujuan di luar jangkauan kota (keterangan "TERUSAN").', 'Bigpack: pita berat pertama dihitung flat, kg berikutnya per kg.', 'SLA total = SLA kota–kota + SLA forward (asal dan tujuan).'],
+  'Lion Parcel': [
+    'Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000).',
+    'Pembulatan berat (toleransi 0,30 kg): 1,30 kg dibulatkan ke 1 kg, mulai 1,31 kg dibulatkan ke 2 kg, dan seterusnya.',
+    'Total = tarif kota–kota (per kg atau per pita berat) + biaya forward per kg bila asal/tujuan di luar jangkauan kota (keterangan "TERUSAN"). SLA total = SLA kota–kota + SLA forward (asal dan tujuan).',
+    { t: 'Batas per layanan', l: [
+      'MINIPACK: untuk paket di bawah 300 gram agar tidak dihitung 1 kg penuh.',
+      'VIPPACK: pengiriman cepat/sameday antarkota dan antarpulau via udara, maksimal 10 kg.',
+      'REGPACK: pengiriman reguler domestik, estimasi 2–3 hari (tidak termasuk Minggu dan hari libur nasional).',
+      'BIGPACK / BIGPACK FAST: paket kargo minimal 10 kg, maksimal 100 kg per STT. Pita berat pertama dihitung flat, kg berikutnya per kg.',
+      'INTERPACK (internasional): maksimal 30 kg per STT (berat aktual atau volume); untuk Singapura dan Malaysia salah satu sisi maksimal 100 cm.',
+    ] },
+    { t: 'Barang terlarang & Dangerous Goods', l: [
+      'Ditolak: barang berbahaya/mudah meledak, narkotika/obat terlarang, barang curian, serta barang berharga tertentu (uang logam, perhiasan, batu mulia, binatang/tanaman hidup, barang antik) kecuali diatur khusus.',
+      'Dangerous Goods mengikuti aturan IATA, IMO, dan UN Number, serta wajib melampirkan MSDS sesuai kelas dan jalur kirim (udara/darat/laut).',
+    ] },
+    { t: 'Pengemasan, asuransi & klaim', l: [
+      'Gunakan kemasan layak (kardus, bubble wrap, lakban) atau packing kayu standar bila perlu (kayu pinus/sengon 130 × 9 × 1,5 cm, paku beton 3–5 cm).',
+      'Tersedia asuransi Non Premi dan Premi.',
+      'Klaim barang rusak atau hilang pada REGPACK diajukan maksimal 7 hari setelah paket diterima.',
+      'INTERPACK: wajib melampirkan foto paket; identitas penerima dapat diminta untuk verifikasi; proses customs clearance dapat memengaruhi waktu tempuh dan meminta dokumen tambahan.',
+    ] },
+  ],
   Sicepat: ['Reguler dan Best: tarif per kg dengan minimal berat sesuai tujuan. Gokil (kargo): harga kg pertama sesuai minimal berat (umumnya 10 kg), lalu per kg.', 'Packing kayu: (P+5) + (L+5) + (T+5) × Rp1.300, minimum Rp14.672 (ketentuan Sicepat).', 'Ganti rugi tanpa asuransi maksimal 10× ongkir atau harga barang (diambil yang terendah), maksimal Rp1.000.000; dokumen maksimal Rp50.000. Dengan asuransi maksimal Rp50.000.000.', 'Klaim: kehilangan total maksimal 14 hari kalender, kehilangan sebagian 2 hari kalender, kerusakan 2 hari kerja.', 'Barang berbahaya dan barang terlarang (narkotika, senjata, emas/logam mulia, uang tunai, makanan mudah busuk, hewan, dll.) tidak diterima.'],
-  'ID Express': ['Tarif ID Express dihitung dari riwayat kiriman ke kota yang sama (belum ada tabel tarif resmi per kecamatan).'],
+  'ID Express': [
+    'Pembulatan berat ID Express (toleransi 0,30 kg): 0–1,30 kg = 1 kg; 1,31–2,30 kg = 2 kg; 2,31–3,30 kg = 3 kg; dan seterusnya. Berat volume (P × L × T ÷ 6.000) tetap dibandingkan dengan berat aktual.',
+    'Tarif ID Express di sini dihitung dari riwayat kiriman ke kota yang sama (belum ada tabel tarif resmi per kecamatan).',
+    'Ganti rugi tanpa asuransi: nilai barang atau 10× ongkir, diambil yang terendah, maksimal Rp1.000.000. Dengan asuransi maksimal Rp250.000.000.',
+    'Klaim wajib disertai video unboxing atau foto barang, dan tidak diterima bila barang sudah diterima lebih dari 3 hari kalender. Penggantian paling lambat 14 hari kerja setelah dokumen lengkap dan investigasi selesai.',
+    'ID Express hanya mengganti kerugian akibat kelalaian karyawan/agennya. Tidak bertanggung jawab atas kerusakan karena kemasan pengirim yang tidak sempurna, kelalaian penjual, atau paket yang ditahan Bea Cukai/pihak berwenang.',
+    'Tidak melayani pengiriman multikoli. Pengirim wajib mengisi identitas pengirim, penerima, dan isi barang dengan benar.',
+    { t: 'Standar kemasan', l: [
+      'Pengirim bertanggung jawab atas kemasan yang layak dan aman; tempel label penanganan khusus (misalnya fragile) bila perlu.',
+      'Dilarang memakai kontainer foam (expanded polystyrene) kecuali dengan wadah kokoh/disetujui ID Express, termasuk benda medis. Dilarang memakai wet ice sebagai pendingin.',
+      'Baterai kering: disusun paralel dan dilapisi bubble wrap (kecuali lithium-ion), tiap susunan diberi pemisah non-konduktif, diberi label, packing kayu, hanya lewat jalur darat.',
+      'Elektronik, komputer/laptop/komponen, mesin/otomotif: kemasan asli, dilapisi plastik, styrofoam/bubble wrap 3–6 cm, kotak disegel metode H-taping, packing kayu. Handphone kurang dari 6 unit per alamat tujuan tidak wajib packing kayu.',
+      'Pecah belah: setiap ruang diberi peredam, bubble wrap/busa polyester, kotak disegel H-taping, packing kayu.',
+      'Barang tajam/runcing: bubble wrap/busa polyester, kotak disegel H-taping, packing kayu.',
+      'Barang kecil dalam jumlah banyak: dibungkus goni atau wadah kokoh, disegel H-taping.',
+      'Botol cairan (maks 100 ml): dibungkus plastik, tutup disegel rapat dan divakum, bubble wrap minimal 3 lapis dilakban menyeluruh; boleh ditambah kardus dengan peredam.',
+      'Sampel klinis: hanya tujuan Pulau Jawa lewat jalur darat, dikemas 4 lapis (wadah kedap air primer, bahan penyerap, wadah kedap air sekunder, kemasan luar kokoh).',
+    ] },
+    { t: 'Wajib packing kayu', l: [
+      'Baterai; komputer atau komponennya; handphone 6 unit atau lebih per alamat tujuan; mesin atau benda otomotif; sepeda full set belum dirakit, jari-jari/rims atau frame; barang pecah belah; kaca; tabung fluorescent, lampu neon, x-ray dan segala jenis penerangan; kontainer foam; benda tajam/runcing; barang berat dengan dimensi tertentu.',
+      'Ketentuan packing kayu: dikemas sesuai ketentuan isi, memakai kayu, setiap sudut memakai three-way corner, dan barang wajib diasuransikan.',
+    ] },
+    { t: 'Barang berbahaya (Dangerous Goods)', l: [
+      'Identifikasi, klasifikasi, pengemasan, label, dan perizinan barang berbahaya adalah tanggung jawab pengirim.',
+      'Contoh: bahan peledak (kembang api, petasan, amunisi); cairan mudah terbakar (bahan bakar, cat minyak, parfum/cologne, pelarut); gas bertekanan (aerosol, cat semprot, pemantik, cartridge CO2); korosif (pembersih, aki, produk bermerkuri); lain-lain (peralatan kimia dan P3K, makanan cepat basi, dry ice, baterai lithium, mesin pembakaran dalam).',
+    ] },
+    { t: 'Barang yang dilarang dikirim', l: [
+      'Barang mudah meledak/terbakar, obat terlarang, minuman keras, dan barang yang dilarang pihak berwajib.',
+      'Perhiasan dan barang berharga (emas, perak, berlian, dan lainnya).',
+      'Binatang dan tumbuhan hidup, hasil olahan satwa/tumbuhan dilindungi, dan bagian hewan langka yang diawetkan.',
+      'Barang ilegal: organ manusia, barang curian, alat judi, senjata api, senjata tajam, airsoft gun.',
+      'Uang tunai dan dokumen berharga: cek, warkat pos, kartu pos, buku nikah/paspor/ijazah asli, dokumen tender, giro, efek, obligasi, saham, sertifikat, tiket pesawat, B/L, L/C, kartu kredit, BPKB asli.',
+      'Barang cetakan/rekaman yang melanggar kesusilaan atau mengganggu keamanan dan ketertiban umum.',
+      'Bahan berbahaya dan beracun (B3) yang membahayakan kurir: bahan kimia mudah terbakar/meledak, iritan, beracun, cairan korosif.',
+    ] },
+    { t: 'Tidak diterima untuk tujuan internasional', l: [
+      'Tujuan kantor pos militer; uang dan surat berharga setara kas; organ tubuh manusia/hewan; bahan peledak (kecuali Divisi 1.4 ke Kanada, Jerman, Perancis, Jepang, UEA, Inggris); senjata dan komponennya tanpa izin; makanan mudah busuk; hewan dan tanaman hidup/mati tanpa izin; tiket undian/alat judi; materi pornografi; limbah berbahaya termasuk jarum suntik dan limbah klinis; barang terlarang menurut hukum internasional/negara tujuan; produk basah, lengket, atau berbau tajam; satwa dilindungi.',
+    ] },
+    'Dengan menyerahkan barang ke ID Express, pengirim dianggap telah membaca dan menyetujui seluruh syarat dan ketentuan ID Express.',
+  ],
 }
