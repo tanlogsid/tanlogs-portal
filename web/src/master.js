@@ -36,7 +36,9 @@ X.enrich = (d, r) => {
 X.th = () => '<th>Titipan</th><th>Biaya vendor</th><th>Keuntungan kotor</th><th>Cashback (pengurang)</th><th>Keuntungan setelah cashback</th><th>Pajak vendor 1,1%</th><th>Keuntungan bersih</th><th>Margin bersih</th>'
 X.row = (d) => `<td>${rp(d.tt)}</td><td>${rp(d.vc)}</td><td>${rp(d.pf + d.ko)}</td><td>${d.ko ? '−' + rp(d.ko) : '–'}</td><td>${rp(d.pf)}</td><td>${rp(d.px)}</td><td><b>${rp(d.pn)}</b></td><td>${d.ours ? ((d.pn / d.ours) * 100).toFixed(1) : 0}%</td>`
 X.xr = (d) => ({ 'Titipan cashback': d.tt, 'Biaya vendor': d.vc, 'Keuntungan kotor': d.pf + d.ko, 'Cashback (pengurang)': d.ko, 'Keuntungan setelah cashback': d.pf, 'Pajak vendor 1,1%': d.px, 'Keuntungan bersih': d.pn, 'Margin bersih %': d.ours ? +((d.pn / d.ours) * 100).toFixed(2) : 0 })
-X.tabs = [['vd', 'Laporan Vendor'], ['mk', 'Master Klien'], ['kl', 'Kalkulator Internal'], ['bk', 'Booking Masuk'], ['au', 'Audit Log']]
+const BASE_TABS = [['vd', 'Laporan Vendor'], ['mk', 'Master Klien'], ['kl', 'Kalkulator Internal'], ['bk', 'Booking Masuk'], ['au', 'Audit Log']]
+// Tab "Keuntungan Bersih" hanya untuk PEMILIK (akun master pertama). Datanya dari fungsi server owner_profit_summary yang menolak akun lain.
+Object.defineProperty(X, 'tabs', { get: () => BASE_TABS.concat(isOwner() ? [['np', '🔒 Keuntungan Bersih']] : []) })
 
 X.tp = () => {
   const rv = ag((d) => d.cost), mg = ag((d) => d.cost * d.mg), vc = ag((d) => d.cost * (1 - d.mg)), dl = ag((d) => (d.st === 5 ? 1 : 0)), n = ag(() => 1), is = ag((d) => (d.issue ? 1 : 0)), K = Object.keys(n)
@@ -1116,4 +1118,40 @@ X.shipAdmin = async (d, dr) => {
     $('#dr').classList.remove('o')
     await M.reload()
   }
+}
+
+// ---------- Keuntungan bersih (khusus pemilik) --------------------------------------------------
+let NP = { from: '', to: '', rows: null, err: '' }
+V.np = () => {
+  if (!isOwner()) return '<div class="c">Khusus pemilik.</div>'
+  const ms = months()
+  if (!NP.from) { NP.from = ms[0] + '-01'; NP.to = ymBounds(ms[0])[1] }
+  const R = NP.rows || [], S_ = (k) => R.reduce((a, r) => a + Number(r[k] || 0), 0)
+  const net = S_('net_profit'), om = S_('omzet') - S_('titipan')
+  const k = (t, v, c) => `<div class="c kpi"><small>${t}</small><div style="font-size:20px${c ? ';color:var(--' + c + ')' : ''}">${v}</div></div>`
+  return `<div class="note">🔒 Hanya terlihat oleh akun pemilik. Admin tim dan klien tidak bisa membuka tab ini maupun datanya (ditolak di server). Keuntungan bersih = harga kita − biaya vendor − cashback dipotong − pajak vendor 1,1% − dampak diskon invoice ke harga asli − e-Meterai yang ditanggung. Titipan dan asuransi hanya diteruskan.</div>
+  <div class="c"><div class="tools"><label class="mu">Dari <input type="date" id="np1" value="${NP.from}"></label><label class="mu">Sampai <input type="date" id="np2" value="${NP.to}"></label><select id="npm"><option value="">Pilih bulan…</option>${ms.map((m) => `<option value="${m}">${MNS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}</option>`).join('')}</select><button class="btn s" id="npg">Tampilkan</button><button class="btn s" id="npx">⬇ Ekspor Excel</button></div>
+  ${NP.err ? `<p class="err">${e(NP.err)}</p>` : NP.rows ? `<div class="g" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin:12px 0">${k('Resi', S_('resi').toLocaleString('id-ID'))}${k('Omzet (tanpa titipan)', rp(om))}${k('Biaya vendor', rp(S_('vendor_cost')))}${k('Cashback dipotong', rp(S_('cashback_cut')))}${k('Pajak vendor 1,1%', rp(S_('vendor_tax')))}${k('Dampak diskon', rp(S_('discount_impact')))}${k('e-Meterai ditanggung', rp(S_('meterai_absorbed')))}${k('Keuntungan bersih', rp(net), net >= 0 ? 'ok' : 'er')}${k('Margin bersih', om ? ((net / om) * 100).toFixed(1).replace('.', ',') + '%' : '–')}</div>
+  <div class="tw"><table><tr><th>Bulan</th><th>Klien</th><th>Resi</th><th>Ditagih (termasuk titipan)</th><th>Titipan</th><th>Biaya vendor</th><th>Cashback</th><th>Pajak 1,1%</th><th>Diskon</th><th>e-Meterai</th><th>Keuntungan bersih</th></tr>${R.map((r) => `<tr><td>${e(r.ym)}</td><td>${e(r.client_name || r.client_id)}</td><td>${r.resi}</td><td>${rp(r.omzet)}</td><td>${rp(r.titipan)}</td><td>${rp(r.vendor_cost)}</td><td>${rp(r.cashback_cut)}</td><td>${rp(r.vendor_tax)}</td><td>${rp(r.discount_impact)}</td><td>${rp(r.meterai_absorbed)}</td><td><b style="color:var(--${Number(r.net_profit) >= 0 ? 'ok' : 'er'})">${rp(r.net_profit)}</b></td></tr>`).join('') || '<tr><td colspan="11" style="color:var(--mu)">Tidak ada data di periode ini.</td></tr>'}</table></div>` : '<p class="mu">Memuat…</p>'}</div>`
+}
+const MNS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+async function npLoad() {
+  const { data, error } = await S.sb.rpc('owner_profit_summary', { p_from: NP.from, p_to: NP.to })
+  NP.err = error ? (/owner_profit_summary|function/i.test(error.message) && !/Khusus/.test(error.message) ? 'Jalankan SQL 0017 dulu (setelah 0016).' : error.message) : ''
+  NP.rows = error ? [] : data || []
+  if (!error) logEv('view.owner_profit', `${NP.from}..${NP.to}`, { baris: NP.rows.length })
+  again()
+}
+I.np = () => {
+  if (!isOwner()) return
+  $('#npm').onchange = () => { const m = $('#npm').value; if (!m) return; const [a, b] = ymBounds(m); $('#np1').value = a; $('#np2').value = b }
+  $('#npg').onclick = () => { NP.from = $('#np1').value; NP.to = $('#np2').value; NP.rows = null; again(); npLoad() }
+  $('#npx').onclick = async () => {
+    if (!NP.rows?.length) return tst('Tampilkan data dulu')
+    const H = ['Bulan', 'Kode klien', 'Klien', 'Resi', 'Ditagih (termasuk titipan)', 'Titipan', 'Biaya vendor', 'Cashback dipotong', 'Pajak vendor 1,1%', 'Dampak diskon', 'e-Meterai ditanggung', 'Keuntungan bersih']
+    const nm = `keuntungan-bersih-${NP.from}-sd-${NP.to}.xlsx`
+    await writeExcelFile([H, ...NP.rows.map((r) => [r.ym, r.client_id, r.client_name || '', Number(r.resi), Number(r.omzet), Number(r.titipan), Number(r.vendor_cost), Number(r.cashback_cut), Number(r.vendor_tax), Number(r.discount_impact), Number(r.meterai_absorbed), Number(r.net_profit)])]).toFile(nm)
+    logEv('export.owner_profit', nm, { baris: NP.rows.length })
+  }
+  if (!NP.rows && !NP.err) npLoad()
 }
