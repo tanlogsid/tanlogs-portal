@@ -81,9 +81,29 @@ async function scQuotes(o, d, kg) {
   if (gi != null) { const [first, next, mn, s1, s2] = G.u[gi], kk = Math.max(mn, k); rows.push({ vendor: 'Sicepat', svc: 'GOKIL', label: 'Gokil (kargo)', kg: kk, base: first + (kk - mn) * next, fwd: 0, pub: first + (kk - mn) * next, sla: slaTxt([+s1, +s2]), slaParts: '', notes: [`${mn} kg pertama ${rp(first)}, berikutnya ${rp(next)}/kg, minimal ${mn} kg`], terms: [`Kargo, minimal ${mn} kg`], area: `${d.kec}, ${dk}` }) }
   return { rows }
 }
+// ID Express: ratecard publish resmi (Regular, Lite 1 Okt 2026; Cargo 15 Apr 2026) per kota asal → kecamatan tujuan.
+// PKS resmi = publish × 0,70 (Regular) / × 0,85 (Lite, Cargo), sesuai file "Rate PKS diskon" dari user 2026-12-11.
+export const IDX_PKS = { REGULER: 0.7, LITE: 0.85, IDTRUCK: 0.85 }
+async function idxQuotes(o, d, kg) {
+  const I = await getJ('idx/idx.json'); if (!I) return { rows: [] }
+  const pick = (names, kota) => { const k = U(kota), b = base(kota); return names.findIndex((n) => U(n) === k) >= 0 ? names.findIndex((n) => U(n) === k) : names.findIndex((n) => U(n) === 'KOTA ' + b) >= 0 ? names.findIndex((n) => U(n) === 'KOTA ' + b) : names.findIndex((n) => base(n) === b) }
+  const oi = pick(I.o.map((x) => x[0]), o.kota); if (oi < 0) return { rows: [], err: 'Kota asal belum dilayani tarif ID Express' }
+  const kc = U(d.kec).replace(/^(KECAMATAN|KEC) /, ''), b = base(d.kota)
+  const cand = I.d.map((x, i) => [x, i]).filter(([x]) => base(x[1]) === b)
+  const hit = (kc && (cand.find(([x]) => U(x[0]) === kc && U(x[1]) === U(d.kota)) || cand.find(([x]) => U(x[0]) === kc))) || null
+  if (!hit) return { rows: [], err: kc ? 'Kecamatan tujuan tidak ada di tarif ID Express' : '' }
+  const T = await getJ(`idx/o/${oi}.json`); if (!T) return { rows: [] }
+  const di = hit[1], tk = tolKg(kg), rows = []
+  for (const [key, svc, label, mn] of [['r', 'Reguler', 'Reguler', 1], ['l', 'Lite', 'Lite (ekonomis)', 1], ['c', 'iDtruck', 'iDtruck (kargo)', 10]]) {
+    const per = T[key][di]; if (!per) continue
+    const kk = Math.max(mn, tk), s = I.sla[T['s' + key][di]] || ''
+    rows.push({ vendor: 'ID Express', svc, label, kg: kk, base: per * kk, fwd: 0, pub: per * kk, sla: s ? s.replace('-', '–') + ' hari' : '', slaParts: '', notes: [`Tarif ${rp(per)}/kg${mn > 1 ? `, minimal ${mn} kg` : ''}`], terms: [mn > 1 ? `Kargo per kg, minimal ${mn} kg` : 'Per kg', 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)'], area: `${hit[0][0]}, ${hit[0][1]}` })
+  }
+  return { rows }
+}
 export async function publishQuotes(o, d, kg) {
-  const [L, Sc] = await Promise.all([lionQuotes(o, d, kg), scQuotes(o, d, kg)])
-  return { rows: [...L.rows, ...Sc.rows], errs: [L.err, Sc.err].filter(Boolean), lion: L }
+  const [L, Sc, Ix] = await Promise.all([lionQuotes(o, d, kg), scQuotes(o, d, kg), idxQuotes(o, d, kg)])
+  return { rows: [...L.rows, ...Sc.rows, ...Ix.rows], errs: [L.err, Sc.err, Ix.err].filter(Boolean), lion: L }
 }
 // Pembulatan berat ID Express (S&K resmi): toleransi 0,30 kg, 0–1,30 = 1 kg, 1,31–2,30 = 2 kg, dst.
 export const idxKg = (w) => tolKg(w)
@@ -114,7 +134,7 @@ export const TERMS = {
   Sicepat: ['Reguler dan Best: tarif per kg dengan minimal berat sesuai tujuan. Gokil (kargo): harga kg pertama sesuai minimal berat (umumnya 10 kg), lalu per kg.', 'Packing kayu: (P+5) + (L+5) + (T+5) × Rp1.300, minimum Rp14.672 (ketentuan Sicepat).', 'Ganti rugi tanpa asuransi maksimal 10× ongkir atau harga barang (diambil yang terendah), maksimal Rp1.000.000; dokumen maksimal Rp50.000. Dengan asuransi maksimal Rp50.000.000.', 'Klaim: kehilangan total maksimal 14 hari kalender, kehilangan sebagian 2 hari kalender, kerusakan 2 hari kerja.', 'Barang berbahaya dan barang terlarang (narkotika, senjata, emas/logam mulia, uang tunai, makanan mudah busuk, hewan, dll.) tidak diterima.'],
   'ID Express': [
     'Pembulatan berat ID Express (toleransi 0,30 kg): 0–1,30 kg = 1 kg; 1,31–2,30 kg = 2 kg; 2,31–3,30 kg = 3 kg; dan seterusnya. Berat volume (P × L × T ÷ 6.000) tetap dibandingkan dengan berat aktual.',
-    'Tarif ID Express di sini dihitung dari riwayat kiriman ke kota yang sama (belum ada tabel tarif resmi per kecamatan).',
+    'Tarif mengikuti ratecard publish resmi ID Express per kecamatan tujuan: Reguler dan Lite per kg (1 Oktober 2026), iDtruck/kargo per kg minimal 10 kg (15 April 2026).',
     'Ganti rugi tanpa asuransi: nilai barang atau 10× ongkir, diambil yang terendah, maksimal Rp1.000.000. Dengan asuransi maksimal Rp250.000.000.',
     'Klaim wajib disertai video unboxing atau foto barang, dan tidak diterima bila barang sudah diterima lebih dari 3 hari kalender. Penggantian paling lambat 14 hari kerja setelah dokumen lengkap dan investigasi selesai.',
     'ID Express hanya mengganti kerugian akibat kelalaian karyawan/agennya. Tidak bertanggung jawab atas kerusakan karena kemasan pengirim yang tidak sempurna, kelalaian penjual, atau paket yang ditahan Bea Cukai/pihak berwenang.',
