@@ -1,4 +1,4 @@
-# Isi tabel harga PKS Lion Parcel (0022) dari supabase/data/lion_pks/*.csv.gz.
+# Isi tabel harga PKS Lion Parcel (0022) dan rasio PKS vendor (0023) dari supabase/data/lion_pks/*.csv.gz.
 # Hanya dijalankan MANUAL oleh pemilik dari tab Actions (tombol "Run workflow").
 name: load-lion-pks
 on:
@@ -41,6 +41,7 @@ jobs:
           echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
           P=/usr/lib/postgresql/17/bin/psql
           $P -v ON_ERROR_STOP=1 -q -f supabase/migrations/0022_lion_pks.sql
+          $P -v ON_ERROR_STOP=1 -q -f supabase/migrations/0023_vendor_pks_ratio.sql
           gunzip -c supabase/data/lion_pks/rate.csv.gz > /tmp/rate.csv
           gunzip -c supabase/data/lion_pks/fwd.csv.gz > /tmp/fwd.csv
           $P -v ON_ERROR_STOP=1 -q <<'SQL'

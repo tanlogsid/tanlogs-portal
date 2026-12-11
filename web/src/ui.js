@@ -6,7 +6,7 @@
 import writeExcelFile from 'write-excel-file/browser'
 import { readSheet } from 'read-excel-file/universal-single-thread'
 import { vendorTariff, tariffDests, LION_SVC } from './tariff.js'
-import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg } from './rates.js'
+import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg, tolKg } from './rates.js'
 
 export const $ = (s) => document.querySelector(s)
 export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
@@ -497,6 +497,29 @@ export async function areaRowsFor(cl, a) {
   for (const d of S.ALL) { if (d.cl !== cl || dnorm(d.dst) !== dnorm(a.dk)) continue; const k = d.vendor + '|' + svcKey(d.vendor, d.svc); if (seen.has(k)) continue; seen.add(k); const kk = d.vendor === 'ID Express' ? w.idx : w.kg, r = estBook(cl, d.vendor, d.svc, a.dk, kk); if (r) out.push({ vendor: d.vendor, svc: d.svc, label: d.svc, kg: kk, pub: null, price: r.price, ins: bkIns(cl, d.vendor, nv), sla: '', slaParts: '', notes: [r.how], hist: true, ...(d.vendor === 'ID Express' ? { terms: ['Perkiraan dari kiriman Anda sebelumnya ke kota ini', 'Berat dibulatkan dengan toleransi 0,30 kg (0–1,30 kg = 1 kg)'] } : {}) }) }
   return { w, P, out }
 }
+// Biaya vendor untuk master/admin tim di Cek Ongkir. Data PKS hanya bisa dibaca akun master (RLS 0022/0023);
+// untuk akun klien query mengembalikan kosong, jadi kolom ini tidak pernah muncul.
+const isMaster = () => S.me?.role === 'master'
+let PKR = null
+async function vendorCostFn(P, raw) {
+  if (!isMaster()) return null
+  if (!PKR) { const r = await S.sb.from('vendor_pks_ratio').select('vendor,service,ratio'); PKR = r.error ? [] : r.data }
+  const oa = P.lion?.oa, da = P.lion?.da
+  const [rt, fo, fd] = oa && da ? await Promise.all([
+    S.sb.from('lion_pks_rate').select('product,w_from,w_to,flat,rate').eq('o3', oa.c3).eq('d3', da.c3),
+    S.sb.from('lion_pks_fwd').select('product,kota,fwd_origin').eq('c3', oa.c3).eq('kec', oa.kec),
+    S.sb.from('lion_pks_fwd').select('product,kota,fwd_dest').eq('c3', da.c3).eq('kec', da.kec)]) : [{}, {}, {}]
+  if (!PKR.length && !(rt.data || []).length) return null
+  const tk = tolKg(raw), pick = (L, p, kota) => (L || []).find((x) => x.product === p && x.kota === kota) || (L || []).find((x) => x.product === p)
+  return (o) => {
+    if (o.vendor === 'Lion Parcel') {
+      const t = (rt.data || []).find((x) => x.product === o.svc && x.w_from <= o.kg && o.kg <= x.w_to); if (!t) return null
+      return Math.round(t.flat ? Number(t.rate) : Number(t.rate) * o.kg) + Math.round(((Number(pick(fo.data, o.svc, oa.kota)?.fwd_origin) || 0) + (Number(pick(fd.data, o.svc, da.kota)?.fwd_dest) || 0)) * tk)
+    }
+    const f = PKR.find((x) => x.vendor === o.vendor && x.service === svcKey(o.vendor, o.svc))
+    return f && o.pub ? Math.round(o.pub * Number(f.ratio)) : null
+  }
+}
 V.ok = () => `<div class="note">Cek perkiraan ongkos kirim sesuai harga akun Anda, dari kecamatan asal pickup ke kecamatan/kelurahan tujuan, lengkap dengan estimasi SLA dan syarat & ketentuan.</div><div class="c">${areaForm()}${bookClient() ? '' : '<div class="note">Pilih satu klien di pojok kanan atas dulu.</div>'}<div id="ok-r" style="margin-top:12px"></div></div>`
 I.ok = () => {
   const run = async (a) => {
@@ -504,8 +527,9 @@ I.ok = () => {
     if (!a.dk || !(Number(a.kg) > 0)) return ($('#ok-r').innerHTML = '<p class="mu">Isi kota tujuan, kecamatan, dan berat.</p>')
     $('#ok-r').innerHTML = '<p class="mu">Menghitung…</p>'
     const { w, P, out } = await areaRowsFor(cl, a), L = out.filter((o) => o.price).sort((x, y) => x.price + x.ins - (y.price + y.ins)), nv = Number(a.nv) || 0
+    const VC = await vendorCostFn(P, w.raw).catch(() => null); L.forEach((o) => { o.vc = VC ? VC(o) : null })
     $('#ok-r').innerHTML = `<p>Berat aktual <b>${String(a.kg).replace('.', ',')} kg</b>${w.vol ? ` · volume <b>${String(w.vol).replace('.', ',')} kg</b>` : ''} · dasar <b>${String(w.raw).replace('.', ',')} kg</b> (dibulatkan per layanan, lihat kolom berat)${P.lion.da ? ` · tujuan <b>${e((P.lion.da.kel ? P.lion.da.kel + ', ' : '') + P.lion.da.kec + ', ' + P.lion.da.kota)}</b>` : ''}</p>${P.errs.length ? `<p class="mu">${e(P.errs.join(' · '))}</p>` : ''}` +
-      (L.length ? `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Berat ditagih</th><th>Ongkir</th>${nv ? '<th>Asuransi</th>' : ''}<th>Total</th><th>Estimasi SLA</th><th>Ketentuan layanan</th></tr>${L.map((o, i) => `<tr><td><b>${e(o.vendor)}</b>${i === 0 ? ' <span class="b ok">Termurah</span>' : ''}</td><td>${e(o.label)}</td><td>${o.kg} kg</td><td>${rp(o.price)}</td>${nv ? `<td>${rp(o.ins)}</td>` : ''}<td><b>${rp(o.price + o.ins)}</b></td><td>${e(o.sla || '–')}${o.slaParts ? `<br><small style="color:var(--mu)">${e(o.slaParts)}</small>` : ''}</td><td style="white-space:normal;min-width:220px"><small>${e((o.terms || (o.hist ? ['Perkiraan dari kiriman Anda sebelumnya ke kota ini'] : [])).join('; ') || '–')}</small></td></tr>`).join('')}</table></div>` : '<p class="mu">Belum ada tarif untuk rute ini di akun Anda. Silakan hubungi tim TANLOGS atau kirim booking, tim kami akan menghitungkan.</p>' + (S.U?.role === 'm' && P.rows.length && !S.QF.some((q) => q.client_id === cl) ? '<p class="note">Info master: tarif rute ini ada, tetapi faktor harga akun ini belum tersimpan. Buka halaman admin sekali (faktor diperbarui otomatis), lalu muat ulang halaman ini.</p>' : '')) + termsHtml(['Lion Parcel', 'Sicepat', 'ID Express'])
+      (L.length ? `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Berat ditagih</th><th>Ongkir</th>${nv ? '<th>Asuransi</th>' : ''}<th>Total</th>${VC ? '<th>🔒 Biaya vendor</th><th>🔒 Selisih</th>' : ''}<th>Estimasi SLA</th><th>Ketentuan layanan</th></tr>${L.map((o, i) => `<tr><td><b>${e(o.vendor)}</b>${i === 0 ? ' <span class="b ok">Termurah</span>' : ''}</td><td>${e(o.label)}</td><td>${o.kg} kg</td><td>${rp(o.price)}</td>${nv ? `<td>${rp(o.ins)}</td>` : ''}<td><b>${rp(o.price + o.ins)}</b></td>${VC ? `<td>${o.vc ? rp(o.vc) : '–'}</td><td style="color:var(--${o.vc && o.price - o.vc < 0 ? 'er' : 'ok'})">${o.vc ? rp(o.price - o.vc) + ` (${(((o.price - o.vc) / o.price) * 100).toFixed(1).replace('.', ',')}%)` : '–'}</td>` : ''}<td>${e(o.sla || '–')}${o.slaParts ? `<br><small style="color:var(--mu)">${e(o.slaParts)}</small>` : ''}</td><td style="white-space:normal;min-width:220px"><small>${e((o.terms || (o.hist ? ['Perkiraan dari kiriman Anda sebelumnya ke kota ini'] : [])).join('; ') || '–')}</small></td></tr>`).join('')}</table></div>${VC ? '<small style="color:var(--mu)">🔒 Kolom biaya vendor & selisih hanya terlihat oleh master/admin tim. Selisih = ongkir − biaya vendor PKS (sebelum titipan, cashback, dan pajak).</small>' : ''}` : '<p class="mu">Belum ada tarif untuk rute ini di akun Anda. Silakan hubungi tim TANLOGS atau kirim booking, tim kami akan menghitungkan.</p>' + (isMaster() && P.rows.length && !S.QF.some((q) => q.client_id === cl) ? '<p class="note">Info master: tarif rute ini ada, tetapi faktor harga akun ini belum tersimpan. Buka halaman admin sekali (faktor diperbarui otomatis), lalu muat ulang halaman ini.</p>' : '')) + termsHtml(['Lion Parcel', 'Sicepat', 'ID Express'])
     logEv('view.cek_ongkir', `${a.ok}/${a.okc} > ${a.dk}/${a.dkc}`, { kg: w.kg })
   }
   const go_ = bindArea(run)
