@@ -3,7 +3,7 @@
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
 import { S as UI, logEv, startUI, stopUI, mapShip, mapInv, scope, X } from './ui.js'
-import { M } from './master.js'
+import { M, rebuildQuoteFactors } from './master.js'
 
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
@@ -123,6 +123,16 @@ async function start() {
   show($('#lg'), false)
   startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGS Master (Internal)')
   if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
+  autoQuoteFactors()
+}
+// Faktor harga Cek Ongkir diperbarui otomatis (tanpa menekan tombol) bila ada klien yang belum punya
+// faktor atau faktornya lebih tua dari 12 jam. Aturan harga tetap dari Master Klien.
+async function autoQuoteFactors() {
+  try {
+    const old = Date.now() - 12 * 3600e3, has = new Set(UI.QF.map((q) => q.client_id))
+    const stale = UI.CL.some((c) => !has.has(c.id)) || UI.QF.some((q) => Date.parse(q.updated_at) < old)
+    if (stale) await rebuildQuoteFactors({ silent: true })
+  } catch { /* tombol manual di Kalkulator tetap ada */ }
 }
 
 // Akun demo (kode klien KTDEMO...) berdiri sendiri: disembunyikan dari semua tampilan admin,

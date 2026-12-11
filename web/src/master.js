@@ -544,7 +544,7 @@ X.estBook = (cl, vendor, svc, city, kg) => { const q = vendor && quote(cl, vendo
 // Faktor Cek Ongkir: harga klien ÷ tarif publish, median dari contoh tujuan, per klien per vendor+layanan.
 const QSVC = () => [...LION_SVC.map((s) => ['Lion Parcel', s]), ['Sicepat', 'REG'], ['Sicepat', 'BEST'], ['Sicepat', 'GOKIL']]
 const sampleDests = (vendor, svc) => { const d = tariffDests().filter((c) => vendorTariff(vendor, svc, c, 1)); return d.filter((_, i) => i % Math.max(1, Math.floor(d.length / 25)) === 0).slice(0, 25) }
-export async function rebuildQuoteFactors() {
+export async function rebuildQuoteFactors(opt = {}) {
   const rows = [], now = new Date().toISOString()
   for (const c of S.CL) for (const [v, sv] of QSVC()) {
     const f = []
@@ -552,7 +552,7 @@ export async function rebuildQuoteFactors() {
     if (f.length >= 3) { f.sort((a, b) => a - b); rows.push({ client_id: c.id, vendor: v, service: svcKey(v, sv), factor: Math.round(f[Math.floor(f.length / 2)] * 10000) / 10000, updated_at: now }) }
   }
   const { error } = await S.sb.from('client_quote_factor').upsert(rows)
-  if (!error) { S.QF = S.QF.filter((q) => !rows.some((r) => r.client_id === q.client_id && r.vendor === q.vendor && r.service === q.service)).concat(rows); logEv('export.quote_factor', 'Cek Ongkir', { baris: rows.length }) }
+  if (!error) { S.QF = S.QF.filter((q) => !rows.some((r) => r.client_id === q.client_id && r.vendor === q.vendor && r.service === q.service)).concat(rows); if (!opt.silent) logEv('export.quote_factor', 'Cek Ongkir', { baris: rows.length }) }
   return { n: rows.length, error }
 }
 export function priceFor(cl, x) {
