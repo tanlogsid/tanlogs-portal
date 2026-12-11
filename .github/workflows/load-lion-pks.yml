@@ -42,6 +42,7 @@ jobs:
           P=/usr/lib/postgresql/17/bin/psql
           $P -v ON_ERROR_STOP=1 -q -f supabase/migrations/0022_lion_pks.sql
           $P -v ON_ERROR_STOP=1 -q -f supabase/migrations/0023_vendor_pks_ratio.sql
+          $P -v ON_ERROR_STOP=1 -q -f supabase/migrations/0024_client_quote_net.sql
           gunzip -c supabase/data/lion_pks/rate.csv.gz > /tmp/rate.csv
           gunzip -c supabase/data/lion_pks/fwd.csv.gz > /tmp/fwd.csv
           $P -v ON_ERROR_STOP=1 -q <<'SQL'

@@ -19,5 +19,8 @@ insert into public.vendor_pks_ratio (vendor, service, ratio, note) values
   ('Sicepat', 'GOKIL', 0.85, 'Special Rate Harga Diskon'),
   ('ID Express', 'REGULER', 0.70, 'Rate PKS diskon Regular'),
   ('ID Express', 'LITE', 0.85, 'Rate PKS diskon Lite'),
-  ('ID Express', 'IDTRUCK', 0.85, 'Rate PKS diskon Kargo')
+  ('ID Express', 'IDTRUCK', 0.85, 'Rate PKS diskon Kargo'),
+  ('Lion Parcel', 'ASURANSI', 0.0027, 'Biaya asuransi vendor (% nilai barang)'),
+  ('ID Express', 'ASURANSI', 0.002, 'Biaya asuransi vendor (% nilai barang)'),
+  ('Sicepat', 'ASURANSI', 0.0025, 'Biaya asuransi vendor (% nilai barang)')
 on conflict (vendor, service) do update set ratio = excluded.ratio, note = excluded.note;

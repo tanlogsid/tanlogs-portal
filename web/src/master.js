@@ -562,13 +562,17 @@ const QSVC = () => [...LION_SVC.map((s) => ['Lion Parcel', s]), ['Sicepat', 'REG
 const sampleDests = (vendor, svc) => { const d = tariffDests().filter((c) => vendorTariff(vendor, svc, c, 1)); return d.filter((_, i) => i % Math.max(1, Math.floor(d.length / 25)) === 0).slice(0, 25) }
 export async function rebuildQuoteFactors(opt = {}) {
   const rows = [], now = new Date().toISOString()
+  const net = []
   for (const c of S.CL) for (const [v, sv] of QSVC()) {
-    const f = []
+    const f = [], fo = [], fk = []
     // ID Express: aturan harga Master Klien terhadap contoh tarif publish (ratecard per kecamatan).
-    if (v === 'ID Express') for (const std of [9000, 18000, 30000, 62000, 150000]) { const q = priceFor(c.id, { vendor: v, svc: sv, w: 1, std, oth: 0, vc: Math.round(std * PKS_FIX['ID Express|' + svcKey(v, sv)]) }); if (q?.price) f.push(q.price / std) }
-    else for (const city of sampleDests(v, sv)) for (const kg of sv === 'GOKIL' ? [10, 20] : [1, 3]) { const q = quote(c.id, v, sv, city, kg); if (q?.price && q.pub) f.push(q.price / q.pub) }
-    if (f.length >= 3) { f.sort((a, b) => a - b); rows.push({ client_id: c.id, vendor: v, service: svcKey(v, sv), factor: Math.round(f[Math.floor(f.length / 2)] * 10000) / 10000, updated_at: now }) }
+    if (v === 'ID Express') for (const std of [9000, 18000, 30000, 62000, 150000]) { const vc = Math.round(std * PKS_FIX['ID Express|' + svcKey(v, sv)]), q = priceFor(c.id, { vendor: v, svc: sv, w: 1, std, oth: 0, vc }); if (q?.price) { const ours = q.ours ?? q.price; f.push(q.price / std); fo.push(ours / std); fk.push(Math.round((q.profit_cut_rate || 0) * Math.max(ours - vc, 0)) / std) } }
+    else for (const city of sampleDests(v, sv)) for (const kg of sv === 'GOKIL' ? [10, 20] : [1, 3]) { const q = quote(c.id, v, sv, city, kg); if (q?.price && q.pub) { f.push(q.price / q.pub); fo.push((q.ours ?? q.price) / q.pub); fk.push((q.ko || 0) / q.pub) } }
+    const med = (a) => { a.sort((x, y) => x - y); return Math.round(a[Math.floor(a.length / 2)] * 10000) / 10000 }
+    if (f.length >= 3) { rows.push({ client_id: c.id, vendor: v, service: svcKey(v, sv), factor: med(f), updated_at: now }); net.push({ client_id: c.id, vendor: v, service: svcKey(v, sv), ours_factor: med(fo), ko_factor: med(fk), updated_at: now }) }
   }
+  // Komponen keuntungan (harga tanpa titipan, cashback dipotong) untuk Cek Ongkir master; tabel 0024, khusus master.
+  const nr = await S.sb.from('client_quote_net').upsert(net); S.QN = nr.error ? S.QN || [] : net
   const { error } = await S.sb.from('client_quote_factor').upsert(rows)
   if (!error) { S.QF = S.QF.filter((q) => !rows.some((r) => r.client_id === q.client_id && r.vendor === q.vendor && r.service === q.service)).concat(rows); if (!opt.silent) logEv('export.quote_factor', 'Cek Ongkir', { baris: rows.length }) }
   return { n: rows.length, error }

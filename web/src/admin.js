@@ -130,7 +130,8 @@ async function start() {
 async function autoQuoteFactors() {
   try {
     const old = Date.now() - 12 * 3600e3, has = new Set(UI.QF.map((q) => q.client_id))
-    const stale = UI.CL.some((c) => !has.has(c.id)) || !UI.QF.some((q) => q.vendor === 'ID Express') || UI.QF.some((q) => Date.parse(q.updated_at) < old)
+    const qn = await sb.from('client_quote_net').select('client_id').limit(1)
+    const stale = UI.CL.some((c) => !has.has(c.id)) || !UI.QF.some((q) => q.vendor === 'ID Express') || (!qn.error && !qn.data.length) || UI.QF.some((q) => Date.parse(q.updated_at) < old)
     if (stale) await rebuildQuoteFactors({ silent: true })
   } catch { /* tombol manual di Kalkulator tetap ada */ }
 }
