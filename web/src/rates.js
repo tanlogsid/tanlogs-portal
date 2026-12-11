@@ -51,7 +51,7 @@ async function lionQuotes(o, d, kg) {
     if (big && tk > 100) return errs.push(`${LPROD[p] || p}: maksimal 100 kg per STT, pecah jadi beberapa STT`)
     if (p === 'VIPPACK' && tk > 10) return errs.push('Vippack: maksimal 10 kg')
     // Bigpack minimal 10 kg.
-    const k = big ? Math.max(10, tk) : tk, bp = bandPrice(e.slice(1), k), fwdKg = (oa.fo || 0) + (da.fd || 0), fwd = fwdKg * k
+    const k = big ? Math.max(10, tk) : tk, bp = bandPrice(e.slice(1), k), fwdKg = (oa.fo || 0) + (da.fd || 0), fwd = fwdKg * tk // forward × berat dibulatkan tanpa minimum 10 kg (sesuai file PKS)
     const s0 = sla(e[0]), so = sla(oa.so), sd = sla(da.sd), tot = [s0[0] + so[0] + sd[0], s0[1] + so[1] + sd[1]]
     const notes = [`Tarif ${bp.note}`]
     if (fwd) notes.push(`forward ${rp(fwdKg)}/kg (${da.fd ? 'tujuan ' + da.ket : ''}${oa.fo ? (da.fd ? ', ' : '') + 'asal pickup' : ''})`)
