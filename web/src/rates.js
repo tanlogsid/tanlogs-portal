@@ -38,7 +38,11 @@ const bandPrice = (bands, kg) => {
   const band = rg.find((q) => kg >= q.lo && kg <= q.hi) || rg[rg.length - 1]
   return { price: first.r + (kg - first.hi) * band.r, note: `${first.lo}–${first.hi} kg flat ${rp(first.r)}, berikutnya ${rp(band.r)}/kg` }
 }
-async function lionQuotes(o, d, kg) {
+// Berat volume per layanan (user 2026-12-11): kargo (ID Express iDtruck, Lion Bigpack & Jagopack, Sicepat Gokil) P×L×T ÷ 4.000, lainnya ÷ 6.000.
+// kg boleh angka (berat dasar sama untuk semua layanan) atau { n: dasar ÷6000, c: dasar ÷4000 }.
+const kgOf = (kg, cargo) => (kg && typeof kg === 'object' ? (cargo ? kg.c : kg.n) : kg)
+export const isCargoSvc = (vendor, svc) => /BIGPACK|JAGOPACK|GOKIL|IDTRUCK|KARGO|CARGO|TRUCK/i.test(`${vendor || ''} ${svc || ''}`)
+async function lionQuotes(o, d, kg0) {
   const oa = await findArea(o.kota, o.kec, ''), da = await findArea(d.kota, d.kec, d.kel)
   if (!oa || !da) return { rows: [], err: !oa ? 'Asal tidak ditemukan di data Lion' : 'Tujuan tidak ditemukan di data Lion' }
   const oc = await getJ(`lion/o/${oa.c3}.json`); if (!oc) return { rows: [] }
@@ -47,7 +51,7 @@ async function lionQuotes(o, d, kg) {
   i.p.forEach((p, bit) => {
     const e = oc[p]?.[da.c3]; if (!e || !(da.mask & (1 << bit))) return
     if (p === 'MINIPACK' || p === 'BIGPACKFAST') return // tidak ditawarkan TANLOGS (user 2026-12-10/11)
-    const big = /^BIGPACK/.test(p), tk = tolKg(kg)
+    const big = /^BIGPACK/.test(p), kg = kgOf(kg0, big || /^JAGOPACK/.test(p)), tk = tolKg(kg)
     if (big && tk > 100) return errs.push(`${LPROD[p] || p}: maksimal 100 kg per STT, pecah jadi beberapa STT`)
     if (p === 'VIPPACK' && tk > 10) return errs.push('Vippack: maksimal 10 kg')
     // Bigpack minimal 10 kg.
@@ -58,11 +62,11 @@ async function lionQuotes(o, d, kg) {
     const bands = e.slice(1), terms = [bands.length > 1 || /-/.test(bands[0][0]) ? `Berat ${bands[0][0].replace('-', '–')} kg dihitung flat, selanjutnya per kg` : 'Dihitung per kg']
     terms.push(big ? 'Kargo minimal 10 kg, maksimal 100 kg per STT' : 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)')
     if (fwd) terms.push(`Termasuk biaya forward${da.fd ? ' ke area ' + da.ket : ''}${oa.fo ? ' dan dari area pickup' : ''}`)
-    rows.push({ terms, vendor: 'Lion Parcel', svc: p, label: LPROD[p] || p, kg: k, base: Math.round(bp.price), fwd, pub: Math.round(bp.price + fwd), sla: slaTxt(tot), slaParts: `kota–kota ${slaTxt(s0) || '–'}${sd[1] ? ', forward tujuan ' + slaTxt(sd) : ''}${so[1] ? ', forward asal ' + slaTxt(so) : ''}`, notes, area: `${da.kel ? da.kel + ', ' : ''}${da.kec}, ${da.kota}` })
+    rows.push({ terms, vendor: 'Lion Parcel', svc: p, label: LPROD[p] || p, kg: k, raw: kg, base: Math.round(bp.price), fwd, pub: Math.round(bp.price + fwd), sla: slaTxt(tot), slaParts: `kota–kota ${slaTxt(s0) || '–'}${sd[1] ? ', forward tujuan ' + slaTxt(sd) : ''}${so[1] ? ', forward asal ' + slaTxt(so) : ''}`, notes, area: `${da.kel ? da.kel + ', ' : ''}${da.kec}, ${da.kota}` })
   })
   return { rows, oa, da, err: errs.join(' · ') || undefined }
 }
-async function scQuotes(o, d, kg) {
+async function scQuotes(o, d, kg0) {
   const ori = await getJ('sc/idx.json'); if (!ori) return { rows: [] }
   const oi = ori.findIndex((x) => base(x) === base(o.kota)); if (oi < 0) return { rows: [], err: 'Kota asal belum dilayani tarif Sicepat' }
   const [R, G] = await Promise.all([getJ(`sc/r/${oi}.json`), getJ(`sc/g/${oi}.json`)])
@@ -71,20 +75,20 @@ async function scQuotes(o, d, kg) {
   // Kota & kabupaten bernama sama (mis. Bandung): pilih yang punya kecamatan tujuan.
   const dk = cand.find((x) => G?.d?.[x] && Object.keys(G.d[x]).some((k) => U(k) === kc)) || cand.find((x) => /^Kota/.test(x)) || cand[0]
   if (!dk) return { rows: [] }
-  const rows = [], k = kgUp(kg), r = R?.[dk]
+  const rows = [], k = kgUp(kgOf(kg0, false)), r = R?.[dk]
   if (r) {
     const [mn, best, reg, s1, s2] = r, kk = Math.max(mn || 1, k)
-    if (reg) rows.push({ vendor: 'Sicepat', svc: 'REG', label: 'Reguler', kg: kk, base: reg * kk, fwd: 0, pub: reg * kk, sla: slaTxt([+s1, +s2]), slaParts: '', notes: [`Tarif ${rp(reg)}/kg, minimal ${mn || 1} kg`], terms: [`Per kg, minimal ${mn || 1} kg`], area: dk })
-    if (best) rows.push({ vendor: 'Sicepat', svc: 'BEST', label: 'Best (besok sampai)', kg: kk, base: best * kk, fwd: 0, pub: best * kk, sla: slaTxt([+s1, +s2]), slaParts: '', notes: [`Tarif ${rp(best)}/kg, minimal ${mn || 1} kg`], terms: [`Per kg, minimal ${mn || 1} kg`], area: dk })
+    if (reg) rows.push({ vendor: 'Sicepat', svc: 'REG', label: 'Reguler', kg: kk, raw: kgOf(kg0, false), base: reg * kk, fwd: 0, pub: reg * kk, sla: slaTxt([+s1, +s2]), slaParts: '', notes: [`Tarif ${rp(reg)}/kg, minimal ${mn || 1} kg`], terms: [`Per kg, minimal ${mn || 1} kg`], area: dk })
+    if (best) rows.push({ vendor: 'Sicepat', svc: 'BEST', label: 'Best (besok sampai)', kg: kk, raw: kgOf(kg0, false), base: best * kk, fwd: 0, pub: best * kk, sla: slaTxt([+s1, +s2]), slaParts: '', notes: [`Tarif ${rp(best)}/kg, minimal ${mn || 1} kg`], terms: [`Per kg, minimal ${mn || 1} kg`], area: dk })
   }
   const gk = G?.d?.[dk]; const gi = gk && (Object.entries(gk).find(([kn]) => U(kn) === kc)?.[1] ?? null)
-  if (gi != null) { const [first, next, mn, s1, s2] = G.u[gi], kk = Math.max(mn, k); rows.push({ vendor: 'Sicepat', svc: 'GOKIL', label: 'Gokil (kargo)', kg: kk, base: first + (kk - mn) * next, fwd: 0, pub: first + (kk - mn) * next, sla: slaTxt([+s1, +s2]), slaParts: '', notes: [`${mn} kg pertama ${rp(first)}, berikutnya ${rp(next)}/kg, minimal ${mn} kg`], terms: [`Kargo, minimal ${mn} kg`], area: `${d.kec}, ${dk}` }) }
+  if (gi != null) { const [first, next, mn, s1, s2] = G.u[gi], kk = Math.max(mn, kgUp(kgOf(kg0, true))); rows.push({ vendor: 'Sicepat', svc: 'GOKIL', label: 'Gokil (kargo)', kg: kk, raw: kgOf(kg0, true), base: first + (kk - mn) * next, fwd: 0, pub: first + (kk - mn) * next, sla: slaTxt([+s1, +s2]), slaParts: '', notes: [`${mn} kg pertama ${rp(first)}, berikutnya ${rp(next)}/kg, minimal ${mn} kg`], terms: [`Kargo, minimal ${mn} kg`], area: `${d.kec}, ${dk}` }) }
   return { rows }
 }
 // ID Express: ratecard publish resmi (Regular, Lite 1 Okt 2026; Cargo 15 Apr 2026) per kota asal → kecamatan tujuan.
 // PKS resmi = publish × 0,70 (Regular) / × 0,85 (Lite, Cargo), sesuai file "Rate PKS diskon" dari user 2026-12-11.
 export const IDX_PKS = { REGULER: 0.7, LITE: 0.85, IDTRUCK: 0.85 }
-async function idxQuotes(o, d, kg) {
+async function idxQuotes(o, d, kg0) {
   const I = await getJ('idx/idx.json'); if (!I) return { rows: [] }
   const pick = (names, kota) => { const k = U(kota), b = base(kota); return names.findIndex((n) => U(n) === k) >= 0 ? names.findIndex((n) => U(n) === k) : names.findIndex((n) => U(n) === 'KOTA ' + b) >= 0 ? names.findIndex((n) => U(n) === 'KOTA ' + b) : names.findIndex((n) => base(n) === b) }
   const oi = pick(I.o.map((x) => x[0]), o.kota); if (oi < 0) return { rows: [], err: 'Kota asal belum dilayani tarif ID Express' }
@@ -93,12 +97,13 @@ async function idxQuotes(o, d, kg) {
   const hit = (kc && (cand.find(([x]) => U(x[0]) === kc && U(x[1]) === U(d.kota)) || cand.find(([x]) => U(x[0]) === kc))) || null
   if (!hit) return { rows: [], err: kc ? 'Kecamatan tujuan tidak ada di tarif ID Express' : '' }
   const T = await getJ(`idx/o/${oi}.json`); if (!T) return { rows: [] }
-  const di = hit[1], tk = tolKg(kg), rows = []
+  const di = hit[1], rows = []
   for (const [key, svc, label, mn] of [['r', 'Reguler', 'Reguler', 1], ['l', 'Lite', 'Lite (ekonomis)', 1], ['c', 'iDtruck', 'iDtruck (kargo)', 10]]) {
     const per = T[key][di]; if (!per) continue
+    const kg = kgOf(kg0, key === 'c'), tk = tolKg(kg)
     if (key === 'l' && Number(kg) > 0.3) continue // Lite hanya untuk paket maksimal 300 gram (user 2026-12-11)
     const kk = Math.max(mn, tk), s = I.sla[T['s' + key][di]] || ''
-    rows.push({ vendor: 'ID Express', svc, label, kg: kk, base: per * kk, fwd: 0, pub: per * kk, sla: s ? s.replace('-', '–') + ' hari' : '', slaParts: '', notes: [`Tarif ${rp(per)}/kg${mn > 1 ? `, minimal ${mn} kg` : ''}`], terms: [mn > 1 ? `Kargo per kg, minimal ${mn} kg` : key === 'l' ? 'Lite: khusus paket maksimal 300 gram' : 'Per kg', 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)'], area: `${hit[0][0]}, ${hit[0][1]}` })
+    rows.push({ vendor: 'ID Express', svc, label, kg: kk, raw: kg, base: per * kk, fwd: 0, pub: per * kk, sla: s ? s.replace('-', '–') + ' hari' : '', slaParts: '', notes: [`Tarif ${rp(per)}/kg${mn > 1 ? `, minimal ${mn} kg` : ''}`], terms: [mn > 1 ? `Kargo per kg, minimal ${mn} kg` : key === 'l' ? 'Lite: khusus paket maksimal 300 gram' : 'Per kg', 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)'], area: `${hit[0][0]}, ${hit[0][1]}` })
   }
   return { rows }
 }
@@ -110,9 +115,9 @@ export async function publishQuotes(o, d, kg) {
 export const idxKg = (w) => tolKg(w)
 // Syarat & ketentuan yang ditampilkan di Cek Ongkir / Kalkulator.
 export const TERMS = {
-  umum: ['Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000), dibulatkan ke atas per kg.', 'Harga di sini adalah perkiraan sesuai harga akun Anda; tagihan final mengikuti berat dan data di resi serta invoice.', 'Asuransi opsional: 0,3% dari nilai barang (ditagih terpisah, tidak dihitung dalam cashback).', 'SLA adalah estimasi hari kerja sejak paket diproses vendor, belum termasuk hari libur, force majeure, dan kendala alamat.', 'Paket wajib dikemas dengan baik; isi dan nilai barang wajib diisi dengan benar.'],
+  umum: ['Berat ditagih = yang lebih besar antara berat aktual dan berat volume. Berat volume = P × L × T ÷ 6.000, kecuali layanan kargo (ID Express iDtruck, Lion Bigpack & Jagopack, Sicepat Gokil) ÷ 4.000. Dibulatkan per layanan.', 'Harga di sini adalah perkiraan sesuai harga akun Anda; tagihan final mengikuti berat dan data di resi serta invoice.', 'Asuransi opsional: 0,3% dari nilai barang (ditagih terpisah, tidak dihitung dalam cashback).', 'SLA adalah estimasi hari kerja sejak paket diproses vendor, belum termasuk hari libur, force majeure, dan kendala alamat.', 'Paket wajib dikemas dengan baik; isi dan nilai barang wajib diisi dengan benar.'],
   'Lion Parcel': [
-    'Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000).',
+    'Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000; Bigpack dan Jagopack ÷ 4.000).',
     'Pembulatan berat untuk semua layanan Lion (toleransi 0,30 kg): 1,30 kg dibulatkan ke 1 kg, mulai 1,31 kg dibulatkan ke 2 kg, dan seterusnya.',
     'Total = tarif kota–kota (per kg atau per pita berat) + biaya forward per kg bila asal/tujuan di luar jangkauan kota (keterangan "TERUSAN"). SLA total = SLA kota–kota + SLA forward (asal dan tujuan).',
     { t: 'Batas per layanan', l: [
@@ -134,7 +139,7 @@ export const TERMS = {
   ],
   Sicepat: ['Reguler dan Best: tarif per kg dengan minimal berat sesuai tujuan. Gokil (kargo): harga kg pertama sesuai minimal berat (umumnya 10 kg), lalu per kg.', 'Packing kayu: (P+5) + (L+5) + (T+5) × Rp1.300, minimum Rp14.672 (ketentuan Sicepat).', 'Ganti rugi tanpa asuransi maksimal 10× ongkir atau harga barang (diambil yang terendah), maksimal Rp1.000.000; dokumen maksimal Rp50.000. Dengan asuransi maksimal Rp50.000.000.', 'Klaim: kehilangan total maksimal 14 hari kalender, kehilangan sebagian 2 hari kalender, kerusakan 2 hari kerja.', 'Barang berbahaya dan barang terlarang (narkotika, senjata, emas/logam mulia, uang tunai, makanan mudah busuk, hewan, dll.) tidak diterima.'],
   'ID Express': [
-    'Pembulatan berat ID Express (toleransi 0,30 kg): 0–1,30 kg = 1 kg; 1,31–2,30 kg = 2 kg; 2,31–3,30 kg = 3 kg; dan seterusnya. Berat volume (P × L × T ÷ 6.000) tetap dibandingkan dengan berat aktual.',
+    'Pembulatan berat ID Express (toleransi 0,30 kg): 0–1,30 kg = 1 kg; 1,31–2,30 kg = 2 kg; 2,31–3,30 kg = 3 kg; dan seterusnya. Berat volume (P × L × T ÷ 6.000; iDtruck/kargo ÷ 4.000) tetap dibandingkan dengan berat aktual.',
     'Tarif mengikuti ratecard publish resmi ID Express per kecamatan tujuan: Reguler per kg (1 Oktober 2026), Lite khusus paket maksimal 300 gram (1 Oktober 2026), iDtruck/kargo per kg minimal 10 kg (15 April 2026).',
     'Ganti rugi tanpa asuransi: nilai barang atau 10× ongkir, diambil yang terendah, maksimal Rp1.000.000. Dengan asuransi maksimal Rp250.000.000.',
     'Klaim wajib disertai video unboxing atau foto barang, dan tidak diterima bila barang sudah diterima lebih dari 3 hari kalender. Penggantian paling lambat 14 hari kerja setelah dokumen lengkap dan investigasi selesai.',
