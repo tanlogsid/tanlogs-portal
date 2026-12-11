@@ -483,7 +483,7 @@ export const bindArea = (run) => {
   okc(); dkc(); dkl()
   const go_ = () => { AF = { ok: $('#af-ok').value.trim(), okc: $('#af-okc').value.trim(), dk: $('#af-dk').value.trim(), dkc: $('#af-dkc').value.trim(), dkl: $('#af-dkl').value.trim(), kg: $('#af-kg').value, p: $('#af-p').value, l: $('#af-l').value, t: $('#af-t').value, nv: $('#af-nv').value }; try { localStorage.setItem('tanlogs_area', JSON.stringify(AF)) } catch { /* abaikan */ } run(AF) }
   $('#af-go').onclick = go_
-  document.querySelectorAll('[id^="af-"]').forEach((x) => x.tagName === 'INPUT' && (x.onkeydown = (ev) => ev.key === 'Enter' && go_()))
+  document.querySelectorAll('[id^="af-"]').forEach((x) => x.tagName === 'INPUT' && (x.onkeydown = (ev) => { if (ev.key === 'Enter') go_() }))
   return go_
 }
 export const termsHtml = (vendors) => `<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Syarat & ketentuan</summary>${[['Umum', TERMS.umum], ...vendors.filter((v) => TERMS[v]).map((v) => [v, TERMS[v]])].map(([t, l]) => `<p style="margin:8px 0 2px"><b>${e(t)}</b></p><ol style="margin:0 0 0 18px;padding:0">${l.map((x) => typeof x === 'string' ? `<li style="margin:2px 0">${e(x)}</li>` : `<li style="margin:2px 0"><details><summary style="cursor:pointer">${e(x.t)}</summary><ul style="margin:2px 0 4px 16px;padding:0">${x.l.map((y) => `<li style="margin:2px 0">${e(y)}</li>`).join('')}</ul></details></li>`).join('')}</ol>`).join('')}</details>`
