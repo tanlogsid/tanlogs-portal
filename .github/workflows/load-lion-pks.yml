@@ -1,0 +1,53 @@
+# Isi tabel harga PKS Lion Parcel (0022) dari supabase/data/lion_pks/*.csv.gz.
+# Hanya dijalankan MANUAL oleh pemilik dari tab Actions (tombol "Run workflow").
+name: load-lion-pks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Migrasi 0022 dan isi data
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          eval "$(python3 - <<'PY'
+          import os, re, shlex
+          # Diurai manual (bukan urlsplit) supaya tanda [ ] atau simbol di bagian password tidak mengganggu.
+          url = os.environ["SUPABASE_DB_URL"].strip()
+          m = re.match(r"^postgres(?:ql)?://([^:@/]+)(?::.*)?@([^@:/]+)(?::(\d+))?(?:/([^?]*))?", url)
+          if not m:
+              raise SystemExit("SUPABASE_DB_URL tidak dikenali")
+          user, host, port, db = m.groups()
+          for k, v in {"PGHOST": host, "PGPORT": port or "5432", "PGUSER": user, "PGDATABASE": db or "postgres"}.items():
+              print(f"export {k}={shlex.quote(v)}")
+          PY
+          )"
+          # Buang spasi atau baris baru yang ikut tertempel di secret
+          PGPASSWORD="$(printf '%s' "$PGPASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          export PGPASSWORD
+          echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
+          P=/usr/lib/postgresql/17/bin/psql
+          $P -v ON_ERROR_STOP=1 -q -f supabase/migrations/0022_lion_pks.sql
+          gunzip -c supabase/data/lion_pks/rate.csv.gz > /tmp/rate.csv
+          gunzip -c supabase/data/lion_pks/fwd.csv.gz > /tmp/fwd.csv
+          $P -v ON_ERROR_STOP=1 -q <<'SQL'
+          begin;
+          truncate public.lion_pks_rate, public.lion_pks_fwd;
+          \copy public.lion_pks_rate (product,o3,d3,w_from,w_to,flat,rate,sla) from '/tmp/rate.csv' with (format csv)
+          \copy public.lion_pks_fwd (product,c3,kec,kota,ket,fwd_origin,sla_origin,fwd_dest,sla_dest) from '/tmp/fwd.csv' with (format csv)
+          commit;
+          select product, count(*) from public.lion_pks_rate group by 1 order by 1;
+          SQL
