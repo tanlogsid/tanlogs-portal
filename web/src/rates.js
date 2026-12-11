@@ -96,8 +96,9 @@ async function idxQuotes(o, d, kg) {
   const di = hit[1], tk = tolKg(kg), rows = []
   for (const [key, svc, label, mn] of [['r', 'Reguler', 'Reguler', 1], ['l', 'Lite', 'Lite (ekonomis)', 1], ['c', 'iDtruck', 'iDtruck (kargo)', 10]]) {
     const per = T[key][di]; if (!per) continue
+    if (key === 'l' && Number(kg) > 0.3) continue // Lite hanya untuk paket maksimal 300 gram (user 2026-12-11)
     const kk = Math.max(mn, tk), s = I.sla[T['s' + key][di]] || ''
-    rows.push({ vendor: 'ID Express', svc, label, kg: kk, base: per * kk, fwd: 0, pub: per * kk, sla: s ? s.replace('-', '–') + ' hari' : '', slaParts: '', notes: [`Tarif ${rp(per)}/kg${mn > 1 ? `, minimal ${mn} kg` : ''}`], terms: [mn > 1 ? `Kargo per kg, minimal ${mn} kg` : 'Per kg', 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)'], area: `${hit[0][0]}, ${hit[0][1]}` })
+    rows.push({ vendor: 'ID Express', svc, label, kg: kk, base: per * kk, fwd: 0, pub: per * kk, sla: s ? s.replace('-', '–') + ' hari' : '', slaParts: '', notes: [`Tarif ${rp(per)}/kg${mn > 1 ? `, minimal ${mn} kg` : ''}`], terms: [mn > 1 ? `Kargo per kg, minimal ${mn} kg` : key === 'l' ? 'Lite: khusus paket maksimal 300 gram' : 'Per kg', 'Berat dibulatkan dengan toleransi 0,30 kg (1,30 kg = 1 kg; 1,31 kg = 2 kg)'], area: `${hit[0][0]}, ${hit[0][1]}` })
   }
   return { rows }
 }
@@ -134,7 +135,7 @@ export const TERMS = {
   Sicepat: ['Reguler dan Best: tarif per kg dengan minimal berat sesuai tujuan. Gokil (kargo): harga kg pertama sesuai minimal berat (umumnya 10 kg), lalu per kg.', 'Packing kayu: (P+5) + (L+5) + (T+5) × Rp1.300, minimum Rp14.672 (ketentuan Sicepat).', 'Ganti rugi tanpa asuransi maksimal 10× ongkir atau harga barang (diambil yang terendah), maksimal Rp1.000.000; dokumen maksimal Rp50.000. Dengan asuransi maksimal Rp50.000.000.', 'Klaim: kehilangan total maksimal 14 hari kalender, kehilangan sebagian 2 hari kalender, kerusakan 2 hari kerja.', 'Barang berbahaya dan barang terlarang (narkotika, senjata, emas/logam mulia, uang tunai, makanan mudah busuk, hewan, dll.) tidak diterima.'],
   'ID Express': [
     'Pembulatan berat ID Express (toleransi 0,30 kg): 0–1,30 kg = 1 kg; 1,31–2,30 kg = 2 kg; 2,31–3,30 kg = 3 kg; dan seterusnya. Berat volume (P × L × T ÷ 6.000) tetap dibandingkan dengan berat aktual.',
-    'Tarif mengikuti ratecard publish resmi ID Express per kecamatan tujuan: Reguler dan Lite per kg (1 Oktober 2026), iDtruck/kargo per kg minimal 10 kg (15 April 2026).',
+    'Tarif mengikuti ratecard publish resmi ID Express per kecamatan tujuan: Reguler per kg (1 Oktober 2026), Lite khusus paket maksimal 300 gram (1 Oktober 2026), iDtruck/kargo per kg minimal 10 kg (15 April 2026).',
     'Ganti rugi tanpa asuransi: nilai barang atau 10× ongkir, diambil yang terendah, maksimal Rp1.000.000. Dengan asuransi maksimal Rp250.000.000.',
     'Klaim wajib disertai video unboxing atau foto barang, dan tidak diterima bila barang sudah diterima lebih dari 3 hari kalender. Penggantian paling lambat 14 hari kerja setelah dokumen lengkap dan investigasi selesai.',
     'ID Express hanya mengganti kerugian akibat kelalaian karyawan/agennya. Tidak bertanggung jawab atas kerusakan karena kemasan pengirim yang tidak sempurna, kelalaian penjual, atau paket yang ditahan Bea Cukai/pihak berwenang.',
