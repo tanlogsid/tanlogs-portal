@@ -43,5 +43,6 @@ export function sicepatTariff(x) {
 // Daftar tujuan yang punya tarif resmi (untuk saran isian kota).
 let DL = null
 export const tariffDests = () => DL || (DL = [...new Set([...Object.values(LION_T).flatMap((t) => Object.keys(t)).map((k) => k.replace(/ KAB$/, ' (KAB)')), ...Object.keys(SC_T.reg)])].sort())
-export const LION_SVC = Object.keys(LION_T)
+// Minipack dan Bigpack Fast tidak ditawarkan TANLOGS (user 2026-12-10/11).
+export const LION_SVC = Object.keys(LION_T).filter((k) => !['MINIPACK', 'BIGPACKFAST'].includes(k))
 export const vendorTariff = (vendor, svc, dst, w) => (vendor === 'Lion Parcel' ? lionTariff({ svc, dst, w }) : vendor === 'Sicepat' ? sicepatTariff({ svc, dst, w }) : null)

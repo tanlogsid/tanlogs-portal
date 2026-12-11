@@ -10,7 +10,7 @@ export const kgUp = (w) => Math.max(1, Math.ceil((Number(w) || 0) - 1e-9))
 export const tolKg = (w) => { const x = Number(w) || 0; return x <= 1.3 ? 1 : Math.ceil(Math.round((x - 0.3) * 100) / 100 - 1e-9) }
 const rp = (n) => 'Rp' + Math.round(Number(n) || 0).toLocaleString('id-ID')
 const lidx = () => getJ('lion/idx.json')
-export const LPROD = { VIPPACK: 'Vippack (sameday/udara)', REGPACK: 'Regpack (reguler)', JAGOPACK: 'Jagopack (ekonomis)', BOSSPACK: 'Bosspack (cepat)', BIGPACK: 'Bigpack (kargo)', BIGPACKFAST: 'Bigpack Fast' }
+export const LPROD = { VIPPACK: 'Vippack (sameday/udara)', REGPACK: 'Regpack (reguler)', JAGOPACK: 'Jagopack (ekonomis)', BOSSPACK: 'Bosspack (cepat)', BIGPACK: 'Bigpack (kargo)' }
 export async function kotaList() { const i = await lidx(); return i ? Object.keys(i.k) : [] }
 // Semua kecamatan/kelurahan di kota (bisa lebih dari satu kode kota Lion, mis. Bandung kota & kabupaten).
 async function areaRows(kota) {
@@ -46,7 +46,7 @@ async function lionQuotes(o, d, kg) {
   const errs = []
   i.p.forEach((p, bit) => {
     const e = oc[p]?.[da.c3]; if (!e || !(da.mask & (1 << bit))) return
-    if (p === 'MINIPACK') return // TANLOGS tidak menawarkan Minipack (user 2026-12-10)
+    if (p === 'MINIPACK' || p === 'BIGPACKFAST') return // tidak ditawarkan TANLOGS (user 2026-12-10/11)
     const big = /^BIGPACK/.test(p), tk = tolKg(kg)
     if (big && tk > 100) return errs.push(`${LPROD[p] || p}: maksimal 100 kg per STT, pecah jadi beberapa STT`)
     if (p === 'VIPPACK' && tk > 10) return errs.push('Vippack: maksimal 10 kg')
@@ -97,7 +97,7 @@ export const TERMS = {
     { t: 'Batas per layanan', l: [
       'VIPPACK: pengiriman cepat/sameday antarkota dan antarpulau via udara, maksimal 10 kg.',
       'REGPACK: pengiriman reguler domestik, estimasi 2–3 hari (tidak termasuk Minggu dan hari libur nasional).',
-      'BIGPACK / BIGPACK FAST: paket kargo minimal 10 kg, maksimal 100 kg per STT. Pita berat pertama dihitung flat, kg berikutnya per kg.',
+      'BIGPACK: paket kargo minimal 10 kg, maksimal 100 kg per STT. Pita berat pertama dihitung flat, kg berikutnya per kg.',
       'INTERPACK (internasional): maksimal 30 kg per STT (berat aktual atau volume); untuk Singapura dan Malaysia salah satu sisi maksimal 100 cm.',
     ] },
     { t: 'Barang terlarang & Dangerous Goods', l: [
