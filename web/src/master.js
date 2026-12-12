@@ -1556,3 +1556,133 @@ I.np = () => {
 // Portal klien tidak memuat file ini, jadi Cek Ongkir klien tetap seperti sebelumnya.
 V.ok = V.kl
 I.ok = I.kl
+
+// ---------- API ID Express Tahap 2/3 (disiapkan 2026-12-12) ----------------------------------------
+// Hanya tampil untuk master bila app_settings idx_api_on = 'true' (dinyalakan setelah kunci ID Express dipasang),
+// jadi aman digabung sebelum API aktif. Semua panggilan lewat Edge Function idx-order (kunci tidak ke browser).
+const idxOn = () => S.me?.role === 'master' && String(M.settings.idx_api_on) === 'true'
+async function idxFn(body) {
+  const { data, error } = await S.sb.functions.invoke('idx-order', { body })
+  if (error || !data?.ok) {
+    let msg = data?.error
+    if (!msg && error?.context?.json) { try { msg = (await error.context.json()).error } catch { /* abaikan */ } }
+    throw new Error(msg || 'Fungsi idx-order belum dipasang')
+  }
+  return data
+}
+// Barcode Code 128-B (SVG) untuk label resi.
+const C128 = '212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ')
+export function code128(txt, h = 60) {
+  const s = String(txt).replace(/[^\x20-\x7e]/g, ''), codes = [104, ...[...s].map((ch) => ch.charCodeAt(0) - 32)]
+  codes.push(codes.reduce((a, c, i) => a + c * (i || 1), 0) % 103, 106)
+  let x = 10, bars = ''
+  for (const c of codes) [...C128[c]].forEach((w, i) => { if (i % 2 === 0) bars += `<rect x="${x}" y="0" width="${w}" height="${h}"/>`; x += Number(w) })
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + 10} ${h}" preserveAspectRatio="none" style="width:100%;height:${h}px">${bars}</svg>`
+}
+// Label resi ID Express (100 × 150 mm): resi + barcode, kode sortir, pengirim, penerima, berat, layanan, isi, nilai, SLA.
+export function idxLabels(L) {
+  const st = M.settings, svc = { '00': 'STD', '03': 'iDlite', '06': 'iDtruck' }
+  const w = window.open('', '_blank'); if (!w) return tst('Izinkan pop-up untuk mencetak label')
+  const one = (b) => `<div class="lb"><div class="hd"><b>ID EXPRESS</b><span>${e(svc[b.idx_express_type] || b.service || 'STD')} · ${b.idx_service_type === '01' ? 'DROP OFF' : 'PICKUP'}</span></div>
+  <div class="sc">${e(b.idx_sorting_code || '')}</div><div class="bc">${code128(b.awb, 70)}</div><div class="awb">${e(b.awb)}</div>
+  <div class="bx"><small>PENERIMA</small><b>${e(b.receiver_name)}</b> · ${e(b.phone)}<br>${e(b.address)}<br>${e([b.district, b.city].filter(Boolean).join(', '))}${b.zip_code ? ' ' + e(b.zip_code) : ''}</div>
+  <div class="bx"><small>PENGIRIM</small><b>${e(b.shipper_name || st.company_name || 'TANLOGS')}</b> · ${e(st.idx_sender_phone || '')}<br>${e(st.idx_sender_address || '')}</div>
+  <div class="gr"><div><small>BERAT</small>${e(b.weight_kg)} kg</div><div><small>DIMENSI</small>${b.length_cm ? `${e(b.length_cm)}×${e(b.width_cm)}×${e(b.height_cm)}` : '–'}</div><div><small>NILAI</small>${b.goods_value ? rp(b.goods_value) : '–'}</div><div><small>COD</small>Non-COD</div></div>
+  <div class="bx"><small>ISI</small>${e(b.contents || 'Paket')}${b.idx_min_sla ? ` · SLA ${b.idx_min_sla}-${b.idx_max_sla} hari` : ''}</div>
+  <div class="ft"><span>Order ${e(b.idx_order_no || '')}</span><span>${e(b.client_ref || 'BK-' + String(b.id).slice(0, 8).toUpperCase())}</span><span>${fd(b.idx_sent_at || b.created_at)}</span></div></div>`
+  w.document.open(); w.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Label ID Express ${L.length} resi</title><style>
+  @page{size:100mm 150mm;margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font:11px/1.35 Arial,Helvetica,sans-serif;color:#000}
+  .lb{width:100mm;height:150mm;padding:4mm;page-break-after:always;display:flex;flex-direction:column;gap:2mm;overflow:hidden}.hd{display:flex;justify-content:space-between;border-bottom:2px solid #000;padding-bottom:1mm;font-size:13px}
+  .sc{font-size:30px;font-weight:700;text-align:center;letter-spacing:2px;border:2px solid #000;padding:1mm}.awb{text-align:center;font-size:16px;font-weight:700;letter-spacing:1px}.bc svg{fill:#000}
+  .bx{border:1px solid #000;padding:1.5mm}small{display:block;font-size:8px;color:#333;font-weight:700}.gr{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid #000}.gr div{padding:1.5mm;border-right:1px solid #000}.gr div:last-child{border:0}
+  .ft{margin-top:auto;display:flex;justify-content:space-between;font-size:9px;border-top:1px solid #000;padding-top:1mm}</style></head><body>${L.map(one).join('')}</body></html>`)
+  w.document.close()
+  logEv('download.idx_label', L.length + ' resi', { resi: L.map((b) => b.awb) })
+  if (!navigator.webdriver) try { w.focus(); w.print() } catch { /* Ctrl+P */ }
+}
+{
+  const vBk = V.bk, iBk = I.bk, vOk = V.ok, iOk = I.ok
+  V.bk = () => vBk() + (idxOn() ? `<div class="c" style="margin-top:14px" id="idx-card"><h3>API ID Express</h3><p class="mu">Centang booking ID Express berstatus Menunggu di tabel, lalu kirim. Resi, kode sortir, dan SLA langsung terisi dan booking menjadi Diproses. Batal hanya bisa sebelum paket di-pickup. Area tujuan dicocokkan dari kota + kecamatan booking (sama seperti file Upload ID Express).</p>
+  <div class="tools"><select id="idx-st"><option value="00">Pickup (dijemput)</option><option value="01">Drop off (antar ke cabang)</option></select><label class="mu">Mulai pickup <input type="datetime-local" id="idx-pk"></label><button class="btn s" id="idx-go">🚀 Kirim terpilih ke ID Express</button><button class="btn" id="idx-lb">🏷 Cetak label terpilih</button><label class="mu"><input type="checkbox" id="idx-all"> Pilih semua di tabel</label></div>
+  <div class="tools" style="margin-top:8px"><span class="mu">Nomor resi cadangan: <b id="idx-pool">…</b></span><input id="idx-n" type="number" min="1" max="10000" value="50" style="width:90px"><button class="btn" id="idx-bk">Ambil nomor cadangan (30 hari)</button><button class="btn" id="idx-rb">Perpanjang semua 30 hari</button></div><div id="idx-out" style="margin-top:8px"></div></div>` : '')
+  I.bk = () => {
+    iBk()
+    if (!idxOn()) return
+    const byId = (id) => S.BK.find((x) => x.id === id)
+    // Tambah kotak pilih / tombol API pada baris tabel booking.
+    const deco = () => document.querySelectorAll('#btb tr').forEach((tr) => {
+      const id = tr.querySelector('[data-proc],[data-bawb]')?.dataset.proc || [...tr.querySelectorAll('small')].map((s) => S.BK.find((b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase() === s.textContent)?.id).find(Boolean)
+      const b = id && byId(id); if (!b || b.vendor !== 'ID Express' || tr.querySelector('.idx-c')) return
+      const td = tr.lastElementChild, span = document.createElement('div'); span.className = 'idx-c'; span.style.marginTop = '4px'
+      span.innerHTML = b.idx_state === 'terkirim' && b.awb ? `<small class="mu">API · sortir ${e(b.idx_sorting_code || '–')}${b.idx_min_sla ? ` · SLA ${b.idx_min_sla}-${b.idx_max_sla} hr` : ''}</small><br><label><input type="checkbox" data-idxsel="${e(b.id)}"> pilih</label> <button class="btn s" data-idxlbl="${e(b.id)}">🏷 Label</button> <button class="btn s" data-idxupd="${e(b.id)}" title="Kirim ulang data booking yang sudah diubah">Ubah</button> <button class="btn s" data-idxcan="${e(b.id)}">Batal resi</button>`
+        : b.status === 'Menunggu' ? `<label><input type="checkbox" data-idxsel="${e(b.id)}"> kirim via API</label>${b.idx_error ? `<br><small class="err">${e(b.idx_error)}</small>` : ''}` : ''
+      td.appendChild(span)
+    })
+    const obs = new MutationObserver(deco); obs.observe($('#btb'), { childList: true }); deco()
+    const sel = () => [...document.querySelectorAll('[data-idxsel]:checked')].map((x) => byId(x.dataset.idxsel)).filter(Boolean)
+    const out = (h) => ($('#idx-out').innerHTML = h)
+    const refresh = async (ids) => { const { data } = await S.sb.from('bookings').select('*').in('id', ids); (data || []).forEach((r) => Object.assign(byId(r.id) || {}, r)); $('#bf').onchange() }
+    const pool = async () => { const { count } = await S.sb.from('idx_waybill_pool').select('waybill_no', { count: 'exact', head: true }).is('used_at', null).gt('expire_at', new Date().toISOString()); $('#idx-pool').textContent = count ?? 0 }
+    pool()
+    $('#idx-all').onchange = () => document.querySelectorAll('[data-idxsel]').forEach((x) => (x.checked = $('#idx-all').checked))
+    $('#idx-go').onclick = async () => {
+      const L = sel().filter((b) => b.status === 'Menunggu' && b.idx_state !== 'terkirim'); if (!L.length) return tst('Centang booking ID Express berstatus Menunggu')
+      const items = [], bad = []
+      for (const b of L) { const a = idxArea(b.city, b.district, b.address); if (a.d) items.push({ id: b.id, p: a.p, c: a.c, d: a.d }); else bad.push(`${b.receiver_name}: ${a.note}`) }
+      if (bad.length && !confirm(`${bad.length} booking dilewati karena area tidak cocok:\n${bad.slice(0, 8).join('\n')}\n\nLanjut kirim ${items.length} booking lainnya?`)) return
+      if (!items.length) return out(`<p class="err">${e(bad.join(' · '))}</p>`)
+      const pk = $('#idx-pk').value ? Math.floor(new Date($('#idx-pk').value).getTime() / 1000) : undefined
+      $('#idx-go').disabled = true; out('<p class="mu">Mengirim ke ID Express…</p>')
+      try {
+        const r = await idxFn({ action: 'create', items, serviceType: $('#idx-st').value, pickupStart: pk })
+        const ok = r.results.filter((x) => x.ok), no = r.results.filter((x) => !x.ok)
+        out(`<p><b>${ok.length}</b> resi dibuat${no.length ? `, <b class="err">${no.length} gagal</b>` : ''}.</p>${no.length ? `<ul>${no.map((x) => `<li>${e(byId(x.id)?.receiver_name || x.id)}: ${e(x.error)}</li>`).join('')}</ul>` : ''}${ok.length ? `<p class="mu">Resi masuk ke daftar kiriman saat file order ID Express diimpor di Laporan Vendor (seperti biasa); status sesudahnya ikut webhook.</p>` : ''}`)
+        await refresh(r.results.map((x) => x.id)); pool()
+      } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } finally { $('#idx-go').disabled = false }
+    }
+    $('#idx-lb').onclick = () => { const L = sel().filter((b) => b.idx_state === 'terkirim' && b.awb); if (!L.length) return tst('Centang booking yang sudah punya resi API'); idxLabels(L) }
+    $('#idx-bk').onclick = async () => { const n = Number($('#idx-n').value); if (!(n >= 1 && n <= 10000)) return tst('Jumlah 1–10.000'); try { const r = await idxFn({ action: 'book', total: n, days: 30 }); tst(r.count + ' nomor cadangan disimpan'); pool() } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
+    $('#idx-rb').onclick = async () => {
+      const { data } = await S.sb.from('idx_waybill_pool').select('waybill_no').is('used_at', null); const wb = (data || []).map((x) => x.waybill_no)
+      if (!wb.length) return tst('Tidak ada nomor cadangan')
+      try { const r = await idxFn({ action: 'rebook', waybills: wb, days: 30 }); tst(r.count + ' nomor diperpanjang'); pool() } catch (err) { out(`<p class="err">${e(err.message)}</p>`) }
+    }
+    const orig = $('#m').onclick
+    $('#m').onclick = async (ev) => {
+      const t = ev.target.closest('[data-idxlbl],[data-idxcan],[data-idxupd]')
+      if (!t) return orig?.(ev)
+      const b = byId(t.dataset.idxlbl || t.dataset.idxcan || t.dataset.idxupd)
+      if (t.dataset.idxlbl) return idxLabels([b])
+      if (t.dataset.idxcan && !confirm(`Batalkan resi ID Express ${b.awb}? Booking kembali ke Menunggu.`)) return
+      t.disabled = true
+      try {
+        if (t.dataset.idxcan) { await idxFn({ action: 'cancel', id: b.id }); tst('Resi dibatalkan') }
+        else { const a = idxArea(b.city, b.district, b.address); if (!a.d) throw new Error(a.note); await idxFn({ action: 'update', id: b.id, p: a.p, c: a.c, d: a.d }); tst('Data resi diperbarui di ID Express') }
+        await refresh([b.id])
+      } catch (err) { tst(err.message); t.disabled = false }
+    }
+  }
+  // Cek Ongkir admin: pembanding tarif & SLA langsung dari API ID Express (khusus master).
+  V.ok = () => vOk() + (idxOn() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API ID Express</h3><p class="mu">Tarif publish, tarif khusus akun (clientRate), dan SLA langsung dari ID Express untuk tujuan + berat di atas. Asal = kota Data asal (pickup) di Booking Masuk. Hanya master.</p><button class="btn" id="idx-fee">Cek tarif ID Express</button><div id="idx-fr" style="margin-top:8px"></div></div>` : '')
+  I.ok = () => {
+    iOk()
+    if (!idxOn() || !$('#idx-fee')) return
+    $('#idx-fee').onclick = async () => {
+      const dk = $('#af-dk').value.trim(), dkc = $('#af-dkc').value.trim(), kg = Number($('#af-kg').value) || 0
+      const vol = (Number($('#af-p').value) || 0) * (Number($('#af-l').value) || 0) * (Number($('#af-t').value) || 0)
+      const a = idxArea(dk, dkc, ''); if (!a.d) return ($('#idx-fr').innerHTML = `<p class="err">${e(a.note || 'Isi kota dan kecamatan tujuan')}</p>`)
+      if (!(kg > 0)) return ($('#idx-fr').innerHTML = '<p class="err">Isi berat</p>')
+      $('#idx-fr').innerHTML = '<p class="mu">Menghubungi ID Express…</p>'
+      const NM = { '00': 'STD (Reguler)', '03': 'iDlite', '06': 'iDtruck' }, row = []
+      try {
+        for (const [t, div] of [['00', 6000], ['03', 6000], ['06', 4000]]) {
+          const w = Math.max(kg, vol / div)
+          const r = await idxFn({ action: 'fee', p: a.p, c: a.c, d: a.d, weight: Math.round(w * 100) / 100, expressType: t }).catch((err) => ({ err }))
+          if (r.err) { row.push(`<tr><td>${NM[t]}</td><td colspan="4" class="mu">${e(r.err.message)}</td></tr>`); continue }
+          for (const x of r.rates) row.push(`<tr><td><b>${e(NM[x.expressType] || x.expressType || NM[t])}</b></td><td>${Math.round(w * 100) / 100} kg</td><td>${rp(x.publishRate)}</td><td>${x.clientRate ? rp(x.clientRate) : '–'}</td><td>${x.minSla ?? '?'}–${x.maxSla ?? '?'} hari</td></tr>`)
+        }
+        $('#idx-fr').innerHTML = `<p class="mu">Tujuan ID Express: ${e(a.d + ', ' + a.c + ', ' + a.p)}</p><div class="tw"><table><tr><th>Layanan</th><th>Berat dikirim</th><th>Tarif publish</th><th>Tarif akun (clientRate)</th><th>SLA</th></tr>${row.join('')}</table></div>`
+      } catch (err) { $('#idx-fr').innerHTML = `<p class="err">${e(err.message)}</p>` }
+    }
+  }
+}
