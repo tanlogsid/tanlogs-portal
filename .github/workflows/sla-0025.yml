@@ -1,0 +1,45 @@
+# Pasang SQL 0025 (kolom SLA) dan tampilkan ringkasan data untuk isi SLA (perintah pemilik 2026-12-12).
+# Hanya manual (workflow_dispatch), atas perintah pemilik 2026-12-12.
+name: sla-0025
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Pasang 0025
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          eval "$(python3 - <<'PY'
+          import os, re, shlex
+          # Diurai manual (bukan urlsplit) supaya tanda [ ] atau simbol di bagian password tidak mengganggu.
+          url = os.environ["SUPABASE_DB_URL"].strip()
+          m = re.match(r"^postgres(?:ql)?://([^:@/]+)(?::.*)?@([^@:/]+)(?::(\d+))?(?:/([^?]*))?", url)
+          if not m:
+              raise SystemExit("SUPABASE_DB_URL tidak dikenali")
+          user, host, port, db = m.groups()
+          for k, v in {"PGHOST": host, "PGPORT": port or "5432", "PGUSER": user, "PGDATABASE": db or "postgres"}.items():
+              print(f"export {k}={shlex.quote(v)}")
+          PY
+          )"
+          # Buang spasi atau baris baru yang ikut tertempel di secret
+          PGPASSWORD="$(printf '%s' "$PGPASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          export PGPASSWORD
+          echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
+          P=/usr/lib/postgresql/17/bin/psql
+          $P -v ON_ERROR_STOP=1 -f supabase/migrations/0025_sla.sql
+          $P -c "select bucket_id, count(*), min(name), max(name) from storage.objects group by 1"
+          $P -c "select vendor, count(*) total, count(*) filter (where status=5) pod, count(sla_days) sla, count(delivered_at) dlv, min(ship_date), max(ship_date) from public.shipments group by 1"
