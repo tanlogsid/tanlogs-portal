@@ -2,8 +2,8 @@
 // Akses data master hanya untuk akun berperan master yang aktif, dijaga oleh RLS.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
-import { S as UI, logEv, startUI, stopUI, mapShip, mapInv, scope, X } from './ui.js'
-import { M, rebuildQuoteFactors } from './master.js'
+import { S as UI, logEv, startUI, stopUI, mapShip, mapInv, scope, X, tst, again } from './ui.js'
+import { M, rebuildQuoteFactors, backfillSla } from './master.js'
 
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
@@ -123,7 +123,7 @@ async function start() {
   show($('#lg'), false)
   startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGS Master (Internal)')
   if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
-  autoQuoteFactors()
+  autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {})
 }
 // Faktor harga Cek Ongkir diperbarui otomatis (tanpa menekan tombol) bila ada klien yang belum punya
 // faktor atau faktornya lebih tua dari 12 jam. Aturan harga tetap dari Master Klien.

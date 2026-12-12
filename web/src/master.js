@@ -642,6 +642,61 @@ const insSell = (cl, vendor, vins, nv) => {
 }
 const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n))
 
+// Isi SLA + tanggal diterima untuk resi lama (user 2026-12-12, "jalankan dari data yang sudah ada"):
+// 1) dari semua laporan vendor yang pernah diunggah (bucket vendor-reports), 2) bila tidak ada di file, SLA dari ratecard resmi.
+// Berjalan otomatis saat admin dibuka (maks. sekali per 6 jam) hanya bila masih ada resi tanpa SLA.
+export async function backfillSla(opt = {}) {
+  const need = S.ALL.filter((d) => (!d.sla && d.st !== 4) || (d.st === 5 && !d.dlv))
+  if (!need.length) return { n: 0 }
+  const key = 'tanlogs_sla_fill', last = Number(localStorage.getItem(key) || 0)
+  if (!opt.force && Date.now() - last < 6 * 3600e3) return { n: 0, skip: true }
+  localStorage.setItem(key, String(Date.now()))
+  const byAwb = new Map(need.map((d) => [d.awb, d])), found = new Map()
+  // 1) File laporan vendor yang tersimpan
+  const days = await S.sb.storage.from('vendor-reports').list('', { limit: 1000 })
+  for (const dir of days.data || []) {
+    const fl = await S.sb.storage.from('vendor-reports').list(dir.name, { limit: 1000 })
+    for (const f of fl.data || []) {
+      if (!/\.xlsx$/i.test(f.name)) continue
+      const dl = await S.sb.storage.from('vendor-reports').download(`${dir.name}/${f.name}`); if (dl.error) continue
+      let raw; try { raw = await readSheet(dl.data) } catch { continue }
+      const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase())
+      const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null; if (!kind) continue
+      for (const r0 of raw.slice(1)) {
+        const r = Object.fromEntries(h.map((k, i) => [k, r0[i] instanceof Date ? r0[i].toISOString().slice(0, 10) : r0[i] ?? undefined])), x = ROWS[kind](r)
+        if (!x.awb || !byAwb.has(x.awb)) continue
+        const o = found.get(x.awb) || {}; if (!o.sla && x.sla) o.sla = x.sla; if (!o.dlv && x.dlv) o.dlv = x.dlv; if (!o.dkec && x.dkec) { o.dkec = x.dkec; o.dst = x.dst; o.svc = x.svc }
+        found.set(x.awb, o)
+      }
+    }
+  }
+  // 2) SLA ratecard resmi (asal = kota asal pickup di pengaturan, bawaan Jakarta Barat)
+  const oK = M.settings.idx_origin_city || 'JAKARTA BARAT', cache = {}
+  for (const d of need) {
+    const o = found.get(d.awb) || {}
+    if (!d.sla && !o.sla) {
+      if (d.vendor === 'ID Express' && o.dkec) { const k = `i|${o.dst}|${o.dkec}|${d.svc}`; if (!(k in cache)) cache[k] = await idxSla(oK, o.dst, o.dkec, d.svc || ''); o.sla = cache[k] }
+      else if (d.vendor !== 'ID Express' && d.dst) {
+        const k = `p|${d.vendor}|${d.dst}`
+        if (!(k in cache)) { try { cache[k] = (await publishQuotes({ kota: oK }, { kota: d.dst, kec: '' }, 1)).rows } catch { cache[k] = [] } }
+        const sv = String(d.svc || '').toUpperCase(), row = cache[k].find((r) => r.vendor === d.vendor && (String(r.svc).toUpperCase() === sv || String(r.label).toUpperCase().startsWith(sv.split(' ')[0]))) || null
+        const m = String(row?.sla || '').match(/(\d+)\D*(\d+)?/); if (m) o.sla = Number(m[2] || m[1])
+      }
+    }
+    found.set(d.awb, o)
+  }
+  let n = 0
+  for (const d of need) {
+    const o = found.get(d.awb) || {}, patch = {}
+    if (!d.sla && o.sla) patch.sla_days = o.sla
+    if (d.st === 5 && !d.dlv && o.dlv) patch.delivered_at = o.dlv
+    if (!Object.keys(patch).length) continue
+    const r = await S.sb.from('shipments').update(patch).eq('awb', d.awb); if (r.error) { if (/sla_days|delivered_at/.test(r.error.message)) return { n, error: r.error }; continue }
+    if (patch.sla_days) d.sla = patch.sla_days; if (patch.delivered_at) d.dlv = patch.delivered_at; n++
+  }
+  if (n) logEv('import.sla_backfill', 'otomatis', { resi: n })
+  return { n }
+}
 V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div>`
 let VRX = null
 I.vd = () => {
