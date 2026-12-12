@@ -241,26 +241,40 @@ export const slaInfo = (d) => {
   return { k: lead > d.sla ? 'late' : 'on', lead, done: false }
 }
 const SLAK = { ok: ['SLA tercapai', 'ok'], late: ['SLA terlambat', 'er'], on: ['Proses kirim', 'pr'], na: ['Belum ada data SLA', 'mu'] }
-const slaBadge = (d) => { const i = slaInfo(d); return i.k === 'na' ? '<span style="color:var(--mu)">–</span>' : `<span class="b ${i.k === 'ok' ? 'ok' : i.k === 'late' ? 'er' : 'wa'}">${i.done ? SLAK[i.k][0] : i.k === 'late' ? 'Proses kirim (lewat SLA)' : 'Proses kirim'}</span>` }
+const slaBadge = (d) => { const c = slaCat(d); return `<span class="b ${c === 'ok' ? 'ok' : c === 'late' ? 'er' : c === 'on' ? 'wa' : ''}">${slaLabel(d)}</span>` }
 let SLAF = ''
 const slaRows = (l) => l.map((d) => { const i = slaInfo(d); return `<tr class="r" data-a="${e(d.awb)}"><td><b>${e(d.awb)}</b></td>${sk() ? `<td>${e(cn(d.cl))}</td>` : ''}<td>${e(d.vendor)}</td><td>${e(d.svc)}</td><td>${e(d.dst)}</td><td>${fd(d.date)}</td><td>${d.sla ? d.sla + ' hari' : '–'}</td><td>${d.dlv ? fd(new Date(d.dlv)) : '–'}</td><td>${i.lead != null ? i.lead + ' hari' + (i.done ? '' : ' (berjalan)') : '–'}</td><td><span class="b ${bd(d.st)}">${ST[d.st]}</span></td><td>${slaBadge(d)}</td></tr>` }).join('')
-// Performa SLA (disederhanakan atas permintaan user 2026-12-12): periode berjalan, 4 angka.
+// Performa SLA (user 2026-12-12): periode berjalan, 4 angka + per vendor; semua resi terbaca (retur dihitung terlambat).
+let SLAL = []
+const slaCat = (d) => { if (d.st < 4) return 'on'; if (d.st === 4) return 'late'; const k = slaInfo(d).k; return k === 'ok' ? 'ok' : k === 'late' ? 'late' : 'na' }
 const slaCard = () => {
   const A = S.D, E = A.length ? new Date(Math.max(...A.map((d) => d.date))) : new Date(), yr = E.getFullYear(), mo_ = E.getMonth()
   const D = A.filter((d) => d.date.getFullYear() === yr && d.date.getMonth() === mo_)
-  const by = { all: D, ok: [], late: [], on: [] }
-  D.forEach((d) => { if (d.st < 4) by.on.push(d); else if (d.st === 5) { const k = slaInfo(d).k; if (k === 'ok') by.ok.push(d); else if (k === 'late') by.late.push(d) } })
-  const dn = by.ok.length + by.late.length, pc = (n) => (dn ? ((n / dn) * 100).toFixed(1).replace('.', ',') + '%' : '–'), other = D.length - by.ok.length - by.late.length - by.on.length
+  const grp = (l) => { const g = { all: l, ok: [], late: [], on: [], na: [] }; l.forEach((d) => g[slaCat(d)].push(d)); return g }
+  const by = grp(D), pc = (g, n) => { const dn = g.ok.length + g.late.length; return dn ? ((n / dn) * 100).toFixed(1).replace('.', ',') + '%' : '–' }
   const k = (key, t, v, sub, c) => `<div class="c kpi" data-sla="${key}" style="cursor:pointer${SLAF === key ? ';outline:2px solid var(--pr)' : ''}" title="Klik untuk melihat daftar resi"><small>${t}</small><div style="color:var(--${c})">${v}</div><small style="color:var(--mu)">${sub}</small></div>`
-  const L = SLAF ? by[SLAF] || [] : [], T = { all: 'Total kirim', ok: 'SLA tercapai', late: 'SLA terlambat', on: 'Proses kirim' }
-  return `<div class="c" style="margin-top:14px"><h3>Performa SLA · ${MN[mo_]} ${yr}</h3><p style="margin-top:0;color:var(--mu)">SLA mengikuti janji vendor untuk layanan di resi tersebut, dihitung dari tanggal kirim sampai paket diterima. Klik angka untuk melihat daftar resinya.</p>
-  <div class="g k4">${k('all', 'Total kirim', D.length, 'periode berjalan', 'pr')}${k('ok', 'SLA tercapai', by.ok.length, pc(by.ok.length) + ' dari paket terkirim', 'ok')}${k('late', 'SLA terlambat', by.late.length, pc(by.late.length) + ' dari paket terkirim', 'er')}${k('on', 'Proses kirim', by.on.length, 'masih dalam perjalanan', 'pr')}</div>
-  ${other ? `<small style="color:var(--mu)">${other} resi lain: retur atau data SLA vendor belum tersedia.</small>` : ''}
-  ${SLAF ? `<h3 style="margin-top:14px">${T[SLAF]} (${L.length} resi) <button class="btn s" id="sla-x">Tutup</button></h3><div class="tw"><table><tr><th>Resi</th>${sk() ? '<th>Klien</th>' : ''}<th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Tgl kirim</th><th>SLA</th><th>Tgl diterima</th><th>Lama kirim</th><th>Status</th><th>Performa SLA</th></tr>${slaRows(L.slice(0, 1000)) || '<tr><td colspan="11" style="color:var(--mu)">Tidak ada resi.</td></tr>'}</table></div>${L.length > 1000 ? '<small class="mu">1.000 resi teratas yang tampil.</small>' : ''}` : ''}</div>`
+  const cell = (key, n) => `<td><a href="#" data-sla="${e(key)}"${SLAF === key ? ' style="font-weight:700"' : ''}>${n}</a></td>`
+  const vs = [...new Set(D.map((d) => d.vendor))].sort()
+  const [fk, fv] = SLAF.split('|'), L = SLAF ? (fv ? grp(D.filter((d) => d.vendor === fv)) : by)[fk] || [] : []
+  SLAL = L
+  const T = { all: 'Total kirim', ok: 'SLA tercapai', late: 'SLA terlambat', on: 'Proses kirim', na: 'Belum bisa dinilai' }
+  return `<div class="c" style="margin-top:14px"><h3>Performa SLA · ${MN[mo_]} ${yr}</h3><p style="margin-top:0;color:var(--mu)">SLA mengikuti janji vendor untuk layanan di resi tersebut, dihitung dari tanggal kirim sampai paket diterima. Paket retur dihitung terlambat. Klik angka untuk melihat dan mengunduh daftar resinya.</p>
+  <div class="g k4">${k('all', 'Total kirim', D.length, 'periode berjalan', 'pr')}${k('ok', 'SLA tercapai', by.ok.length, pc(by, by.ok.length) + ' dari paket selesai', 'ok')}${k('late', 'SLA terlambat', by.late.length, pc(by, by.late.length) + ' dari paket selesai', 'er')}${k('on', 'Proses kirim', by.on.length, 'masih dalam perjalanan', 'pr')}</div>
+  ${by.na.length ? `<small style="color:var(--mu)">${by.na.length} resi belum bisa dinilai (data SLA sedang dilengkapi otomatis saat admin dibuka). <a href="#" data-sla="na">Lihat</a></small>` : ''}
+  ${vs.length ? `<div class="tw" style="margin-top:10px"><table><tr><th>Vendor</th><th>Total kirim</th><th>SLA tercapai</th><th>SLA terlambat</th><th>Proses kirim</th><th>% tercapai</th></tr>${vs.map((v) => { const g = grp(D.filter((d) => d.vendor === v)); return `<tr><td><b>${e(v)}</b></td>${cell('all|' + v, g.all.length)}${cell('ok|' + v, g.ok.length)}${cell('late|' + v, g.late.length)}${cell('on|' + v, g.on.length)}<td><b>${pc(g, g.ok.length)}</b></td></tr>` }).join('')}</table></div>` : ''}
+  ${SLAF ? `<h3 style="margin-top:14px">${T[fk]}${fv ? ' · ' + e(fv) : ''} (${L.length} resi) <button class="btn s" id="sla-dl">⬇ Unduh Excel</button> <button class="btn s" id="sla-x">Tutup</button></h3><div class="tw"><table><tr><th>Resi</th>${sk() ? '<th>Klien</th>' : ''}<th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Tgl kirim</th><th>SLA</th><th>Tgl diterima</th><th>Lama kirim</th><th>Status</th><th>Performa SLA</th></tr>${slaRows(L.slice(0, 1000)) || '<tr><td colspan="11" style="color:var(--mu)">Tidak ada resi.</td></tr>'}</table></div>${L.length > 1000 ? '<small class="mu">1.000 resi teratas yang tampil; unduhan Excel berisi semua.</small>' : ''}` : ''}</div>`
+}
+const slaLabel = (d) => { const c = slaCat(d); return c === 'on' ? (slaInfo(d).k === 'late' ? 'Proses kirim (lewat SLA)' : 'Proses kirim') : c === 'late' ? (d.st === 4 ? 'SLA terlambat (retur)' : 'SLA terlambat') : c === 'ok' ? 'SLA tercapai' : 'Belum bisa dinilai' }
+const slaXlsx = async () => {
+  const L = SLAL, nm = `performa-sla-${SLAF.replace('|', '-').replace(/\s+/g, '-').toLowerCase()}-${S.U.cl || 'semua'}.xlsx`
+  const H = ['Resi', 'No eksternal', 'Klien', 'Vendor', 'Layanan', 'Tujuan', 'Tgl kirim', 'SLA (hari)', 'Tgl diterima', 'Lama kirim (hari)', 'Status', 'Performa SLA']
+  const R = L.map((d) => { const i = slaInfo(d); return [d.awb, d.ext || '', cn(d.cl), d.vendor, d.svc, d.dst, d.ymd, d.sla || '', d.dlv ? jkt(d.dlv) : '', i.lead ?? '', ST[d.st], slaLabel(d)] })
+  try { await writeExcelFile([H.map((v) => ({ value: v, fontWeight: 'bold' })), ...R.map((r) => r.map((v) => ({ value: v === '' ? null : v })))]).toFile(nm); logEv('export.sla', nm, { baris: L.length }); tst('Excel disimpan: ' + nm + ' (' + L.length + ' resi)') } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + ')') }
 }
 I.rs = () => {
   $('#sla-box').onclick = (ev) => {
-    const c = ev.target.closest('[data-sla]'); if (c) { SLAF = SLAF === c.dataset.sla ? '' : c.dataset.sla; $('#sla-box').innerHTML = slaCard(); return }
+    const c = ev.target.closest('[data-sla]'); if (c) { ev.preventDefault(); SLAF = SLAF === c.dataset.sla ? '' : c.dataset.sla; $('#sla-box').innerHTML = slaCard(); return }
+    if (ev.target.closest('#sla-dl')) return slaXlsx()
     if (ev.target.closest('#sla-x')) { SLAF = ''; $('#sla-box').innerHTML = slaCard() }
   }
 }

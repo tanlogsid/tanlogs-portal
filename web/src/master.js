@@ -34,6 +34,7 @@ const rc = (d, Mk, K) => {
 const TG = {}
 let MB = 'HARGA KLIEN'
 X.enrich = (d, r) => {
+  d.upd = r.updated_at || r.created_at || null
   const c = (Array.isArray(r.shipment_costs) ? r.shipment_costs[0] : r.shipment_costs) || {}
   d.vc = Number(c.vendor_cost) || 0
   d.insc = c.insurance_cost != null ? Number(c.insurance_cost) : null
@@ -648,7 +649,7 @@ const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) =
 export async function backfillSla(opt = {}) {
   const need = S.ALL.filter((d) => (!d.sla && d.st !== 4) || (d.st === 5 && !d.dlv))
   if (!need.length) return { n: 0 }
-  const key = 'tanlogs_sla_fill', last = Number(localStorage.getItem(key) || 0)
+  const key = 'tanlogs_sla_fill2', last = Number(localStorage.getItem(key) || 0)
   if (!opt.force && Date.now() - last < 6 * 3600e3) return { n: 0, skip: true }
   localStorage.setItem(key, String(Date.now()))
   const byAwb = new Map(need.map((d) => [d.awb, d])), found = new Map()
@@ -685,6 +686,21 @@ export async function backfillSla(opt = {}) {
     }
     found.set(d.awb, o)
   }
+  // 3) Semua resi harus terbaca (user 2026-12-12): SLA yang masih kosong = median SLA vendor+layanan yang sama, lalu median vendor.
+  const med = (a) => { const v = a.filter(Boolean).sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : null }
+  const slaOf = (d) => d.sla || found.get(d.awb)?.sla || null, all = S.ALL
+  for (const d of need) {
+    const o = found.get(d.awb) || {}; if (d.sla || o.sla) continue
+    o.sla = med(all.filter((x) => x.vendor === d.vendor && String(x.svc).toUpperCase() === String(d.svc).toUpperCase()).map(slaOf)) || med(all.filter((x) => x.vendor === d.vendor).map(slaOf)) || med(all.map(slaOf)) || 3
+    found.set(d.awb, o)
+  }
+  // 4) Tanggal diterima yang tidak ada di laporan vendor: waktu status POD tercatat di riwayat resi, lalu waktu terakhir data resi diperbarui.
+  const noDlv = need.filter((d) => d.st === 5 && !d.dlv && !found.get(d.awb)?.dlv)
+  for (const part of chunk(noDlv.map((d) => d.awb), 200)) {
+    const ev = await S.sb.from('shipment_events').select('awb,at').eq('status', 5).in('awb', part)
+    for (const x of ev.data || []) { const o = found.get(x.awb) || {}; if (!o.dlv || x.at < o.dlv) o.dlv = x.at; found.set(x.awb, o) }
+  }
+  for (const d of noDlv) { const o = found.get(d.awb) || {}; if (!o.dlv && d.upd) { o.dlv = d.upd; found.set(d.awb, o) } }
   let n = 0
   for (const d of need) {
     const o = found.get(d.awb) || {}, patch = {}
