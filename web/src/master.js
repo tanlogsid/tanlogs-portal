@@ -49,7 +49,7 @@ X.enrich = (d, r) => {
 X.th = () => '<th>Titipan</th><th>Biaya vendor</th><th>Keuntungan kotor</th><th>Cashback (pengurang)</th><th>Keuntungan setelah cashback</th><th>Pajak vendor 1,1%</th><th>Keuntungan bersih</th><th>Margin bersih</th>'
 X.row = (d) => `<td>${rp(d.tt)}</td><td>${rp(d.vc)}</td><td>${rp(d.pf + d.ko)}</td><td>${d.ko ? '−' + rp(d.ko) : '–'}</td><td>${rp(d.pf)}</td><td>${rp(d.px)}</td><td><b>${rp(d.pn)}</b></td><td>${d.ours ? ((d.pn / d.ours) * 100).toFixed(1) : 0}%</td>`
 X.xr = (d) => ({ 'Titipan cashback': d.tt, 'Biaya vendor': d.vc, 'Keuntungan kotor': d.pf + d.ko, 'Cashback (pengurang)': d.ko, 'Keuntungan setelah cashback': d.pf, 'Pajak vendor 1,1%': d.px, 'Keuntungan bersih': d.pn, 'Margin bersih %': d.ours ? +((d.pn / d.ours) * 100).toFixed(2) : 0 })
-const BASE_TABS = [['vd', 'Laporan Vendor'], ['mk', 'Master Klien'], ['kl', 'Kalkulator Internal'], ['bk', 'Booking Masuk'], ['au', 'Audit Log']]
+const BASE_TABS = [['vd', 'Laporan Vendor'], ['mk', 'Master Klien'], ['bk', 'Booking Masuk'], ['au', 'Audit Log']]
 // Tab "Keuntungan Bersih" hanya untuk PEMILIK (akun master pertama). Datanya dari fungsi server owner_profit_summary yang menolak akun lain.
 Object.defineProperty(X, 'tabs', { get: () => BASE_TABS.concat(isOwner() ? [['np', '🔒 Keuntungan Bersih']] : []) })
 
@@ -1264,7 +1264,7 @@ const pwDrawer = (p) => {
 // ---------- Kalkulator Internal ----------------------------------------------------------------
 V.kl = () => {
   const cl = S.U.cl || S.CL[0]?.id || '', last = S.QF.reduce((a, q) => (q.updated_at > a ? q.updated_at : a), '')
-  return `<div class="note">Kalkulator internal per klien: tarif publish per area (asal pickup kecamatan → tujuan kecamatan/kelurahan, termasuk forward), harga jual menurut aturan Master Klien, biaya vendor, margin, SLA, dan angka yang dilihat klien di Cek Ongkir.</div>
+  return `<div class="note">Cek Ongkir (versi admin, gabungan dengan Kalkulator Internal) per klien: tarif publish per area (asal pickup kecamatan → tujuan kecamatan/kelurahan, termasuk forward), harga jual menurut aturan Master Klien, biaya vendor, margin, SLA, dan angka yang dilihat klien di Cek Ongkir.</div>
   <div class="c"><div class="tools"><label class="mu">Klien<br><select id="kc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === cl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select></label><label class="mu"><br><input type="checkbox" id="ksc"> Service charge 1,1%</label></div>${areaForm()}<div id="kr" style="margin-top:12px"></div></div>
   <div class="c" style="margin-top:14px"><h3>Tarif Cek Ongkir klien</h3><p class="mu">Klien melihat tarif publish per area × faktor harga akunnya (tanpa biaya vendor dan markup). Perbarui setelah mengubah aturan harga di Master Klien. Terakhir diperbarui: <b>${last ? fd(last) : 'belum pernah'}</b>${S.QF.length ? ` (${S.QF.length} faktor)` : ''}.</p><button class="btn" id="kqf">Perbarui tarif Cek Ongkir semua klien</button> <span id="kqm" class="mu"></span></div>`
 }
@@ -1535,3 +1535,8 @@ I.np = () => {
   }
   if (!NP.rows && !NP.err) npLoad()
 }
+
+// Cek Ongkir dan Kalkulator Internal disatukan di admin (user 2026-12-12): tab "Cek Ongkir" memakai versi kalkulator.
+// Portal klien tidak memuat file ini, jadi Cek Ongkir klien tetap seperti sebelumnya.
+V.ok = V.kl
+I.ok = I.kl
