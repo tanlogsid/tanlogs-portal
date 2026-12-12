@@ -13,9 +13,20 @@ export const M = { pricing: {}, aliases: {}, groups: [], profiles: [], settings:
 
 // ---------- perhitungan harga (sama dengan dashboard asli) ------------------------------
 const c100 = (x) => Math.ceil(Math.round(x * 100) / 100 / 100 - 1e-12) * 100
+// Aturan HKM baru ("x% dari harga jual", user 2026-12-12) dipakai bila harga resi di database cocok dengan rumus baru
+// (resi yang sudah dihitung ulang), atau bila aturan klien sudah baru dan harga lama juga tidak cocok dengan rumus lama.
+const hkmNew = (d) => {
+  if (!(d.mk > 0 && d.mk < 1)) return false
+  const k = d.kom > 0 && d.kom < 1, A = c100(d.rk / (1 - d.mk)), B = c100(d.fw / (1 - d.mk)), nw = (k ? Math.round(A / (1 - d.kom)) : A) + (k ? c100(B / (1 - d.kom)) : B)
+  if (nw === d.cp) return true
+  const a = c100(d.rk * (1 + d.mk)), b = c100(d.fw * (1 + d.mk)), old = a + b + (k ? c100(d.kom * a) + c100(d.kom * b) : 0)
+  if (old === d.cp) return false
+  return /dari harga jual/i.test(M.pricing[d.cl]?.markup_note || '')
+}
 const rc = (d, Mk, K) => {
   let o, t
-  if (d.kp) { const m = 1 + d.mk * Mk, A = c100(d.rk * m), B = c100(d.fw * m); o = A + B; t = K && d.kom > 0 && d.kom < 1 ? c100(d.kom * A) + c100(d.kom * B) : 0 }
+  if (d.kp && hkmNew(d)) { const A = c100(d.rk / (1 - d.mk * Mk)), B = c100(d.fw / (1 - d.mk * Mk)), k = K && d.kom > 0 && d.kom < 1, RA = k ? Math.round(A / (1 - d.kom)) : A, RB = k ? c100(B / (1 - d.kom)) : B; o = A + B; t = RA + RB - o }
+  else if (d.kp) { const m = 1 + d.mk * Mk, A = c100(d.rk * m), B = c100(d.fw * m); o = A + B; t = K && d.kom > 0 && d.kom < 1 ? c100(d.kom * A) + c100(d.kom * B) : 0 }
   else { o = d.pub ? Math.round(d.vc + (d.b - d.vc) * Mk) : Math.round(d.b * (1 + d.mk * Mk)); t = K && d.kom > 0 && d.kom < 1 ? Math.round(o / (1 - d.kom)) - o : 0 }
   d.ours = o; d.tt = t; d.cost = o + d.tt; d.ko = K ? d.pk * Math.max(o - d.vc, 0) : 0; d.pf = o - d.vc - d.ko; d.mg = o ? d.pf / o : 0; d.px = Math.round(d.vc * 0.011); d.pn = d.pf - d.px
 }
@@ -992,7 +1003,10 @@ const ruleCard = () => `<details class="c" style="margin-top:14px" id="rl-box"><
   <td><select data-rf="cashback_type">${['TIDAK ADA', 'TITIPAN', 'POTONG'].map((v) => `<option${v === (p.cashback_type || 'TIDAK ADA') ? ' selected' : ''}>${v}</option>`).join('')}</select></td>
   <td><input data-rf="cashback_value" list="rl-cvl" value="${e(p.cashback_value || '')}" style="width:170px"></td>
   <td data-rprev style="white-space:normal;min-width:260px"><small>${rulePrev(c.id, p)}</small></td>
-  <td>${c.grp ? `<label class="mu" style="white-space:nowrap"><input type="checkbox" data-rgrp> Semua klien ${e(c.grp)}</label><br>` : ''}<button class="btn s" data-rlsave="${e(c.id)}">Simpan</button></td></tr>` }).join('')}</table></div></details>`
+  <td>${c.grp ? `<label class="mu" style="white-space:nowrap"><input type="checkbox" data-rgrp> Semua klien ${e(c.grp)}</label><br>` : ''}<button class="btn s" data-rlsave="${e(c.id)}">Simpan</button></td></tr>` }).join('')}</table></div>
+  <h4 style="margin:14px 0 6px">Hitung ulang harga resi dengan aturan saat ini</h4>
+  <p style="color:var(--mu);margin-top:0">Untuk resi yang sudah diunggah sebelum aturan diubah. Resi yang sudah masuk invoice terbit TIDAK diubah (ditampilkan di pratinjau). Semua perubahan tercatat di Audit Log.</p>
+  <div class="tools"><select id="rp-cl"><option value="">– pilih –</option>${M.groups.map((g) => `<option value="g:${e(g.id)}">Grup ${e(g.id)} · ${e(g.name)}</option>`).join('')}${S.CL.map((c) => `<option value="${e(c.id)}">${e(c.id)} · ${e(c.nama)}</option>`).join('')}</select><select id="rp-v"><option>Lion Parcel</option><option>ID Express</option><option>Sicepat</option></select><label class="mu">Resi sejak <input type="date" id="rp-d" value="${today().slice(0, 8)}01"></label><button class="btn s" id="rp-go">Pratinjau</button></div><div id="rp-r"></div></details>`
 V.mk = () => `<div class="note">Area internal TANLOGS: seluruh klien dan laporan dapat dibaca di sini. Kunci klien = KODE KLIEN; laporan vendor dipetakan lewat alias shipper. Saklar Service charge 1,1% tersimpan di database dan berlaku untuk tagihan dan invoice yang diterbitkan setelahnya; invoice yang sudah terbit tidak berubah. Grup klien = PIC dan No HP sama.</div>${profit()}${vrules()}<div class="c" style="margin-bottom:14px"><h3>Aturan harga dan keuntungan (toggle)</h3><p style="margin-top:0;color:var(--mu)">Keuntungan sebenarnya = harga saya − biaya vendor − cashback dari keuntungan. Titipan cashback ditagihkan ke klien tetapi diteruskan, jadi tidak dihitung sebagai keuntungan. Centang Ambil markup / Ambil cashback per klien untuk simulasi di layar ini; harga di database dan di portal klien tidak berubah.</p><label>Dasar % margin: <select data-mb><option${MB === 'HARGA KLIEN' ? ' selected' : ''}>HARGA KLIEN</option><option${MB === 'BIAYA VENDOR' ? ' selected' : ''}>BIAYA VENDOR</option></select></label></div>
 <div class="c"><h3>Master Klien (${S.CL.length})</h3><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>Akun login (email)</th><th>Grup (login grup)</th><th>Status</th><th>Cut off</th><th>TOP</th><th>NPWP</th><th>Aturan harga</th><th>Kiriman</th><th>Biaya vendor</th><th>Total ditagih</th><th>Titipan</th><th>Cashback (pengurang)</th><th>Keuntungan sebenarnya</th><th>Service charge 1,1%</th><th>Ambil markup</th><th>Ambil cashback</th></tr>${S.CL.map((c) => {
   const x = S.ALL.filter((d) => d.cl === c.id), p = M.pricing[c.id] || {}, g = TG[c.id] || { M: 1, K: 1 }, acc = accOf(c.id)
@@ -1038,6 +1052,45 @@ I.mk = () => {
   const rlRead = (tr) => { const f = (k) => tr.querySelector(`[data-rf="${k}"]`).value.trim(), ct = f('cashback_type'); return { price_basis: f('price_basis'), markup_note: f('markup_note') || null, cashback_type: ct, cashback_value: ct === 'TIDAK ADA' ? null : f('cashback_value') || null } }
   const rlPrev = (tr) => { const id = tr.dataset.rl; tr.querySelector('[data-rprev]').innerHTML = `<small>${rulePrev(id, { ...M.pricing[id], ...rlRead(tr) })}</small>` }
   if ($('#rl-box')) { $('#rl-box').oninput = (ev) => { const tr = ev.target.closest('[data-rl]'); if (tr) rlPrev(tr) }; $('#rl-box').onchange = (ev) => { const sel = ev.target.closest('[data-rpre]'), tr = ev.target.closest('[data-rl]'); if (sel && sel.value) { tr.querySelector('[data-rf="markup_note"]').value = sel.value; sel.value = '' } if (tr) rlPrev(tr) } }
+  let RP = null
+  if ($('#rp-go')) $('#rp-go').onclick = async () => {
+    const v = $('#rp-cl').value, ven = $('#rp-v').value, from = $('#rp-d').value
+    if (!v) return tst('Pilih klien atau grup')
+    const ids = v.startsWith('g:') ? S.CL.filter((c) => c.grp === v.slice(2)).map((c) => c.id) : [v]
+    const L = S.ALL.filter((d) => ids.includes(d.cl) && d.vendor === ven && (!from || d.ymd >= from))
+    $('#rp-r').innerHTML = '<p class="mu">Memeriksa invoice…</p>'
+    const inv = {}
+    for (const part of chunk(L.map((d) => d.awb), 200)) { const { data, error } = await S.sb.from('invoice_lines').select('awb, invoices(invoice_no,status)').in('awb', part); if (error) return ($('#rp-r').innerHTML = `<p class="err">${e(error.message)}</p>`); for (const l of data || []) { const x = Array.isArray(l.invoices) ? l.invoices[0] : l.invoices; if (x && !['Dibatalkan', 'Direvisi'].includes(x.status)) (inv[l.awb] = inv[l.awb] || []).push(x) } }
+    const ch = [], lock = [], same = [], man = [], drafts = new Set()
+    for (const d of L) {
+      const xd = { vc: d.vc, rk: d.rk, fw: d.fw, dst: d.dst, w: d.w, vendor: d.vendor, svc: d.svc, awb: d.awb, ...idxParts(d) }, q = priceFor(d.cl, xd)
+      const pub = (inv[d.awb] || []).filter((x) => x.status !== 'Draft'); (inv[d.awb] || []).filter((x) => x.status === 'Draft').forEach((x) => drafts.add(x.invoice_no))
+      if (!q.price) { man.push(d); continue }
+      if (q.price === d.cp) { same.push(d); continue }
+      if (pub.length) { lock.push({ d, q, inv: pub.map((x) => x.invoice_no) }); continue }
+      ch.push({ d, xd, q })
+    }
+    RP = ch
+    const sum = ch.reduce((a, x) => a + x.q.price - x.d.cp, 0)
+    $('#rp-r').innerHTML = `<p><b>${L.length}</b> resi ${e(ven)} · akan diubah <b>${ch.length}</b> (selisih total ${sum >= 0 ? '+' : ''}${rp(sum)}) · sudah sesuai ${same.length} · terkunci invoice terbit ${lock.length} · tidak bisa dihitung otomatis ${man.length}</p>
+    ${lock.length ? `<div class="note" style="background:var(--erb);color:var(--er)">Tidak diubah karena sudah di invoice terbit: ${[...new Set(lock.flatMap((x) => x.inv))].map(e).join(', ')} (${lock.length} resi). Perlu revisi invoice bila harganya mau diganti.</div>` : ''}
+    ${drafts.size ? `<div class="note">Resi ini juga ada di draft ${[...drafts].map(e).join(', ')}. Setelah disimpan, buat ulang draft tersebut supaya memakai harga baru.</div>` : ''}
+    ${ch.length ? `<div class="tw" style="max-height:320px;overflow:auto"><table><tr><th>Resi</th><th>Klien</th><th>Tanggal</th><th>Layanan</th><th>Tujuan</th><th>Harga lama</th><th>Harga baru</th><th>Selisih</th></tr>${ch.slice(0, 500).map((x) => `<tr><td>${e(x.d.awb)}</td><td>${e(x.d.cl)}</td><td>${fd(x.d.date)}</td><td>${e(x.d.svc)}</td><td>${e(x.d.dst)}</td><td>${rp(x.d.cp)}</td><td><b>${rp(x.q.price)}</b></td><td>${rp(x.q.price - x.d.cp)}</td></tr>`).join('')}</table></div><p><button class="btn" id="rp-save">Simpan harga baru untuk ${ch.length} resi</button></p>` : ''}`
+    if ($('#rp-save')) $('#rp-save').onclick = async () => {
+      const b = $('#rp-save'); b.disabled = true; b.textContent = 'Menyimpan…'
+      let n = 0
+      try {
+        for (const x of RP) {
+          let r = await S.sb.from('shipments').update({ client_price: x.q.price, updated_at: new Date().toISOString() }).eq('awb', x.d.awb); if (r.error) throw r.error
+          if (x.d.vc != null) { r = await S.sb.from('shipment_costs').update(costRow(x.d.cl, x.xd, x.q.price)).eq('awb', x.d.awb); if (r.error) throw r.error }
+          n++
+        }
+        await logEv('pricing.reprice', v, { vendor: ven, sejak: from, resi: n, selisih: sum })
+        tst(`${n} resi dihitung ulang`)
+      } catch (er) { tst(`Berhenti setelah ${n} resi: ${er.message}`) }
+      await M.reload(); go('mk')
+    }
+  }
   if ($('#nc-copy')) $('#nc-copy').onchange = (ev) => { const p = M.pricing[ev.target.value]; if (!p) return; $('#nc-pb').value = p.price_basis || ''; $('#nc-mk').value = p.markup_note || ''; $('#nc-ct').value = p.cashback_type || 'TIDAK ADA'; $('#nc-cv').value = p.cashback_value || ''; $('#nc-sc').checked = !!p.service_charge }
   if ($('#nc-go')) $('#nc-go').onclick = async () => {
     const v = (k) => $('#nc-' + k).value.trim(), id = v('id').toUpperCase(), name = v('name'), err = (m) => ($('#nc-err').textContent = m)
