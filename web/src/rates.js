@@ -107,6 +107,13 @@ async function idxQuotes(o, d, kg0) {
   }
   return { rows }
 }
+// SLA ID Express dari ratecard resmi (hari maksimum), untuk performa SLA per resi (user 2026-12-12).
+export async function idxSla(oKota, dKota, dKec, svc) {
+  const r = await idxQuotes({ kota: oKota }, { kota: dKota, kec: dKec }, 0.2).catch(() => null)
+  const row = (r?.rows || []).find((x) => (/truck|cargo|kargo/i.test(svc) ? x.svc === 'iDtruck' : /lite/i.test(svc) ? x.svc === 'Lite' : x.svc === 'Reguler'))
+  const m = String(row?.sla || '').match(/(\d+)\D*(\d+)?/)
+  return m ? Number(m[2] || m[1]) : null
+}
 export async function publishQuotes(o, d, kg) {
   const [L, Sc, Ix] = await Promise.all([lionQuotes(o, d, kg), scQuotes(o, d, kg), idxQuotes(o, d, kg)])
   return { rows: [...L.rows, ...Sc.rows, ...Ix.rows], errs: [L.err, Sc.err, Ix.err].filter(Boolean), lion: L }

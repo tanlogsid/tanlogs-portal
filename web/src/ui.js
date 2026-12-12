@@ -51,7 +51,7 @@ export const mapShip = (r) => {
     cl: r.client_id, awb: r.awb, ext: r.external_no || '', date: pdt(r.ship_date), ymd: r.ship_date, vendor: r.vendor, svc: r.service || '',
     dst: r.destination || '', pv: r.province || '', w: Number(r.weight_kg) || 0, cost: Number(r.client_price) || 0, cp: Number(r.client_price) || 0,
     nv: Number(r.goods_value) || 0, ins: !!r.insured, insf: Number(r.insurance_fee) || 0, pkf: Number(r.packing_fee) || 0, st: r.status, rcv: r.receiver || '', issue: r.issue || null,
-    pod: safeUrl(r.pod),
+    pod: safeUrl(r.pod), sla: Number(r.sla_days) || 0, dlv: r.delivered_at || null,
   }
   if (X.enrich) X.enrich(d, r)
   return d
@@ -230,6 +230,41 @@ export async function printInvoice(v, opt = {}) {
   try { w.focus(); w.print() } catch { /* pengguna bisa tekan Ctrl+P */ }
 }
 
+// ---------- performa SLA per resi (user 2026-12-12) ----------------------------------------
+// Hari dihitung dari tanggal kirim (booking) sampai tanggal diterima (POD), hari kalender, sama seperti "lead time" Lion.
+const dayN = (ymd) => Math.floor(Date.parse(String(ymd).slice(0, 10) + 'T00:00:00Z') / 864e5)
+const jkt = (iso) => new Date(new Date(iso).getTime() + 7 * 36e5).toISOString().slice(0, 10)
+export const slaInfo = (d) => {
+  if (!d.sla || d.st === 4) return { k: 'na', lead: null }
+  if (d.st === 5) { if (!d.dlv) return { k: 'na', lead: null }; const lead = dayN(jkt(d.dlv)) - dayN(d.ymd); return { k: lead <= d.sla ? 'ok' : 'late', lead, done: true } }
+  const lead = dayN(jkt(new Date().toISOString())) - dayN(d.ymd)
+  return { k: lead > d.sla ? 'late' : 'on', lead, done: false }
+}
+const SLAK = { ok: ['SLA tercapai', 'ok'], late: ['Late', 'er'], on: ['Ongoing', 'pr'], na: ['Belum ada data SLA', 'mu'] }
+const slaBadge = (d) => { const i = slaInfo(d); return i.k === 'na' ? '<span style="color:var(--mu)">–</span>' : `<span class="b ${i.k === 'ok' ? 'ok' : i.k === 'late' ? 'er' : 'wa'}">${SLAK[i.k][0]}${i.k === 'late' && !i.done ? ' (belum sampai)' : ''}</span>` }
+let SLAF = ''
+const slaRows = (l) => l.map((d) => { const i = slaInfo(d); return `<tr class="r" data-a="${e(d.awb)}"><td><b>${e(d.awb)}</b></td>${sk() ? `<td>${e(cn(d.cl))}</td>` : ''}<td>${e(d.vendor)}</td><td>${e(d.svc)}</td><td>${e(d.dst)}</td><td>${fd(d.date)}</td><td>${d.sla ? d.sla + ' hari' : '–'}</td><td>${d.dlv ? fd(new Date(d.dlv)) : '–'}</td><td>${i.lead != null ? i.lead + ' hari' + (i.done ? '' : ' (berjalan)') : '–'}</td><td><span class="b ${bd(d.st)}">${ST[d.st]}</span></td><td>${slaBadge(d)}</td></tr>` }).join('')
+const slaCard = () => {
+  const D = S.D, by = { ok: [], late: [], on: [], na: [] }
+  D.forEach((d) => by[slaInfo(d).k].push(d))
+  const judged = by.ok.length + by.late.length, pct = judged ? ((by.ok.length / judged) * 100).toFixed(1).replace('.', ',') : '–'
+  const lateDone = by.late.filter((d) => d.st === 5).length
+  const k = (key, t, v, sub, c) => `<div class="c kpi" data-sla="${key}" style="cursor:pointer${SLAF === key ? ';outline:2px solid var(--pr)' : ''}" title="Klik untuk melihat daftar resi"><small>${t}</small><div style="color:var(--${c})">${v}</div><small style="color:var(--mu)">${sub}</small></div>`
+  const vs = [...new Set(D.map((d) => d.vendor))].sort()
+  const vrow = (v) => { const l = D.filter((d) => d.vendor === v), o = l.filter((d) => slaInfo(d).k === 'ok').length, la = l.filter((d) => slaInfo(d).k === 'late').length, on = l.filter((d) => slaInfo(d).k === 'on').length; return `<tr><td><b>${e(v)}</b></td><td>${o}</td><td>${la}</td><td>${on}</td><td><b>${o + la ? ((o / (o + la)) * 100).toFixed(1).replace('.', ',') + '%' : '–'}</b></td></tr>` }
+  const L = SLAF ? (SLAF === 'all' ? D.filter((d) => slaInfo(d).k !== 'na') : by[SLAF]) : []
+  return `<div class="c" style="margin-top:14px"><h3>Performa SLA</h3><p style="margin-top:0;color:var(--mu)">SLA tiap resi mengikuti SLA layanan vendor di resi tersebut, dihitung dari tanggal kirim sampai paket diterima (hari kalender). Klik angka untuk melihat daftar resinya.</p>
+  <div class="g" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">${k('all', 'SLA tercapai', pct + (judged ? '%' : ''), `${by.ok.length} dari ${judged} resi terukur`, 'ok')}${k('ok', 'Tepat waktu', by.ok.length, 'sampai dalam SLA', 'ok')}${k('late', 'Late', by.late.length, `${lateDone} sudah sampai · ${by.late.length - lateDone} belum sampai`, 'er')}${k('on', 'Ongoing', by.on.length, 'masih dalam SLA', 'pr')}${k('na', 'Belum ada data SLA', by.na.length, 'SLA / tanggal terima belum ada', 'mu')}</div>
+  ${vs.length ? `<div class="tw" style="margin-top:10px"><table><tr><th>Vendor</th><th>Tepat waktu</th><th>Late</th><th>Ongoing</th><th>% SLA tercapai</th></tr>${vs.map(vrow).join('')}</table></div>` : ''}
+  ${SLAF ? `<h3 style="margin-top:14px">${SLAF === 'all' ? 'Semua resi terukur' : SLAK[SLAF][0]} (${L.length} resi) <button class="btn s" id="sla-x">Tutup</button></h3><div class="tw"><table><tr><th>Resi</th>${sk() ? '<th>Klien</th>' : ''}<th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Tgl kirim</th><th>SLA</th><th>Tgl diterima</th><th>Lama kirim</th><th>Status</th><th>Performa SLA</th></tr>${slaRows(L.slice(0, 1000)) || `<tr><td colspan="11" style="color:var(--mu)">Tidak ada resi.</td></tr>`}</table></div>${L.length > 1000 ? '<small class="mu">1.000 resi teratas yang tampil.</small>' : ''}` : ''}</div>`
+}
+I.rs = () => {
+  $('#sla-box').onclick = (ev) => {
+    const c = ev.target.closest('[data-sla]'); if (c) { SLAF = SLAF === c.dataset.sla ? '' : c.dataset.sla; $('#sla-box').innerHTML = slaCard(); return }
+    if (ev.target.closest('#sla-x')) { SLAF = ''; $('#sla-box').innerHTML = slaCard() }
+  }
+}
+
 // ---------- tampilan ---------------------------------------------------------------------
 V.rs = () => {
   const D = S.D, dl = D.filter((d) => d.st === 5).length, tr = D.filter((d) => d.st < 5).length, is = D.filter((d) => d.issue).length
@@ -240,7 +275,7 @@ V.rs = () => {
   const mx = Math.max(...days.map((x) => x[1]), 1), mw = Math.max(...wks.map((x) => x[1]), 1)
   return `<div class="g k4"><div class="c kpi"><small>Total kiriman</small><div>${D.length}</div></div><div class="c kpi"><small>Terkirim (POD)</small><div style="color:var(--ok)">${dl}</div></div><div class="c kpi"><small>Dalam perjalanan</small><div style="color:var(--pr)">${tr}</div></div><div class="c kpi"><small>Ada kendala</small><div style="color:var(--er)">${is}</div></div><div class="c kpi"><small>Berasuransi</small><div style="color:var(--pr)">${D.filter((d) => d.ins).length}</div></div></div>
 <div class="g k2" style="margin-top:14px"><div class="c"><h3>Kiriman periode berjalan (1–${nd} ${MN[mo_]} ${yr}): ${inM.length}</h3><div class="trend">${days.map((x) => `<div title="${x[0]} ${MN[mo_]}: ${x[1]} kiriman" style="height:${(x[1] / mx) * 100}%"></div>`).join('')}</div><div style="display:flex;justify-content:space-between;color:var(--mu);font-size:12px;margin-top:4px"><span>1 ${MN[mo_]}</span><span>${nd} ${MN[mo_]}</span></div></div><div class="c"><h3>Kiriman per minggu</h3><div class="trend" style="gap:14px">${wks.map((x) => `<div style="background:none;opacity:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-height:0;height:100%"><b style="font-size:13px">${x[1]}</b><div style="width:100%;flex:none;height:${Math.max((x[1] / mw) * 100 - 18, 2)}%;background:var(--pr);border-radius:4px 4px 0 0;opacity:.85"></div></div>`).join('')}</div><div style="display:flex;gap:14px;color:var(--mu);font-size:11px;margin-top:4px">${wks.map((x) => `<span style="flex:1;text-align:center">${x[0].replace(' (', '<br>(')}</span>`).join('')}</div></div></div><div class="c" style="margin-top:14px"><h3>Status kiriman</h3>${bars(cnt('st', (d) => ST[d.st]))}</div>
-<div class="c" style="margin-top:14px"><h3>Kiriman terbaru</h3><div class="tw"><table>${TH()}${rows(D.slice(0, 6))}</table></div></div>`
+<div id="sla-box">${slaCard()}</div><div class="c" style="margin-top:14px"><h3>Kiriman terbaru</h3><div class="tw"><table>${TH()}${rows(D.slice(0, 6))}</table></div></div>`
 }
 
 V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / tujuan…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}</select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button>${sk() ? `<select id="fc"><option value="">Semua akun</option>${[...new Set(S.D.map((d) => d.cl))].sort((a, b) => cn(a).localeCompare(cn(b))).map((c) => `<option value="${e(c)}">${e(cn(c))}</option>`).join('')}</select>` : ''}<span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button></div><div id="pgs"></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
@@ -641,7 +676,7 @@ I.iv = () => { if (S.U.role === 'm') X.ivInit() }
 const drawer = (html) => { const dr = $('#dr'); dr.innerHTML = '<button class="x">×</button>' + html; dr.classList.add('o') }
 
 async function openShip(d) {
-  drawer(`<h3>${e(d.awb)}</h3><p>${e(d.vendor)} · ${e(d.svc)} · ${d.w} kg<br>Tujuan: ${e(d.dst)} · Penerima: ${e(d.rcv || '–')}${sk() ? `<br>Klien: ${e(cn(d.cl))}` : ''}${d.ext ? `<br>No Eksternal: ${e(d.ext)}` : ''}${d.pod ? `<br>Bukti POD: <a href="${e(d.pod)}" target="_blank" rel="noopener">Lihat foto POD</a>` : ''}</p>${d.ins ? `<p><span class="b in">🛡 Asuransi aktif</span> Nilai barang ${rp(d.nv)} · Premi ${rp(d.insf || d.nv * INS)}</p>` : '<p style="color:var(--mu)">Tanpa asuransi</p>'}${d.issue ? `<p><span class="b er">${e(d.issue)}</span></p>` : ''}<ul class="tl" id="tl">${ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')}</ul>${mapSvg(d)}${d.st === 5 ? `<div class="note">📸 POD diterima oleh ${e(d.rcv || 'penerima')}.${d.pod ? ' Foto dan tanda tangan tersedia.' : ''}</div>` : ''}<h3 style="margin-top:14px">Laporkan kendala</h3><textarea id="dk" placeholder="Jelaskan kendala resi ini"></textarea><button class="btn s" id="dkb" style="margin-top:6px">Buat tiket</button>`)
+  drawer(`<h3>${e(d.awb)}</h3><p>${e(d.vendor)} · ${e(d.svc)} · ${d.w} kg<br>Tujuan: ${e(d.dst)} · Penerima: ${e(d.rcv || '–')}${sk() ? `<br>Klien: ${e(cn(d.cl))}` : ''}${d.ext ? `<br>No Eksternal: ${e(d.ext)}` : ''}${d.sla ? `<br>SLA: ${d.sla} hari${d.dlv ? ` · diterima ${fd(new Date(d.dlv))}` : ''} · ${slaBadge(d)}` : ''}${d.pod ? `<br>Bukti POD: <a href="${e(d.pod)}" target="_blank" rel="noopener">Lihat foto POD</a>` : ''}</p>${d.ins ? `<p><span class="b in">🛡 Asuransi aktif</span> Nilai barang ${rp(d.nv)} · Premi ${rp(d.insf || d.nv * INS)}</p>` : '<p style="color:var(--mu)">Tanpa asuransi</p>'}${d.issue ? `<p><span class="b er">${e(d.issue)}</span></p>` : ''}<ul class="tl" id="tl">${ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')}</ul>${mapSvg(d)}${d.st === 5 ? `<div class="note">📸 POD diterima oleh ${e(d.rcv || 'penerima')}.${d.pod ? ' Foto dan tanda tangan tersedia.' : ''}</div>` : ''}<h3 style="margin-top:14px">Laporkan kendala</h3><textarea id="dk" placeholder="Jelaskan kendala resi ini"></textarea><button class="btn s" id="dkb" style="margin-top:6px">Buat tiket</button>`)
   $('#dkb').onclick = async () => { const t = $('#dk').value.trim(); if (!t) return tst('Isi penjelasan kendala dulu'); await newTicket(d, t.slice(0, 120), t) }
   if (X.shipAdmin) X.shipAdmin(d, $('#dr'))
   const { data: ev } = await S.sb.from('shipment_events').select('at,status,location,note').eq('awb', d.awb).order('at')
