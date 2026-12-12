@@ -1,0 +1,42 @@
+# Jalankan aturan harga HKM Group baru + hitung ulang resi Lion sejak 1 Des 2026 (supabase/ops/2026-12-12_hkm_reprice.sql).
+# Hanya manual (workflow_dispatch), atas perintah pemilik 2026-12-12.
+name: hkm-reprice
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Hitung ulang harga HKM
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          eval "$(python3 - <<'PY'
+          import os, re, shlex
+          # Diurai manual (bukan urlsplit) supaya tanda [ ] atau simbol di bagian password tidak mengganggu.
+          url = os.environ["SUPABASE_DB_URL"].strip()
+          m = re.match(r"^postgres(?:ql)?://([^:@/]+)(?::.*)?@([^@:/]+)(?::(\d+))?(?:/([^?]*))?", url)
+          if not m:
+              raise SystemExit("SUPABASE_DB_URL tidak dikenali")
+          user, host, port, db = m.groups()
+          for k, v in {"PGHOST": host, "PGPORT": port or "5432", "PGUSER": user, "PGDATABASE": db or "postgres"}.items():
+              print(f"export {k}={shlex.quote(v)}")
+          PY
+          )"
+          # Buang spasi atau baris baru yang ikut tertempel di secret
+          PGPASSWORD="$(printf '%s' "$PGPASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          export PGPASSWORD
+          echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
+          /usr/lib/postgresql/17/bin/psql -v ON_ERROR_STOP=1 -f supabase/ops/2026-12-12_hkm_reprice.sql
