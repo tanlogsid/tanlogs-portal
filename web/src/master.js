@@ -577,8 +577,8 @@ export async function rebuildQuoteFactors(opt = {}) {
   if (!error) { S.QF = S.QF.filter((q) => !rows.some((r) => r.client_id === q.client_id && r.vendor === q.vendor && r.service === q.service)).concat(rows); if (!opt.silent) logEv('export.quote_factor', 'Cek Ongkir', { baris: rows.length }) }
   return { n: rows.length, error }
 }
-export function priceFor(cl, x) {
-  const p = M.pricing[cl]
+export function priceFor(cl, x, pOver) {
+  const p = pOver || M.pricing[cl]
   if (!cl || !p) return { price: null, how: '' }
   const mk = pctOf(p.markup_note), cv = String(p.cashback_value ?? ''), kom = /harga jual/i.test(cv) ? pctOf(cv) : 0, pk = /keuntungan/i.test(cv) ? pctOf(cv) : 0
   const pub = /publish/i.test(p.price_basis ?? ''), hkm = /forward terpisah/i.test(p.markup_note ?? '')
@@ -592,6 +592,12 @@ export function priceFor(cl, x) {
     if (pub) return { ...base, base_rate: x.std + pass, markup_rate: 0, price: x.std + pass, ours: x.std + pass, titipan: 0, how: 'ID Express publish (standar)' }
     const m2 = truck ? 0.1 : 0.15, o = Math.round(pks * (1 + m2)), t = kom > 0 && kom < 1 ? Math.round(o / (1 - kom)) - o : 0
     return { ...base, base_rate: pks, markup_rate: m2, price: o + t + pass, ours: o + pass, titipan: t, how: `ID Express PKS + ${m2 * 100}%` }
+  }
+  // Aturan HKM baru (user 2026-12-12), aktif bila markup berbunyi "x% dari harga jual": khusus Lion Parcel, rate dan forward terpisah.
+  // rate: A = ceil100(rate ÷ (1−x%)), ditagih A ÷ (1−cashback%) tanpa pembulatan; forward: B = ceil100(forward ÷ (1−x%)), ditagih ceil100(B ÷ (1−cashback%)).
+  if (hkm && (rk || fw) && /dari harga jual/i.test(p.markup_note ?? '') && mk > 0 && mk < 1) {
+    const A = c100(rk / (1 - mk)), B = c100(fw / (1 - mk)), k = kom > 0 && kom < 1, RA = k ? Math.round(A / (1 - kom)) : A, RB = k ? c100(B / (1 - kom)) : B
+    return { ...base, price: RA + RB, ours: A + B, titipan: RA + RB - A - B, how: 'aturan HKM (÷ harga jual)' }
   }
   if (hkm && (rk || fw)) { const m = 1 + mk, A = c100(rk * m), B = c100(fw * m), o = A + B, t = kom > 0 && kom < 1 ? c100(kom * A) + c100(kom * B) : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'aturan HKM' } }
   if (!pub && mk && vc) { const o = Math.round(vc * (1 + mk)), t = kom > 0 && kom < 1 ? Math.round(o / (1 - kom)) - o : 0; return { ...base, price: o + t, ours: o, titipan: t, how: 'vendor + markup' } }
@@ -960,13 +966,31 @@ const newClientCard = () => `<details class="c" style="margin-top:14px" id="nc-b
   <label class="mu"><br><input type="checkbox" id="nc-sc"> Service charge 1,1%</label>
   </div>
   <p class="err" id="nc-err"></p><p><button class="btn" id="nc-go">Simpan klien baru</button></p></details>`
+// Ubah aturan harga klien yang sudah ada (user 2026-12-12). Contoh harga dihitung dengan rumus yang sama (priceFor).
+const MK_PRESET = ['10% dari harga jual (Lion Parcel: rate kirim dan forward terpisah, pembulatan Rp100)']
+const rulePrev = (cl, p) => {
+  if (/publish/i.test(p.price_basis || '')) return 'Mengikuti tarif publish (website)'
+  const L = priceFor(cl, { vendor: 'Lion Parcel', svc: 'REGPACK', rk: 12000, fw: 25000, vc: 37000 }, p), Sc = priceFor(cl, { vendor: 'Sicepat', svc: 'REG', vc: 10000 }, p)
+  const lr = /forward terpisah/i.test(p.markup_note || '') ? `Lion rate 12.000 + forward 25.000 → <b>${rp(L.price || 0)}</b> (rate+forward kita ${rp(L.ours || 0)}, titipan ${rp(L.titipan || 0)})` : `Lion biaya 37.000 → <b>${L.price ? rp(L.price) : '–'}</b>`
+  return `${lr}<br>Sicepat biaya 10.000 → <b>${Sc.price ? rp(Sc.price) : '–'}</b>${Sc.titipan ? ` (titipan ${rp(Sc.titipan)})` : ''}`
+}
+const ruleCard = () => `<details class="c" style="margin-top:14px" id="rl-box"><summary style="cursor:pointer;font-weight:700">Ubah aturan harga klien</summary>
+  <p style="color:var(--mu)">Perubahan berlaku untuk harga resi yang diimpor setelahnya dan tarif Cek Ongkir; resi dan invoice lama tidak berubah. Markup "x% dari harga jual" pada aturan Lion rate/forward terpisah: harga = ceil100(biaya ÷ (1−x%)); titipan "y% dari Harga Jual": rate ÷ (1−y%), forward ceil100(÷ (1−y%)). ID Express dan Sicepat tetap memakai markup % biasa. Kolom Contoh dihitung ulang saat diketik.</p>
+  <datalist id="rl-mkl">${[...new Set(MK_PRESET.concat(uniq('markup_note')))].map((v) => `<option value="${e(v)}">`).join('')}</datalist><datalist id="rl-cvl">${uniq('cashback_value').map((v) => `<option value="${e(v)}">`).join('')}</datalist>
+  <div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>Dasar harga</th><th>Markup</th><th>Jenis cashback</th><th>Nilai cashback</th><th>Contoh</th><th></th></tr>${S.CL.filter((c) => M.pricing[c.id]).map((c) => { const p = M.pricing[c.id]; return `<tr data-rl="${e(c.id)}"><td>${e(c.id)}</td><td><b>${e(c.nama)}</b>${c.grp ? `<br><small class="mu">${e(c.grp)}</small>` : ''}</td>
+  <td><select data-rf="price_basis">${[...new Set(uniq('price_basis').concat(p.price_basis || []))].map((v) => `<option${v === p.price_basis ? ' selected' : ''}>${e(v)}</option>`).join('')}</select></td>
+  <td><textarea data-rf="markup_note" rows="2" style="min-width:230px;min-height:0">${e(p.markup_note || '')}</textarea><br><select data-rpre style="max-width:230px"><option value="">pilih contoh isian…</option>${[...new Set(MK_PRESET.concat(uniq('markup_note')))].map((v) => `<option value="${e(v)}">${e(v)}</option>`).join('')}</select></td>
+  <td><select data-rf="cashback_type">${['TIDAK ADA', 'TITIPAN', 'POTONG'].map((v) => `<option${v === (p.cashback_type || 'TIDAK ADA') ? ' selected' : ''}>${v}</option>`).join('')}</select></td>
+  <td><input data-rf="cashback_value" list="rl-cvl" value="${e(p.cashback_value || '')}" style="width:170px"></td>
+  <td data-rprev style="white-space:normal;min-width:260px"><small>${rulePrev(c.id, p)}</small></td>
+  <td>${c.grp ? `<label class="mu" style="white-space:nowrap"><input type="checkbox" data-rgrp> Semua klien ${e(c.grp)}</label><br>` : ''}<button class="btn s" data-rlsave="${e(c.id)}">Simpan</button></td></tr>` }).join('')}</table></div></details>`
 V.mk = () => `<div class="note">Area internal TANLOGS: seluruh klien dan laporan dapat dibaca di sini. Kunci klien = KODE KLIEN; laporan vendor dipetakan lewat alias shipper. Saklar Service charge 1,1% tersimpan di database dan berlaku untuk tagihan dan invoice yang diterbitkan setelahnya; invoice yang sudah terbit tidak berubah. Grup klien = PIC dan No HP sama.</div>${profit()}${vrules()}<div class="c" style="margin-bottom:14px"><h3>Aturan harga dan keuntungan (toggle)</h3><p style="margin-top:0;color:var(--mu)">Keuntungan sebenarnya = harga saya − biaya vendor − cashback dari keuntungan. Titipan cashback ditagihkan ke klien tetapi diteruskan, jadi tidak dihitung sebagai keuntungan. Centang Ambil markup / Ambil cashback per klien untuk simulasi di layar ini; harga di database dan di portal klien tidak berubah.</p><label>Dasar % margin: <select data-mb><option${MB === 'HARGA KLIEN' ? ' selected' : ''}>HARGA KLIEN</option><option${MB === 'BIAYA VENDOR' ? ' selected' : ''}>BIAYA VENDOR</option></select></label></div>
 <div class="c"><h3>Master Klien (${S.CL.length})</h3><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>Akun login (email)</th><th>Grup (login grup)</th><th>Status</th><th>Cut off</th><th>TOP</th><th>NPWP</th><th>Aturan harga</th><th>Kiriman</th><th>Biaya vendor</th><th>Total ditagih</th><th>Titipan</th><th>Cashback (pengurang)</th><th>Keuntungan sebenarnya</th><th>Service charge 1,1%</th><th>Ambil markup</th><th>Ambil cashback</th></tr>${S.CL.map((c) => {
   const x = S.ALL.filter((d) => d.cl === c.id), p = M.pricing[c.id] || {}, g = TG[c.id] || { M: 1, K: 1 }, acc = accOf(c.id)
   const a = x.reduce((s, d) => s + d.vc, 0), b = x.reduce((s, d) => s + d.cost, 0), t = x.reduce((s, d) => s + d.tt, 0), f = x.reduce((s, d) => s + d.pf, 0), kk = x.reduce((s, d) => s + d.ko, 0), o = b - t, base = MB === 'HARGA KLIEN' ? o : a
   return `<tr><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td>${acc.map((p_) => `${e(p_.email || '–')}${p_.active ? '' : ' <span class="b er">nonaktif</span>'}`).join('<br>') || '<span style="color:var(--mu)">Belum diundang</span>'}</td><td>${c.grp ? e(c.grp) + ' · ' + e(gname(c.grp)) : '-'}</td><td><span class="b ${c.status === 'AKTIF' ? 'ok' : 'wa'}">${c.status === 'SLEEP' ? 'SLEEP (tanpa kiriman)' : e(c.status === 'AKTIF' ? 'Aktif' : c.status)}</span></td><td>${e(c.cut)}</td><td>${c.top} hari kalender</td><td>${c.npwp ? 'YA' : 'TIDAK'}</td><td><small>${e(p.price_basis || '')}<br>Markup: ${e(p.markup_note || '–')}<br>Cashback: ${e(p.cashback_type || '')}${p.cashback_value ? ' ' + e(p.cashback_value) : ''}</small></td><td>${x.length || '–'}</td>${x.length ? `<td>${rp(a)}</td><td>${rp(b)}</td><td>${rp(t)}</td><td>${kk ? '−' + rp(kk) : '–'}</td><td><b>${rp(f)}</b> (${(base ? (f / base) * 100 : 0).toFixed(1)}%)</td>` : '<td>–</td><td>–</td><td>–</td><td>–</td><td>–</td>'}<td><label><input type="checkbox" data-sc="${e(c.id)}"${S.SC[c.id] ? ' checked' : ''}> ${S.SC[c.id] ? 'Dikenakan' : 'Tidak dikenakan'}</label></td><td><input type="checkbox" data-tm="${e(c.id)}"${g.M ? ' checked' : ''}></td><td><input type="checkbox" data-tk="${e(c.id)}"${g.K ? ' checked' : ''}></td></tr>`
 }).join('')}</table></div></div>
-${newClientCard()}<div class="c" style="margin-top:14px"><h3>Data tagihan klien (BILL TO), termin, dan alias shipper</h3><p style="margin-top:0;color:var(--mu)">Dipakai di cetakan invoice. Alias shipper = nama pengirim/inisial di laporan vendor yang otomatis dicocokkan ke klien ini saat impor. CORP. CODE = kode klien di Master Klien. Termin menjadi default saat membuat draft invoice (bisa diubah per invoice). HKM Group dicetak tanpa kolom QTY.</p><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>PIC (mis. Bp. Stephen)</th><th>Alamat</th><th>Termin</th><th>Alias shipper (pisahkan koma)</th><th>Format</th><th></th></tr>${S.CL.map((c) => `<tr data-bill="${e(c.id)}"><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td><input data-bf="pic_name" value="${e(c.pic || '')}" style="width:150px"></td><td><textarea data-bf="address" rows="2" style="min-width:260px;min-height:0">${e(c.addr || '')}</textarea></td><td><select data-bf="payment_terms_days">${[7, 14, 30].map((t) => `<option value="${t}"${t === c.top ? ' selected' : ''}>${t} hari</option>`).join('')}</select></td><td><textarea data-bf="aliases" rows="2" style="min-width:220px;min-height:0">${e(Object.keys(M.aliases).filter((k) => M.aliases[k] === c.id).sort().join(', '))}</textarea></td><td>${noQty(c.id) ? 'Tanpa QTY' : 'Dengan QTY'}</td><td><button class="btn s" data-billsave="${e(c.id)}">Simpan</button></td></tr>`).join('')}</table></div></div>
+${newClientCard()}${ruleCard()}<div class="c" style="margin-top:14px"><h3>Data tagihan klien (BILL TO), termin, dan alias shipper</h3><p style="margin-top:0;color:var(--mu)">Dipakai di cetakan invoice. Alias shipper = nama pengirim/inisial di laporan vendor yang otomatis dicocokkan ke klien ini saat impor. CORP. CODE = kode klien di Master Klien. Termin menjadi default saat membuat draft invoice (bisa diubah per invoice). HKM Group dicetak tanpa kolom QTY.</p><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>PIC (mis. Bp. Stephen)</th><th>Alamat</th><th>Termin</th><th>Alias shipper (pisahkan koma)</th><th>Format</th><th></th></tr>${S.CL.map((c) => `<tr data-bill="${e(c.id)}"><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td><input data-bf="pic_name" value="${e(c.pic || '')}" style="width:150px"></td><td><textarea data-bf="address" rows="2" style="min-width:260px;min-height:0">${e(c.addr || '')}</textarea></td><td><select data-bf="payment_terms_days">${[7, 14, 30].map((t) => `<option value="${t}"${t === c.top ? ' selected' : ''}>${t} hari</option>`).join('')}</select></td><td><textarea data-bf="aliases" rows="2" style="min-width:220px;min-height:0">${e(Object.keys(M.aliases).filter((k) => M.aliases[k] === c.id).sort().join(', '))}</textarea></td><td>${noQty(c.id) ? 'Tanpa QTY' : 'Dengan QTY'}</td><td><button class="btn s" data-billsave="${e(c.id)}">Simpan</button></td></tr>`).join('')}</table></div></div>
 <div class="c" style="margin-top:14px"><h3>Akun admin tim, klien, dan grup</h3><p style="margin-top:0;color:var(--mu)">Pilih "Buat akun dengan password" untuk membuat akun langsung, lalu berikan email dan password ke PIC klien lewat jalur pribadi (WhatsApp/telepon), jangan di grup. Klien bisa mengganti password sendiri setelah masuk (tombol Ganti password di pojok kanan atas). "Kirim undangan email" baru berfungsi setelah SMTP dipasang.</p>
 <form id="inv-f" class="tools"><select id="inv-mode"><option value="create">Buat akun dengan password</option><option value="invite">Kirim undangan email</option></select><input id="inv-email" type="email" placeholder="Email PIC" required autocomplete="off"><select id="inv-role"><option value="client">Akun klien</option><option value="group">Akun grup</option>${isOwner() ? '<option value="master">Admin tim (akses penuh)</option>' : ''}</select><select id="inv-target"></select><input id="inv-name" placeholder="Nama tampilan (opsional)"><input id="inv-pass" type="text" placeholder="Password (min 10 karakter)" minlength="10" autocomplete="off" style="font-family:monospace"><button type="button" class="btn s" id="inv-gen">Buat acak</button><button class="btn" id="inv-go">Buat akun</button></form><p class="err" id="inv-err"></p>
 <div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? (p.id === owner()?.id ? 'Pemilik' : 'Admin tim') : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? 'Semua klien, margin, dan biaya vendor' : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id ? '<span style="color:var(--mu)">Akun Anda' + (isOwner() ? ' (pemilik)' : '') + '</span>' : p.role === 'master' && !isOwner() ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="btn s" data-pw="${e(p.id)}">Ganti password</button> <button class="btn s" data-em="${e(p.id)}">Ganti email</button>`}</td></tr>`).join('')}</table></div></div>`
@@ -1002,6 +1026,9 @@ I.mk = () => {
     if (action === 'create') showCreds(body.email, password, 'Akun dibuat', role === 'master')
     else tst(`Undangan terkirim ke ${body.email}.`)
   }
+  const rlRead = (tr) => { const f = (k) => tr.querySelector(`[data-rf="${k}"]`).value.trim(), ct = f('cashback_type'); return { price_basis: f('price_basis'), markup_note: f('markup_note') || null, cashback_type: ct, cashback_value: ct === 'TIDAK ADA' ? null : f('cashback_value') || null } }
+  const rlPrev = (tr) => { const id = tr.dataset.rl; tr.querySelector('[data-rprev]').innerHTML = `<small>${rulePrev(id, { ...M.pricing[id], ...rlRead(tr) })}</small>` }
+  if ($('#rl-box')) { $('#rl-box').oninput = (ev) => { const tr = ev.target.closest('[data-rl]'); if (tr) rlPrev(tr) }; $('#rl-box').onchange = (ev) => { const sel = ev.target.closest('[data-rpre]'), tr = ev.target.closest('[data-rl]'); if (sel && sel.value) { tr.querySelector('[data-rf="markup_note"]').value = sel.value; sel.value = '' } if (tr) rlPrev(tr) } }
   if ($('#nc-copy')) $('#nc-copy').onchange = (ev) => { const p = M.pricing[ev.target.value]; if (!p) return; $('#nc-pb').value = p.price_basis || ''; $('#nc-mk').value = p.markup_note || ''; $('#nc-ct').value = p.cashback_type || 'TIDAK ADA'; $('#nc-cv').value = p.cashback_value || ''; $('#nc-sc').checked = !!p.service_charge }
   if ($('#nc-go')) $('#nc-go').onclick = async () => {
     const v = (k) => $('#nc-' + k).value.trim(), id = v('id').toUpperCase(), name = v('name'), err = (m) => ($('#nc-err').textContent = m)
@@ -1025,6 +1052,21 @@ I.mk = () => {
     if (!r2.error && !r3.error) tst('Klien ' + id + ' · ' + name + ' tersimpan')
   }
   $('#m').onclick = async (ev) => {
+    const rs = ev.target.closest('[data-rlsave]')
+    if (rs) {
+      const tr = rs.closest('tr'), id = rs.dataset.rlsave, patch = rlRead(tr), grp = tr.querySelector('[data-rgrp]')?.checked ? S.CL.find((c) => c.id === id)?.grp : null
+      const ids = grp ? S.CL.filter((c) => c.grp === grp && M.pricing[c.id]).map((c) => c.id) : [id]
+      if (!patch.price_basis) return tst('Dasar harga wajib diisi')
+      rs.disabled = true
+      const { error } = await S.sb.from('client_pricing').update(patch).in('client_id', ids)
+      rs.disabled = false
+      if (error) return tst('Gagal: ' + error.message)
+      ids.forEach((x) => Object.assign(M.pricing[x], patch))
+      await M.reload(); go('mk')
+      tst('Aturan harga tersimpan: ' + ids.join(', ') + '. Tarif Cek Ongkir dihitung ulang…')
+      rebuildQuoteFactors({ silent: true }).then(() => tst('Aturan harga tersimpan dan tarif Cek Ongkir diperbarui: ' + ids.join(', '))).catch(() => {})
+      return
+    }
     const bs = ev.target.closest('[data-billsave]')
     if (bs) {
       const tr = bs.closest('tr'), f = (k) => tr.querySelector(`[data-bf="${k}"]`).value.trim(), id = bs.dataset.billsave
