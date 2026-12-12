@@ -76,3 +76,52 @@ export async function applyEvent(sb: ReturnType<typeof admin>, ev: { waybill: st
   if (patch.status != null) await sb.from('shipment_events').insert({ awb: ev.waybill, at, status: patch.status as number, location: ev.branch ?? null, note: 'ID Express API ' + ev.code + (ev.desc ? ': ' + ev.desc : '') })
   return { ok: true, why: 'diperbarui', patch }
 }
+
+// ---------- Tahap 2/3: order, batal, ubah, nomor cadangan, cabang terdekat, tarif ----------
+// Kirim form x-www-form-urlencoded {data, appId, sign} ke endpoint ID Express.
+export async function idxCall(path: string, payload: unknown, method: 'POST' | 'PUT' = 'POST') {
+  const data = JSON.stringify(payload)
+  const body = new URLSearchParams({ data, appId: APP_ID, sign: await sign(data) })
+  const r = await fetch(BASE + path, { method, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
+  const t = await r.text()
+  try { return JSON.parse(t) } catch { return { code: -1, desc: 'HTTP ' + r.status + ': ' + t.slice(0, 300) } }
+}
+
+// Nama Province/City/District (daftar area ID Express) → ID angka.
+import AREA from './idx-area-ids.json' with { type: 'json' }
+const AN = (v: unknown) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+type Tree = Record<string, [number, Record<string, [number, Record<string, number>]>]>
+let IDX_N: Map<string, { p: number; c: number; d: number }> | null = null
+let CITY_N: Map<string, number> | null = null
+function index() {
+  if (IDX_N) return
+  IDX_N = new Map(); CITY_N = new Map()
+  for (const [pn, [pid, cs]] of Object.entries(AREA as unknown as Tree)) for (const [cn, [cid, ds]] of Object.entries(cs)) {
+    CITY_N.set(AN(pn) + '|' + AN(cn), cid)
+    for (const [dn, did] of Object.entries(ds)) IDX_N.set(AN(pn) + '|' + AN(cn) + '|' + AN(dn), { p: pid, c: cid, d: did })
+  }
+}
+export function areaId(p: string, c: string, d: string) { index(); return IDX_N!.get(AN(p) + '|' + AN(c) + '|' + AN(d)) ?? null }
+export function cityId(p: string, c: string) { index(); return CITY_N!.get(AN(p) + '|' + AN(c)) ?? null }
+
+// No HP wajib diawali 0 atau 62, maks 16 karakter.
+export function phone(v: unknown) {
+  let s = String(v ?? '').replace(/[^\d]/g, '')
+  if (s.startsWith('8')) s = '0' + s
+  return s.slice(0, 16)
+}
+// Layanan booking → expressType ID Express.
+export function expressType(svc: unknown) {
+  const t = String(svc ?? '').toUpperCase()
+  if (/TRUCK|CARGO|KARGO/.test(t)) return '06'
+  if (/LITE/.test(t)) return '03'
+  return '00'
+}
+export const IDX_ERR: Record<string, string> = {
+  '100001': 'Resi sudah di-pickup, tidak bisa diubah/dibatalkan', '1100': 'Resi sudah di-pickup, tidak bisa diubah/dibatalkan',
+  '100002': 'Resi tidak ditemukan', '100003': 'Tarif standar tidak ditemukan untuk rute ini', '100005': 'Provinsi/kota/kecamatan tidak valid',
+  '100006': 'Resi tidak ada', '100007': 'Resi sudah ada', '100011': 'Jam pickup wajib diisi', '100012': 'Jam selesai pickup minimal 4 jam setelah jam mulai',
+  '100013': 'Jam mulai pickup minimal 1,5 jam setelah waktu order', '100019': 'Berat harus lebih dari 0', '100020': 'Provinsi, kota, dan kecamatan tujuan tidak cocok',
+  '-100001': 'Tanda tangan (sign) salah: cek IDX_APP_ID / IDX_SECURITY_KEY', '-100003': 'Barang diasuransikan, nilai barang wajib diisi', '-100004': 'Parameter tidak valid',
+}
+export const errText = (code: unknown, desc: unknown) => (IDX_ERR[String(code)] ?? '') + (desc ? (IDX_ERR[String(code)] ? ' (' + desc + ')' : String(desc)) : '') || 'Kode ' + code

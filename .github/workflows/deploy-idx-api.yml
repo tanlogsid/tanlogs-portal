@@ -1,4 +1,4 @@
-# Pasang integrasi API ID Express Tahap 1: SQL 0026 + 3 Edge Function (idx-webhook-status, idx-webhook-fee, idx-sync).
+# Pasang integrasi API ID Express: SQL 0026/0027 + Edge Function idx-webhook-status, idx-webhook-fee, idx-sync (Tahap 1) dan idx-order (Tahap 2/3).
 # Hanya MANUAL (workflow_dispatch), setelah pemilik memberi perintah dan kunci sandbox/produksi sudah disimpan di Supabase Secrets.
 # Butuh secret GitHub: SUPABASE_ACCESS_TOKEN (personal access token Supabase), SUPABASE_DB_URL, SUPABASE_DB_PASSWORD.
 name: deploy-idx-api
@@ -27,3 +27,5 @@ jobs:
           for f in idx-webhook-status idx-webhook-fee idx-sync; do
             supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt
           done
+          # idx-order dipanggil dari admin dengan token login; fungsi memeriksa sendiri bahwa pemanggil master aktif.
+          supabase functions deploy idx-order --project-ref "$PROJECT_REF" --no-verify-jwt
