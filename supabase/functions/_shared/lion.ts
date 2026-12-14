@@ -1,13 +1,15 @@
-// Bantuan bersama API Lion Parcel. Token HANYA dari Supabase Secrets (per fungsi, sesuai email Lion):
-//   LION_BASE_URL (sandbox https://api-stg-middleware.thelionparcel.com, produksi dari email Lion),
-//   LION_TOKEN_TRACK, LION_TOKEN_BOOK, LION_TOKEN_TARIFF (boleh satu LION_TOKEN untuk semua saat UAT),
-//   LION_WEBHOOK_TOKEN (token yang Lion kirim di header webhook; bila kosong dipakai token di atas).
+// Bantuan bersama API Lion Parcel. Token HANYA dari Supabase Secrets:
+//   LION_BASE_URL   produksi https://api-middleware.lionparcel.com (sandbox https://api-stg-middleware.thelionparcel.com)
+//   LION_TOKEN_B2B, LION_TOKEN_B2C   token production existing dari Lion, dipakai terpisah sesuai akunnya
+//   LION_WEBHOOK_TOKEN   token buatan kita sendiri; Lion menyertakannya di header Authorization setiap webhook
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
-export const BASE = (Deno.env.get('LION_BASE_URL') ?? 'https://api-stg-middleware.thelionparcel.com').replace(/\/$/, '')
-const T = (k: string) => Deno.env.get(k) || Deno.env.get('LION_TOKEN') || ''
-export const TOK = { track: () => T('LION_TOKEN_TRACK'), book: () => T('LION_TOKEN_BOOK'), tariff: () => T('LION_TOKEN_TARIFF') }
-export const hasToken = () => !!(TOK.track() || TOK.book() || TOK.tariff())
+export const BASE = (Deno.env.get('LION_BASE_URL') ?? 'https://api-middleware.lionparcel.com').replace(/\/$/, '')
+export type Acct = 'b2b' | 'b2c'
+export const ACCTS: Acct[] = ['b2b', 'b2c']
+export const acctOf = (v: unknown): Acct => (String(v ?? '').toLowerCase() === 'b2c' ? 'b2c' : 'b2b')
+export const tok = (a: Acct) => Deno.env.get(a === 'b2c' ? 'LION_TOKEN_B2C' : 'LION_TOKEN_B2B') ?? ''
+export const hasToken = () => !!(tok('b2b') || tok('b2c'))
 
 export const admin = () => createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } })
 
@@ -88,12 +90,18 @@ export async function applyLion(sb: ReturnType<typeof admin>, awb: string, evs: 
 
 const FINAL = /^(CSTCNC|CRRDON|ADMCNC|POD|CNX|SCRAP|RTS|RTSHQ|CLAIM|STT ADJUSTED POD|REROUTE)$/
 // Tracking API → terapkan seluruh riwayat (rantai STT) ke resi + simpan tarif final.
-export async function syncTrack(sb: ReturnType<typeof admin>, q: string) {
-  const r = await lion('/v3/stt/track', { token: TOK.track(), query: { q } })
-  await sb.from('lion_api_log').insert({ kind: 'track', stt_no: q, payload: r.j, applied: r.ok })
-  if (!r.ok) return { ok: false, why: msg(r.j) }
-  const stts: any[] = Array.isArray(r.j?.stts) ? r.j.stts : Array.isArray(r.j?.data?.stts) ? r.j.data.stts : []
-  if (!stts.length) return { ok: false, why: 'STT tidak ditemukan' }
+// STT dicari dengan token akun yang diketahui dulu, lalu akun lainnya (STT manual / akun tidak tercatat).
+export async function syncTrack(sb: ReturnType<typeof admin>, q: string, first?: Acct) {
+  let r: Awaited<ReturnType<typeof lion>> | null = null, stts: any[] = [], acct: Acct = first ?? 'b2b'
+  for (const a of first ? [first, ...ACCTS.filter((x) => x !== first)] : ACCTS) {
+    if (!tok(a)) continue
+    r = await lion('/v3/stt/track', { token: tok(a), query: { q } })
+    stts = Array.isArray(r.j?.stts) ? r.j.stts : Array.isArray(r.j?.data?.stts) ? r.j.data.stts : []
+    if (r.ok && stts.length) { acct = a; break }
+  }
+  await sb.from('lion_api_log').insert({ kind: 'track', stt_no: q, payload: r?.j ?? null, applied: !!stts.length, note: stts.length ? 'akun ' + acct : null })
+  if (!r) return { ok: false, why: 'Token Lion belum diisi' }
+  if (!stts.length) return { ok: false, why: r.ok ? 'STT tidak ditemukan' : msg(r.j) }
   // STT awal = yang tidak punya root (atau root = dirinya); STT retur/reroute merujuk ke root.
   const root = String(stts.find((x) => !x.root_stt_number || x.root_stt_number === x.stt_no)?.stt_no ?? stts[0].root_stt_number ?? stts[0].stt_no)
   const { data: has } = await sb.from('shipments').select('awb').eq('awb', root).maybeSingle()
@@ -105,7 +113,7 @@ export async function syncTrack(sb: ReturnType<typeof admin>, q: string) {
   const last = evs.at(-1) ?? {}, top = stts.find((x) => x.stt_no === root) ?? stts[0]
   const fin = FINAL.test(String(last.status_code ?? '').toUpperCase()) && !/^(RTS|RTSHQ|REROUTE)$/.test(String(last.status_code ?? '').toUpperCase())
   await sb.from('lion_tariff').upsert({
-    awb, last_stt: last._stt ?? top.stt_no, journey_type: last.stt_journey_type ?? '', status_code: last.status_code ?? top.status_code, is_final: fin,
+    awb, account: acct, last_stt: last._stt ?? top.stt_no, journey_type: last.stt_journey_type ?? '', status_code: last.status_code ?? top.status_code, is_final: fin,
     chargeable_weight: top.chargeable_weight ?? null, chargeable_total_tariff: top.chargeable_total_tariff ?? null, total_tariff: last.total_tariff ?? null,
     summary_shipping_fee: top.summary_shipping_fee ?? null, reason_code: last.problem_reason_code ?? null, updated_at: new Date().toISOString(),
   })

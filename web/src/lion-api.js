@@ -23,9 +23,9 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
 
 {
   const vBk = V.bk, iBk = I.bk, vOk = V.ok, iOk = I.ok
-  V.bk = () => vBk() + (on() ? `<div class="c" style="margin-top:14px" id="lion-card"><h3>API Lion Parcel</h3><p class="mu">Centang booking Lion Parcel berstatus Menunggu, pilih cara kirim, lalu kirim. <b>Booking STT</b>: nomor STT langsung terbit. <b>Shipment pickup / drop off</b>: dapat Shipment ID dulu, STT terbit saat paket diterima Lion (tertaut otomatis lewat webhook/sinkron). Tujuan memakai format "KECAMATAN, KOTA" dari booking.</p>
-  <div class="tools"><select id="ln-md"><option value="stt">Booking STT (langsung STT)</option><option value="pickup">Shipment pickup (dijemput)</option><option value="dropoff">Shipment drop off (antar ke agen)</option></select><button class="btn s" id="ln-go">🚀 Kirim terpilih ke Lion</button><button class="btn" id="ln-pk">🛵 Minta pickup terpilih</button><button class="btn" id="ln-lb">🏷 Cetak label terpilih (PDF)</button><button class="btn" id="ln-tr">🔄 Sinkron status terpilih</button><label class="mu"><input type="checkbox" id="ln-all"> Pilih semua di tabel</label></div>
-  <details style="margin-top:8px"><summary style="cursor:pointer">Data asal khusus API Lion</summary><div class="tools"><input id="ln-or" placeholder="Asal Lion: KECAMATAN, KOTA (mis. KEBON JERUK, JAKARTA BARAT)" style="min-width:320px" value="${e(M.settings.lion_origin || '')}"><input id="ln-zp" placeholder="Kode pos pengirim" style="width:140px" value="${e(M.settings.lion_sender_zip || '')}"><input id="ln-gl" placeholder="Titik pickup lat,long (mis. -6.19,106.77)" style="width:240px" value="${e(M.settings.lion_geoloc || '')}"><button class="btn s" id="ln-sv">Simpan</button></div><p class="mu">Telepon, alamat pengirim, dan kode komoditas diambil dari Data asal (pickup) di atas.</p></details>
+  V.bk = () => vBk() + (on() ? `<div class="c" style="margin-top:14px" id="lion-card"><h3>API Lion Parcel</h3><p class="mu">Centang booking Lion Parcel berstatus Menunggu, pilih akun (B2B atau B2C), lalu kirim: nomor STT langsung terbit (STT Booking for Client). Pickup tetap diatur lewat tim operasional Lion / Genesis (tidak tersedia lewat API). Tujuan memakai format "KECAMATAN, KOTA" dari booking.</p>
+  <div class="tools"><select id="ln-ac"><option value="b2b">Akun Lion B2B</option><option value="b2c">Akun Lion B2C</option></select><button class="btn s" id="ln-go">🚀 Buat STT terpilih</button><button class="btn" id="ln-lb">🏷 Cetak label terpilih (PDF)</button><button class="btn" id="ln-tr">🔄 Sinkron status terpilih</button><label class="mu"><input type="checkbox" id="ln-all"> Pilih semua di tabel</label></div>
+  <details style="margin-top:8px"><summary style="cursor:pointer">Data asal khusus API Lion</summary><div class="tools"><input id="ln-or" placeholder="Asal Lion: KECAMATAN, KOTA (mis. KEBON JERUK, JAKARTA BARAT)" style="min-width:320px" value="${e(M.settings.lion_origin || '')}"><button class="btn s" id="ln-sv">Simpan</button></div><p class="mu">Telepon, alamat pengirim, dan kode komoditas diambil dari Data asal (pickup) di atas.</p></details>
   <div id="ln-out" style="margin-top:8px"></div></div>` : '')
   I.bk = () => {
     iBk()
@@ -35,8 +35,7 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
       const b = [...tr.querySelectorAll('small')].map((s) => S.BK.find((x) => ref(x) === s.textContent)).find(Boolean)
       if (!b || b.vendor !== 'Lion Parcel' || tr.querySelector('.ln-c')) return
       const d = document.createElement('div'); d.className = 'ln-c'; d.style.marginTop = '4px'
-      const sent = b.lion_state === 'terkirim' || b.lion_state === 'pickup'
-      d.innerHTML = sent ? `<small class="mu">Lion API · ${b.lion_mode === 'stt' ? 'STT' : b.lion_mode === 'pickup' ? 'pickup' : 'drop off'}${b.lion_shipment_id ? ' · ' + e(b.lion_shipment_id) : ''}${b.awb ? '' : ' · menunggu STT'}</small><br><label><input type="checkbox" data-lnsel="${e(b.id)}"> pilih</label>${b.awb ? ` <button class="btn s" data-lnlbl="${e(b.id)}">🏷 Label</button>` : ''}${b.lion_shipment_id && !b.awb ? ` <button class="btn s" data-lncan="${e(b.id)}">Batal shipment</button>` : ''}`
+      d.innerHTML = b.lion_state === 'terkirim' && b.awb ? `<small class="mu">Lion API · akun ${e(String(b.lion_account || 'b2b').toUpperCase())}</small><br><label><input type="checkbox" data-lnsel="${e(b.id)}"> pilih</label> <button class="btn s" data-lnlbl="${e(b.id)}">🏷 Label</button>`
         : b.status === 'Menunggu' ? `<label><input type="checkbox" data-lnsel="${e(b.id)}"> kirim via API Lion</label>${b.lion_error ? `<br><small class="err">${e(b.lion_error)}</small>` : ''}` : ''
       tr.lastElementChild.appendChild(d)
     })
@@ -47,8 +46,7 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
     const label = async (ids) => { try { const r = await fn({ action: 'label', ids }); logEv('download.lion_label', ids.length + ' booking', { ids }); window.open(r.pdf_url, '_blank', 'noopener'); const bad = (r.items || []).filter((x) => x.status !== 'ok'); if (bad.length) out(`<p class="err">${bad.map((x) => e(x.stt_no + ': ' + x.status)).join(' · ')}</p>`) } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
     $('#ln-all').onchange = () => document.querySelectorAll('[data-lnsel]').forEach((x) => (x.checked = $('#ln-all').checked))
     $('#ln-sv').onclick = async () => {
-      const v = { lion_origin: $('#ln-or').value.split(',').map(AN).filter(Boolean).join(', '), lion_sender_zip: $('#ln-zp').value.trim(), lion_geoloc: $('#ln-gl').value.replace(/\s/g, '') }
-      if (v.lion_geoloc && !/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(v.lion_geoloc)) return out('<p class="err">Titik pickup harus "lat,long", mis. -6.19,106.77</p>')
+      const v = { lion_origin: $('#ln-or').value.split(',').map(AN).filter(Boolean).join(', ') }
       const { error } = await S.sb.from('app_settings').upsert(Object.entries(v).map(([key, value]) => ({ key, value })))
       if (error) return out(`<p class="err">${e(error.message)}</p>`)
       Object.assign(M.settings, v); tst('Data asal Lion tersimpan')
@@ -60,28 +58,23 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
       if (!items.length) return out(`<p class="err">${e(bad.join(' · '))}</p>`)
       $('#ln-go').disabled = true; out('<p class="mu">Mengirim ke Lion Parcel…</p>')
       try {
-        const r = await fn({ action: 'send', mode: $('#ln-md').value, items })
+        const r = await fn({ action: 'send', account: $('#ln-ac').value, items })
         const ok = r.results.filter((x) => x.ok), no = r.results.filter((x) => !x.ok)
-        out(`<p><b>${ok.length}</b> booking terkirim${no.length + bad.length ? `, <b class="err">${no.length + bad.length} gagal</b>` : ''}.${$('#ln-md').value === 'pickup' && ok.length ? ' Lanjutkan dengan "Minta pickup terpilih".' : ''}</p>${no.length + bad.length ? `<ul>${[...no.map((x) => `${byId(x.id)?.receiver_name || x.id}: ${x.error}`), ...bad].map((t) => `<li>${e(t)}</li>`).join('')}</ul>` : ''}`)
+        out(`<p><b>${ok.length}</b> STT dibuat${no.length + bad.length ? `, <b class="err">${no.length + bad.length} gagal</b>` : ''}.${ok.length ? ' Atur pickup lewat tim operasional Lion / Genesis.' : ''}</p>${no.length + bad.length ? `<ul>${[...no.map((x) => `${byId(x.id)?.receiver_name || x.id}: ${x.error}`), ...bad].map((t) => `<li>${e(t)}</li>`).join('')}</ul>` : ''}`)
         await refresh(r.results.map((x) => x.id))
       } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } finally { $('#ln-go').disabled = false }
     }
-    $('#ln-pk').onclick = async () => { const L = sel().filter((b) => b.lion_mode === 'pickup' && b.lion_shipment_id); if (!L.length) return tst('Centang shipment pickup Lion'); try { const r = await fn({ action: 'pickup', ids: L.map((b) => b.id) }); const f = r.statuses.filter((x) => !x.is_success); out(`<p>Pickup diminta untuk <b>${r.statuses.length - f.length}</b> shipment${f.length ? `, gagal: ${e(f.map((x) => x.shipment_id).join(', '))}` : ''}.</p>`) } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
-    $('#ln-lb').onclick = () => { const L = sel().filter((b) => b.awb); if (!L.length) return tst('Centang booking yang sudah punya STT'); label(L.map((b) => b.id)) }
+    $('#ln-lb').onclick = () => { const L = sel().filter((b) => b.awb); if (!L.length) return tst('Centang booking yang sudah punya STT'); if (new Set(L.map((b) => b.lion_account || 'b2b')).size > 1) return tst('Cetak label per akun: pilih yang B2B saja atau B2C saja'); label(L.map((b) => b.id)) }
     $('#ln-tr').onclick = async () => { const L = sel().filter((b) => b.awb); if (!L.length) return tst('Centang booking yang sudah punya STT'); try { const r = await fn({ action: 'track', awbs: L.map((b) => b.awb) }); out(`<ul>${r.results.map((x) => `<li>${e(x.awb)}: ${x.ok ? `${x.events} riwayat${x.final ? ', final' : ''}${x.stts?.length > 1 ? ' · STT ' + e(x.stts.join(' → ')) : ''}` : e(x.why)}</li>`).join('')}</ul>`) } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
     const orig = $('#m').onclick
     $('#m').onclick = async (ev) => {
-      const t = ev.target.closest('[data-lnlbl],[data-lncan]')
+      const t = ev.target.closest('[data-lnlbl]')
       if (!t) return orig?.(ev)
-      const b = byId(t.dataset.lnlbl || t.dataset.lncan)
-      if (t.dataset.lnlbl) return label([b.id])
-      if (!confirm(`Batalkan shipment Lion ${b.lion_shipment_id}? Booking kembali ke Menunggu.`)) return
-      t.disabled = true
-      try { await fn({ action: 'cancel', id: b.id }); tst('Shipment dibatalkan'); await refresh([b.id]) } catch (err) { tst(err.message); t.disabled = false }
+      return label([t.dataset.lnlbl])
     }
   }
   // Cek Ongkir admin: tarif langsung dari API Lion (khusus master).
-  V.ok = () => vOk() + (on() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
+  V.ok = () => vOk() + (on() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><select id="ln-fac"><option value="b2b">Akun B2B</option><option value="b2c">Akun B2C</option></select><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
   I.ok = () => {
     iOk()
     if (!on() || !$('#ln-fee')) return
@@ -94,7 +87,7 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
       if (!$('#ln-dst').value || !(kg > 0)) return ($('#ln-fr').innerHTML = '<p class="err">Isi kota, kecamatan tujuan, dan berat</p>')
       $('#ln-fr').innerHTML = '<p class="mu">Menghubungi Lion Parcel…</p>'
       try {
-        const r = await fn({ action: 'tariff', destination: $('#ln-dst').value, weight: kg, length: n('af-p'), width: n('af-l'), height: n('af-t'), price: n('af-nv') })
+        const r = await fn({ action: 'tariff', account: $('#ln-fac').value, destination: $('#ln-dst').value, weight: kg, length: n('af-p'), width: n('af-l'), height: n('af-t'), price: n('af-nv') })
         $('#ln-fr').innerHTML = `<p class="mu">${e(r.origin || '')} → ${e(r.destination || '')}${r.forward_area ? ' · area forward' : ''}</p><div class="tw"><table><tr><th>Produk</th><th>Berat kena biaya</th><th>Publish rate</th><th>Forward</th><th>Asuransi</th><th>Total</th><th>Estimasi SLA</th><th>Status</th></tr>${r.result.map((x) => `<tr><td><b>${e(x.product)}</b></td><td>${x.chargeable_weight ?? '–'}</td><td>${rp(x.publish_rate || 0)}</td><td>${rp(x.forward_rate || 0)}</td><td>${rp(x.insurance_rate || 0)}</td><td><b>${rp(x.total_tariff || 0)}</b></td><td>${e(x.estimasi_sla || '')}</td><td>${x.is_embargo ? '<span class="b er">Embargo</span>' : e(x.status || '')}</td></tr>`).join('')}</table></div>`
       } catch (err) { $('#ln-fr').innerHTML = `<p class="err">${e(err.message)}</p>` }
     }

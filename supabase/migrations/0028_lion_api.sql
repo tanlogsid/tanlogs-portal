@@ -20,6 +20,7 @@ grant all on public.lion_api_log to service_role;
 -- Ringkasan tarif & perjalanan per resi (awb = STT awal di dashboard). Harga klien TIDAK diubah otomatis.
 create table if not exists public.lion_tariff (
   awb                      text primary key,
+  account                  text,          -- 'b2b' | 'b2c' (token Lion yang menemukan STT ini)
   last_stt                 text,          -- STT terakhir dalam rantai (retur / reroute membuat STT baru)
   journey_type             text,          -- '' | reroute | return | return-reroute | returnhq | cancel
   status_code              text,
@@ -37,9 +38,9 @@ create policy master_all on public.lion_tariff for all to authenticated using (p
 grant select on public.lion_tariff to authenticated;
 grant all on public.lion_tariff to service_role;
 
-alter table public.bookings add column if not exists lion_shipment_id text;   -- Create Shipment (C1… pickup / drop off)
-alter table public.bookings add column if not exists lion_mode        text;   -- 'stt' | 'pickup' | 'dropoff'
-alter table public.bookings add column if not exists lion_state       text;   -- 'terkirim' | 'pickup' | 'gagal' | 'dibatalkan'
+alter table public.lion_tariff add column if not exists account text;
+alter table public.bookings add column if not exists lion_account     text;   -- 'b2b' | 'b2c' (token yang dipakai membuat STT)
+alter table public.bookings add column if not exists lion_state       text;   -- 'terkirim' | 'gagal'
 alter table public.bookings add column if not exists lion_error       text;
 alter table public.bookings add column if not exists lion_sent_at     timestamptz;
 alter table public.bookings add column if not exists lion_label_url   text;

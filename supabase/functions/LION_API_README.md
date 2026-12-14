@@ -1,27 +1,30 @@
 # Integrasi API Lion Parcel (disiapkan, belum dipasang)
 
-**Tahap 1 – status otomatis**
-- `lion-webhook`: menerima webhook status dari Lion (token di header diperiksa). Status → Pickup … POD, kendala, retur.
-- `lion-sync`: cadangan terjadwal lewat Tracking API (`/v3/stt/track`) + menautkan Shipment ID ke STT.
-- Aturan sesuai panduan UAT Lion: harga final = `chargeable_total_tariff` dari Tracking API setelah status final;
-  `stt_journey_type` dibaca (reroute = tetap terkirim; return / return-reroute / returnhq / cancel = retur);
-  STT baru (retur/reroute) ditautkan ke STT awal lewat `root_stt_number`; DEX dan STT ADJUSTED bukan status final.
-- Tarif & perjalanan disimpan di `lion_tariff` (khusus master). Harga klien tidak diubah otomatis.
+Disesuaikan dengan konfirmasi Lion 2026-12-14: UAT 7 skenario sudah divalidasi Lion (tidak perlu ulang), token
+production existing dipakai, **token B2B dan B2C dipakai terpisah**, API yang dipakai = STT Booking for Client,
+Cek Tarif Client, Tracking, Print STT. Request pickup tidak tersedia lewat API (lewat tim operasional / Genesis).
 
-**Tahap 2 – order dari Booking Masuk** (`lion-order`, khusus master)
-- Booking STT (langsung terbit STT) atau Create Shipment pickup / drop off (Shipment ID dulu), Minta pickup,
-  Batal shipment (sebelum diproses Lion), Cetak label (PDF A6 dari Lion), Sinkron status sekarang.
+**Status otomatis**
+- `lion-webhook`: menerima webhook status. Lion menyertakan `LION_WEBHOOK_TOKEN` (token buatan kita) di header
+  `Authorization`. Webhook hanya dikirim untuk STT yang dibuat lewat API.
+- `lion-sync`: sinkron terjadwal lewat Tracking API untuk semua resi Lion yang belum final, termasuk STT manual
+  (dicoba dengan token B2B lalu B2C).
+- Aturan UAT: harga final = `chargeable_total_tariff` setelah status final; `stt_journey_type` dibaca
+  (reroute = tetap terkirim; return / return-reroute / returnhq / cancel = retur); STT baru tertaut ke STT awal;
+  DEX dan STT ADJUSTED bukan status final. Tarif & perjalanan disimpan di `lion_tariff` (khusus master).
 
-**Tahap 3 – Cek Ongkir admin**: tarif akun dari Lion (publish rate, forward, asuransi, total, SLA) per produk.
+**Order dari Booking Masuk** (`lion-order`, khusus master): buat STT (pilih akun B2B/B2C), cetak label PDF
+(per akun pembuat STT), sinkron status sekarang.
 
-## Langkah pasang (setelah token dari Lion ada)
-1. Supabase → Project Settings → Edge Functions → Secrets:
-   `LION_BASE_URL` (sandbox `https://api-stg-middleware.thelionparcel.com`, produksi sesuai email Lion),
-   `LION_TOKEN_BOOK`, `LION_TOKEN_TRACK`, `LION_TOKEN_TARIFF` (saat UAT boleh satu `LION_TOKEN`),
-   `LION_WEBHOOK_TOKEN` (bila Lion memakai token lain untuk webhook), `LION_SYNC_TOKEN` (acak; juga di GitHub Secrets).
+**Cek Ongkir admin**: tarif akun (publish rate, forward, asuransi, total, SLA) per produk, pilih akun B2B/B2C.
+
+## Langkah pasang
+1. Supabase → Edge Functions → Secrets: `LION_BASE_URL` = `https://api-middleware.lionparcel.com`,
+   `LION_TOKEN_B2B`, `LION_TOKEN_B2C`, `LION_WEBHOOK_TOKEN` (acak, buatan sendiri, dikirim ke Lion lewat email),
+   `LION_SYNC_TOKEN` (acak; juga di GitHub Secrets).
 2. Jalankan SQL `supabase/migrations/0028_lion_api.sql`.
 3. Actions → deploy-lion-api → Run workflow.
-4. Minta tim Lion mendaftarkan webhook: https://wtamitqdxuucvjjsfdqn.supabase.co/functions/v1/lion-webhook
-5. Booking Masuk → Data asal: isi kode komoditas; Data asal khusus API Lion: asal "KECAMATAN, KOTA", kode pos, titik pickup.
+4. Konfirmasi ke Lion: URL webhook https://wtamitqdxuucvjjsfdqn.supabase.co/functions/v1/lion-webhook untuk kedua token, beserta webhook token.
+5. Booking Masuk → Data asal: isi kode komoditas; Data asal khusus API Lion: asal "KECAMATAN, KOTA".
 6. Nyalakan tombol admin: `insert into app_settings(key,value) values ('lion_api_on','true') on conflict (key) do update set value='true';`
-7. Setelah uji: nyalakan jadwal di `lion-sync.yml`.
+7. Nyalakan jadwal di `lion-sync.yml`.
