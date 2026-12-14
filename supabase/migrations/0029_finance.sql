@@ -1,6 +1,7 @@
 -- 0029: Dashboard Finance (perintah Bos 2026-12-14). Jalankan setelah 0025; tidak bergantung pada 0026–0028 (API vendor).
 -- Hanya MENAMBAH tabel dan fungsi baru. Tabel portal yang sudah ada tidak diubah, hanya dibaca.
--- Akses: khusus pemilik (akun master pertama), sama seperti Keuntungan Bersih.
+-- Akses: hanya admin (semua akun master aktif). Klien tidak bisa membuka. Laba tetap khusus pemilik
+-- (memakai owner_profit_summary yang sudah ada).
 --   fin_expenses        : biaya operasional (gaji, sewa, bensin, dll.)
 --   fin_vendor_payments : pembayaran ke vendor (Lion Parcel, ID Express, Sicepat, dll.)
 --   fin_cash_in         : uang masuk di luar bukti bayar portal (transfer langsung, lain-lain)
@@ -44,9 +45,9 @@ declare t text;
 begin
   foreach t in array array['fin_expenses', 'fin_vendor_payments', 'fin_cash_in'] loop
     execute format('alter table public.%I enable row level security', t);
-    execute format('drop policy if exists owner_all on public.%I', t);
-    execute format('create policy owner_all on public.%I for all to authenticated
-                    using (public.is_owner()) with check (public.is_owner())', t);
+    execute format('drop policy if exists master_all on public.%I', t);
+    execute format('create policy master_all on public.%I for all to authenticated
+                    using (public.is_master()) with check (public.is_master())', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
     execute format('grant all on public.%I to service_role', t);
     execute format('drop trigger if exists audit_row on public.%I', t);
@@ -61,7 +62,7 @@ create function public.fin_cashflow(p_from date, p_to date)
 returns table (ym text, masuk_portal bigint, masuk_lain bigint, bayar_vendor bigint, biaya bigint, bersih bigint)
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not public.is_owner() then raise exception 'Khusus pemilik'; end if;
+  if not public.is_master() then raise exception 'Khusus admin'; end if;
   return query
   with ev as (
     select to_char((p.verified_at at time zone 'Asia/Jakarta')::date, 'YYYY-MM') as m, p.amount as a, 0::bigint as b, 0::bigint as c, 0::bigint as d
@@ -82,7 +83,7 @@ returns table (invoice_id uuid, invoice_no text, client_id text, client_name tex
                period_start date, period_end date, due_date date, total bigint, dibayar bigint, sisa bigint, telat_hari int)
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not public.is_owner() then raise exception 'Khusus pemilik'; end if;
+  if not public.is_master() then raise exception 'Khusus admin'; end if;
   return query
   select i.id, i.invoice_no, i.client_id, c.name, i.status, i.period_start, i.period_end, i.due_date, i.total,
          (coalesce(pp.s, 0) + coalesce(cc.s, 0))::bigint,
@@ -105,7 +106,7 @@ returns table (ym text, vendor text, resi bigint, biaya_kirim bigint, biaya_asur
                tagihan bigint, dibayar bigint, sisa bigint)
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not public.is_owner() then raise exception 'Khusus pemilik'; end if;
+  if not public.is_master() then raise exception 'Khusus admin'; end if;
   return query
   with s as (
     select to_char(sh.ship_date, 'YYYY-MM') as m, sh.vendor as v, count(*) as n,

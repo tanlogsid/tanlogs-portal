@@ -85,7 +85,7 @@ Memulihkan backup: unduh artifact, lalu
 ## Dashboard Finance (`web/finance.html`)
 
 Dibuka di `/finance.html` (tombol **Finance** di Dashboard Master). Login sama dengan Dashboard Master,
-isinya khusus pemilik (akun master pertama). Datanya dari Supabase portal yang sama (satu sumber data):
+hanya untuk admin (semua akun master aktif); klien ditolak. Tab 🔒 Laba khusus pemilik. Datanya dari Supabase portal yang sama (satu sumber data):
 arus kas, piutang klien per umur, hutang vendor per bulan, laba per bulan/klien (hitungan Keuntungan Bersih
 dikurangi biaya operasional), biaya operasional, dan kas masuk di luar portal. Butuh SQL `0029_finance.sql`.
 

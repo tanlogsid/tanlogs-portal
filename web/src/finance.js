@@ -1,5 +1,6 @@
 // TANLOGSID Dashboard Finance (perintah Bos 2026-12-14).
-// Satu sumber data: Supabase portal. Login sama dengan Dashboard Master; isi khusus pemilik (dijaga RLS + fungsi server).
+// Satu sumber data: Supabase portal. Login sama dengan Dashboard Master; hanya admin (akun master), klien ditolak (RLS + fungsi server).
+// Tab Laba khusus pemilik, sama seperti 🔒 Keuntungan Bersih (owner_profit_summary menolak akun lain).
 if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://tanlogsid.pages.dev' + location.pathname + location.search + location.hash)
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
@@ -42,8 +43,9 @@ const kpi = (label, val, color) => `<div class="c kpi"><small>${label}</small><d
 
 // ---------- state ------------------------------------------------------------
 const thisYm = today().slice(0, 7)
-const S = { me: null, from: `${thisYm.slice(0, 4)}-01`, to: thisYm, tab: 'rk', data: null, err: '' }
-const TABS = [['rk', 'Ringkasan'], ['ak', 'Arus Kas'], ['pi', 'Piutang Klien'], ['hv', 'Hutang Vendor'], ['lb', 'Laba'], ['by', 'Biaya Operasional'], ['km', 'Kas Masuk Lain']]
+const S = { me: null, owner: false, from: `${thisYm.slice(0, 4)}-01`, to: thisYm, tab: 'rk', data: null, err: '' }
+const ALL_TABS = [['rk', 'Ringkasan'], ['ak', 'Arus Kas'], ['pi', 'Piutang Klien'], ['hv', 'Hutang Vendor'], ['lb', '🔒 Laba'], ['by', 'Biaya Operasional'], ['km', 'Kas Masuk Lain']]
+const tabs = () => ALL_TABS.filter(([k]) => k !== 'lb' || S.owner)
 
 async function load() {
   S.data = null; S.err = ''; render()
@@ -52,7 +54,7 @@ async function load() {
     sb.rpc('fin_cashflow', { p_from: from, p_to: to }),
     sb.rpc('fin_receivables'),
     sb.rpc('fin_vendor_payable', { p_from: from, p_to: to }),
-    sb.rpc('owner_profit_summary', { p_from: from, p_to: to }),
+    S.owner ? sb.rpc('owner_profit_summary', { p_from: from, p_to: to }) : Promise.resolve({ data: [] }),
     sb.from('fin_expenses').select('*').gte('tgl', from).lte('tgl', to).order('tgl', { ascending: false }),
     sb.from('fin_vendor_payments').select('*').order('tgl', { ascending: false }).limit(500),
     sb.from('fin_cash_in').select('*, clients(name), invoices(invoice_no)').gte('tgl', from).lte('tgl', to).order('tgl', { ascending: false }),
@@ -74,7 +76,7 @@ async function load() {
 
 // ---------- tampilan -----------------------------------------------------------
 function render() {
-  $('#nav').innerHTML = TABS.map(([k, t]) => `<button data-t="${k}" class="${S.tab === k ? 'on' : ''}">${t}</button>`).join('')
+  $('#nav').innerHTML = tabs().map(([k, t]) => `<button data-t="${k}" class="${S.tab === k ? 'on' : ''}">${t}</button>`).join('')
   const per = `<div class="tools" style="align-items:center"><span class="muted">Periode</span><input type="month" id="p1" value="${S.from}"><span class="muted">s.d.</span><input type="month" id="p2" value="${S.to}"><button class="btn s" id="pg">Tampilkan</button></div>`
   if (!S.data) return ($('#m').innerHTML = per + '<p class="muted">Memuat data...</p>')
   if (S.err) return ($('#m').innerHTML = per + `<div class="note" style="background:var(--erb);color:var(--er)">${esc(S.err)}</div>`)
@@ -90,11 +92,11 @@ const V = {
     const masuk = sum(d.cf, (r) => +r.masuk_portal + +r.masuk_lain), keluar = sum(d.cf, (r) => +r.bayar_vendor + +r.biaya)
     const ar = sum(d.ar, 'sisa'), arLate = sum(d.ar.filter((r) => r.telat_hari > 0), 'sisa'), ap = sum(d.vp, (r) => Math.max(0, +r.sisa))
     const top = [...d.ar].sort((a, b) => b.telat_hari - a.telat_hari || b.sisa - a.sisa).slice(0, 5)
-    return `<div class="g k4">${kpi('Kas masuk', rp(masuk), 'ok')}${kpi('Kas keluar', rp(keluar), 'er')}${kpi('Saldo arus kas', rp(masuk - keluar))}${kpi('Laba bersih setelah biaya', rp(net - ops), net - ops >= 0 ? 'ok' : 'er')}</div>
+    return `<div class="g k4">${kpi('Kas masuk', rp(masuk), 'ok')}${kpi('Kas keluar', rp(keluar), 'er')}${kpi('Saldo arus kas', rp(masuk - keluar))}${S.owner ? kpi('🔒 Laba bersih setelah biaya', rp(net - ops), net - ops >= 0 ? 'ok' : 'er') : kpi('Invoice belum lunas', d.ar.length + ' invoice', 'wa')}</div>
       <div class="g k4" style="margin-top:14px">${kpi('Piutang klien (belum dibayar)', rp(ar), 'wa')}${kpi('Piutang lewat jatuh tempo', rp(arLate), 'er')}${kpi('Hutang vendor (sisa)', rp(ap), 'wa')}${kpi('Biaya operasional', rp(ops))}</div>
       <div class="g k2" style="margin-top:14px"><div class="c"><h3>Tagihan yang perlu dikejar</h3>${table(['Invoice', 'Klien', 'Sisa', 'Telat'], top.map((r) => [esc(r.invoice_no), esc(r.client_name), rp(r.sisa), r.telat_hari ? `<span class="b er">${r.telat_hari} hari</span>` : '<span class="b wa">belum</span>']), { num: [2] })}</div>
-      <div class="c"><h3>Laba per bulan</h3>${(() => { const p = profitByYm(), o = opsByYm(); const ks = [...new Set([...Object.keys(p), ...Object.keys(o)])].sort(); const mx = Math.max(1, ...ks.map((k) => Math.abs((p[k]?.net || 0) - (o[k] || 0)))); return ks.length ? ks.map((k) => { const v = (p[k]?.net || 0) - (o[k] || 0); return `<div class="bar" style="grid-template-columns:70px 1fr 120px"><span>${ymLabel(k)}</span><i style="width:${Math.max(2, (Math.abs(v) / mx) * 100)}%;${v < 0 ? 'background:var(--er)' : ''}"></i><span>${rp(v)}</span></div>` }).join('') : '<p class="muted">Belum ada data.</p>' })()}</div></div>
-      <p class="muted" style="font-size:12px;margin-top:14px">Laba bersih memakai hitungan yang sama dengan menu 🔒 Keuntungan Bersih di Dashboard Master, lalu dikurangi biaya operasional. Data demo (KTDEMO) tidak dihitung.</p>`
+      ${S.owner ? '' : '<div class="c"><h3>Arus kas per bulan</h3>' + (d.cf.length ? d.cf.map((x) => `<div class="bar" style="grid-template-columns:70px 1fr 120px"><span>${ymLabel(x.ym)}</span><i style="width:${Math.max(2, (Math.abs(x.bersih) / Math.max(1, ...d.cf.map((y) => Math.abs(y.bersih)))) * 100)}%;${x.bersih < 0 ? 'background:var(--er)' : ''}"></i><span>${rp(x.bersih)}</span></div>`).join('') : '<p class="muted">Belum ada data.</p>') + '</div>'}${!S.owner ? '' : `<div class="c"><h3>🔒 Laba per bulan</h3>${(() => { const p = profitByYm(), o = opsByYm(); const ks = [...new Set([...Object.keys(p), ...Object.keys(o)])].sort(); const mx = Math.max(1, ...ks.map((k) => Math.abs((p[k]?.net || 0) - (o[k] || 0)))); return ks.length ? ks.map((k) => { const v = (p[k]?.net || 0) - (o[k] || 0); return `<div class="bar" style="grid-template-columns:70px 1fr 120px"><span>${ymLabel(k)}</span><i style="width:${Math.max(2, (Math.abs(v) / mx) * 100)}%;${v < 0 ? 'background:var(--er)' : ''}"></i><span>${rp(v)}</span></div>` }).join('') : '<p class="muted">Belum ada data.</p>' })()}</div>`}</div>
+      <p class="muted" style="font-size:12px;margin-top:14px">${S.owner ? '🔒 Laba bersih memakai hitungan yang sama dengan menu 🔒 Keuntungan Bersih di Dashboard Master, lalu dikurangi biaya operasional (khusus pemilik). ' : ''}Data demo (KTDEMO) tidak dihitung.</p>`
   },
   ak() {
     const r = S.data.cf
@@ -228,14 +230,16 @@ async function gate() {
       sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle(),
       sb.rpc('is_owner'),
     ])
-    if (!prof || prof.role !== 'master' || !prof.active || owner !== true) {
+    if (!prof || prof.role !== 'master' || !prof.active) {
       // Tidak dikeluarkan dari Dashboard Master (sesi dipakai bersama); cukup ditolak di sini.
       stop()
       show($('#f-login'), false)
-      $('#lg-err').innerHTML = 'Dashboard Finance khusus akun pemilik. <a href="/admin.html">Kembali ke Dashboard Master</a>'
+      $('#lg-err').innerHTML = 'Dashboard Finance hanya untuk admin TANLOGSID. <a href="/">Kembali ke portal</a>'
       return
     }
     S.me = prof
+    S.owner = owner === true
+    if (!S.owner && S.tab === 'lb') S.tab = 'rk'
     $('#un').textContent = prof.display_name || session.user.email
     show($('#lg'), false)
     logEv('auth.open', 'finance')

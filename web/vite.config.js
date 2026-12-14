@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import { resolve } from 'node:path'
 
-// Halaman terpisah: portal klien (index.html), area master (admin.html), dan Dashboard Finance (finance.html, khusus pemilik).
+// Halaman terpisah: portal klien (index.html), area master (admin.html), dan Dashboard Finance (finance.html, khusus admin).
 // Kode master ada di bundle sendiri; portal klien tidak memuatnya.
 export default defineConfig({
   build: {
