@@ -1,4 +1,4 @@
--- 0026: Dashboard Finance (perintah Bos 2026-12-14). Jalankan setelah 0025.
+-- 0029: Dashboard Finance (perintah Bos 2026-12-14). Jalankan setelah 0025; tidak bergantung pada 0026–0028 (API vendor).
 -- Hanya MENAMBAH tabel dan fungsi baru. Tabel portal yang sudah ada tidak diubah, hanya dibaca.
 -- Akses: khusus pemilik (akun master pertama), sama seperti Keuntungan Bersih.
 --   fin_expenses        : biaya operasional (gaji, sewa, bensin, dll.)

@@ -87,7 +87,7 @@ Memulihkan backup: unduh artifact, lalu
 Dibuka di `/finance.html` (tombol **Finance** di Dashboard Master). Login sama dengan Dashboard Master,
 isinya khusus pemilik (akun master pertama). Datanya dari Supabase portal yang sama (satu sumber data):
 arus kas, piutang klien per umur, hutang vendor per bulan, laba per bulan/klien (hitungan Keuntungan Bersih
-dikurangi biaya operasional), biaya operasional, dan kas masuk di luar portal. Butuh SQL `0026_finance.sql`.
+dikurangi biaya operasional), biaya operasional, dan kas masuk di luar portal. Butuh SQL `0029_finance.sql`.
 
 ## Area master (`web/admin.html`)
 

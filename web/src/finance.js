@@ -60,7 +60,7 @@ async function load() {
   ])
   const e = [cf, ar, vp, pf, ex, vpay, ci, cl].find((r) => r.error)?.error
   if (e) {
-    S.err = /fin_|does not exist|function/i.test(e.message) && !/Khusus/.test(e.message) ? 'Tabel finance belum ada. Jalankan SQL 0026_finance.sql di Supabase dulu.' : e.message
+    S.err = /fin_|does not exist|function/i.test(e.message) && !/Khusus/.test(e.message) ? 'Tabel finance belum ada. Jalankan SQL 0029_finance.sql di Supabase dulu.' : e.message
     S.data = {}; return render()
   }
   S.data = {
