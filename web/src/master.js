@@ -724,9 +724,14 @@ export async function backfillSla(opt = {}) {
   if (n) logEv('import.sla_backfill', 'otomatis', { resi: n })
   return { n }
 }
-V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div>`
+V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div><div id="vinbox"></div>`
 let VRX = null
 I.vd = () => {
+  // Riwayat laporan dari email (report_inbox), 10 terakhir.
+  S.sb.from('report_inbox').select('received_at, file_name, status, note').order('received_at', { ascending: false }).limit(10).then(({ data, error }) => {
+    if (error || !data?.length || !$('#vinbox')) return
+    $('#vinbox').innerHTML = `<div class="c" style="margin-top:14px"><h3>📧 Laporan dari email (impor otomatis)</h3><div class="tw"><table><tr><th>Diterima</th><th>File</th><th>Status</th><th>Keterangan</th></tr>${data.map((r) => `<tr><td>${fd(r.received_at)} ${e(new Date(r.received_at).toTimeString().slice(0, 5))}</td><td>${e(r.file_name)}</td><td><span class="b ${r.status === 'diimpor' ? 'ok' : r.status === 'baru' ? 'wa' : 'er'}">${e(r.status)}</span></td><td style="white-space:normal">${e(r.note || '')}</td></tr>`).join('')}</table></div></div>`
+  })
   const sh = () => { const v = $('#vs').value; $('#vr').innerHTML = `<table><tr><th>Kolom vendor (${v})</th><th>→ Kolom standar TANLOGSID</th></tr>${VM[v].map((c, i) => `<tr><td>${c}</td><td>${STD[i]}</td></tr>`).join('')}</table>` }
   $('#vs').onchange = sh
   sh()
@@ -802,7 +807,49 @@ I.vd = () => {
       }
     }
     draw('')
+    if (INBOX?.auto) inboxAuto()
   }
+  X.vdHandle = handle
+}
+// Impor otomatis laporan dari email (perintah Bos 2026-12-14): n8n menitipkan lampiran "Daily operasional report" Lion ke
+// report_inbox (Edge Function report-inbox). Saat admin master dibuka, file baru dibaca dengan alur Laporan Vendor yang sama,
+// lalu disimpan otomatis bila semua resi baru yang kliennya dikenali sudah punya harga. Resi tanpa klien tidak disimpan
+// (laporan Lion berisi data sebulan berjalan, jadi muncul lagi besok); bila ada resi berklien tanpa harga, admin melengkapi lalu simpan.
+let INBOX = null
+export async function inboxImport() {
+  if (S.me?.role !== 'master' || INBOX) return
+  const { data, error } = await S.sb.from('report_inbox').select('id, file_name, file_path').eq('status', 'baru').order('received_at').limit(10)
+  if (error || !data?.length) return
+  const files = [], bad = []
+  for (const r of data) {
+    const dl = await S.sb.storage.from('vendor-reports').download(r.file_path)
+    if (dl.error) bad.push(r.id); else files.push(new File([dl.data], r.file_name.replace(/\.xlsx$/i, '') + '.xlsx'))
+  }
+  if (bad.length) await S.sb.from('report_inbox').update({ status: 'gagal', note: 'File tidak bisa diunduh dari penyimpanan', processed_at: new Date().toISOString() }).in('id', bad)
+  if (!files.length) return
+  INBOX = { ids: data.filter((r) => !bad.includes(r.id)).map((r) => r.id), auto: true, n: files.length }
+  go('vd')
+  tst(`${files.length} laporan dari email sedang diimpor otomatis`)
+  await new Promise((r) => setTimeout(r, 50))
+  if (X.vdHandle) await X.vdHandle(files)
+}
+function inboxAuto() {
+  INBOX.auto = false
+  const add = VRX?.add || [], noPrice = add.filter((a) => a.client_id && !(a.price > 0)), noCl = add.filter((a) => !a.client_id)
+  const box = document.createElement('div'); box.className = 'note'; box.style.marginTop = '10px'
+  if (noPrice.length) {
+    box.innerHTML = `📧 Laporan dari email: <b>${noPrice.length} resi baru belum punya harga klien</b>. Lengkapi harga di tabel di bawah lalu klik Simpan ke database.${noCl.length ? ` ${noCl.length} resi belum dikenali kliennya (kuning): pilih kliennya bila ingin ikut disimpan.` : ''}`
+    $('#vimp')?.prepend(box); return
+  }
+  INBOX.skipped = noCl.map((a) => a.awb)
+  saveVendor()
+}
+async function inboxDone(add, upd) {
+  if (!INBOX) return
+  const skip = (VRX?.add || []).filter((a) => !a.client_id).map((a) => a.awb)
+  await S.sb.from('report_inbox').update({ status: 'diimpor', processed_at: new Date().toISOString(), note: `${add} resi baru, ${upd} diperbarui${skip.length ? `, ${skip.length} belum dikenali kliennya (tidak disimpan): ${skip.slice(0, 40).join(', ')}` : ''}` }).in('id', INBOX.ids)
+  logEv('import.email_report', INBOX.n + ' file', { resi_baru: add, resi_diperbarui: upd, tanpa_klien: skip.length })
+  INBOX = null
 }
 // Kolom asuransi / packing kayu di laporan vendor (bila ada) ikut tersimpan ke kiriman.
 const INSCOL = (k) => /asuransi|insurance/.test(k) && !/value|nilai|harga barang/.test(k)
@@ -1023,9 +1070,11 @@ async function saveVendor() {
     btn.disabled = false; btn.textContent = 'Simpan ke database'
     return
   }
+  const viaEmail = !!INBOX, skipN = (VRX?.add || []).filter((a) => !a.client_id).length
+  await inboxDone(add.length, upd.length)
   await M.reload()
   go('vd')
-  tst(`Tersimpan: ${add.length} resi baru, ${upd.length} resi diperbarui.`)
+  tst(`${viaEmail ? 'Laporan email diimpor otomatis. ' : ''}Tersimpan: ${add.length} resi baru, ${upd.length} resi diperbarui.${viaEmail && skipN ? ` ${skipN} resi belum dikenali kliennya, lihat riwayat di Laporan Vendor.` : ''}`)
 }
 
 // ---------- Master Klien ------------------------------------------------------------------
