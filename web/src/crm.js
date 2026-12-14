@@ -31,18 +31,29 @@ const tst = (msg) => { let t = $('#tst'); if (!t) { t = document.createElement('
 const table = (head, rows, opt = {}) => `<div class="tw"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map((r, i) => `<tr${opt.ids ? ` data-p="${opt.ids[i]}" style="cursor:pointer"` : ''}>${r.map((v) => `<td>${v}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${head.length}" class="muted">${opt.empty || 'Belum ada data.'}</td></tr>`}</tbody></table></div>`
 const kpi = (label, val, color) => `<div class="c kpi"><small>${label}</small><div style="font-size:22px${color ? ';color:var(--' + color + ')' : ''}">${val}</div></div>`
 
-const STATUS = [['baru', 'Baru', 'in'], ['dihubungi', 'Dihubungi', 'in'], ['follow_up', 'Follow up', 'wa'], ['negosiasi', 'Negosiasi', 'wa'], ['won', 'Won', 'ok'], ['lost', 'Lost', 'er']]
-const ST = Object.fromEntries(STATUS.map(([k, l, c]) => [k, { l, c }]))
-const badge = (s) => `<span class="b ${ST[s]?.c || 'in'}">${ST[s]?.l || esc(s)}</span>`
-const TIPE = [['wa', 'WhatsApp'], ['telepon', 'Telepon'], ['email', 'Email'], ['kunjungan', 'Kunjungan'], ['meeting', 'Meeting'], ['catatan', 'Catatan']]
-const TIPE_L = Object.fromEntries([...TIPE, ['status', 'Status']])
+// Tahap pipeline dan daftar pilihan diambil dari database (bisa ditambah di tab "Tahap & Pilihan").
+const DEF_STAGES = [['baru', 'Baru', 'aktif', 'in'], ['dihubungi', 'Dihubungi', 'aktif', 'in'], ['follow_up', 'Follow up', 'aktif', 'wa'], ['negosiasi', 'Negosiasi', 'aktif', 'wa'], ['won', 'Won', 'won', 'ok'], ['lost', 'Lost', 'lost', 'er']]
+  .map(([key, label, tipe, warna], i) => ({ key, label, tipe, warna, urutan: i * 10, canvass: false }))
+const SYS_STAGES = ['baru', 'dihubungi', 'won', 'lost']
+let STAGES = DEF_STAGES
+let ST = {}
+const setStages = (list) => { STAGES = [...list].sort((a, b) => a.urutan - b.urutan || a.label.localeCompare(b.label)); ST = Object.fromEntries(STAGES.map((x) => [x.key, { l: x.label, c: x.warna, t: x.tipe }])) }
+setStages(DEF_STAGES)
+const tipeOf = (s) => ST[s]?.t || (s === 'won' ? 'won' : s === 'lost' ? 'lost' : 'aktif')
+const badge = (s) => `<span class="b ${ST[s]?.c || 'in'}">${esc(ST[s]?.l || s)}</span>`
+const WARNA = [['in', 'Merah muda'], ['wa', 'Kuning'], ['ok', 'Hijau'], ['er', 'Merah']]
+const OPT_KIND = [['sumber', 'Sumber prospek'], ['industri', 'Industri'], ['aktivitas', 'Jenis aktivitas']]
+const TIPE_L = { wa: 'WhatsApp', telepon: 'Telepon', email: 'Email', kunjungan: 'Kunjungan', meeting: 'Meeting', catatan: 'Catatan', status: 'Status' }
+const opts = (kind) => S.O.filter((o) => o.kind === kind).map((o) => o.value)
+const aktTypes = () => { const a = opts('aktivitas'); return a.length ? a : ['WhatsApp', 'Telepon', 'Email', 'Kunjungan', 'Meeting', 'Catatan'] }
+const slug = (t) => String(t).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'tahap'
 const BATAS_UMUR = 60 // hari; aturan CRM Bos: prospek aktif lebih dari 60 hari ditandai
 const waLink = (n) => { let d = String(n || '').replace(/\D/g, ''); if (!d) return ''; if (d.startsWith('0')) d = '62' + d.slice(1); else if (d.startsWith('8')) d = '62' + d; return 'https://wa.me/' + d }
 
 // ---------- state ------------------------------------------------------------
 const thisYm = today().slice(0, 7)
-const S = { me: null, tab: 'pl', from: `${thisYm.slice(0, 4)}-01`, to: thisYm, q: '', st: '', P: null, A: [], admins: [], keys: [], err: '', newKey: '' }
-const TABS = [['pl', 'Pipeline'], ['fu', 'Follow up'], ['ex', `Lewat ${BATAS_UMUR} hari`], ['ar', 'Arsip Won/Lost'], ['ak', 'Aktivitas'], ['n8', 'Kunci n8n']]
+const S = { me: null, tab: 'pl', from: `${thisYm.slice(0, 4)}-01`, to: thisYm, q: '', st: '', P: null, A: [], O: [], admins: [], keys: [], err: '', newKey: '', noStages: false }
+const TABS = [['pl', 'Pipeline'], ['fu', 'Follow up'], ['ex', `Lewat ${BATAS_UMUR} hari`], ['ar', 'Arsip Won/Lost'], ['ak', 'Aktivitas'], ['tp', 'Tahap & Pilihan'], ['n8', 'Kunci n8n']]
 
 async function load() {
   S.P = null; S.err = ''; render()
@@ -52,6 +63,10 @@ async function load() {
     sb.from('profiles').select('id, display_name, email').eq('role', 'master').eq('active', true).order('created_at'),
     sb.from('crm_api_keys').select('id, label, created_at, last_used_at, revoked_at').order('created_at', { ascending: false }),
   ])
+  const [sg, op] = await Promise.all([sb.from('crm_stages').select('*'), sb.from('crm_options').select('*').order('urutan').order('value')])
+  S.noStages = !!sg.error
+  setStages(sg.error || !(sg.data || []).length ? DEF_STAGES : sg.data)
+  S.O = op.error ? [] : op.data || []
   const e = [p, a, ad, k].find((r) => r.error)?.error
   if (e) { S.err = /crm_|does not exist|schema cache/i.test(e.message) ? 'Tabel CRM belum ada. Jalankan SQL 0030_crm.sql di Supabase dulu.' : e.message; S.P = []; return render() }
   S.P = p.data || []; S.A = a.data || []; S.admins = ad.data || []; S.keys = k.data || []
@@ -78,7 +93,10 @@ function render() {
 
 const tools = (x = '') => `<div class="tools" style="align-items:center">
   <input id="q" placeholder="Cari perusahaan, PIC, kota..." value="${esc(S.q)}" style="flex:1;min-width:180px">
-  <select id="st"><option value="">Semua status</option>${STATUS.map(([k, l]) => `<option value="${k}"${S.st === k ? ' selected' : ''}>${l}</option>`).join('')}</select>${x}</div>`
+  <select id="st"><option value="">Semua tahap</option>${STAGES.map((x) => `<option value="${x.key}"${S.st === x.key ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>${x}</div>`
+// Tombol Tambah di setiap tab (perintah Bos 2026-12-14).
+const ADD = { pros: '+ Prospek baru', fu: '+ Jadwal follow up', akt: '+ Aktivitas', stg: '+ Tahap baru' }
+const addBar = (...ks) => ks.map((k, i) => `<button class="btn${i ? ' s' : ''}" data-add="${k}">${ADD[k]}</button>`).join('')
 const per = () => `<span class="muted">Dibuat</span><input type="month" id="p1" value="${S.from}"><span class="muted">s.d.</span><input type="month" id="p2" value="${S.to}"><button class="btn s" id="pg">Tampilkan</button>`
 
 function rowsOf(list) {
@@ -98,36 +116,53 @@ const V = {
     const all = aktif(), list = all.filter((p) => inPeriod(p) && match(p))
     const cnt = (s) => all.filter((p) => p.status === s).length
     const due = all.filter((p) => p.next_followup && p.next_followup <= today()).length
-    const won = S.P.filter((p) => p.status === 'won' && p.closed_at && p.closed_at.slice(0, 7) >= S.from && p.closed_at.slice(0, 7) <= S.to).length
-    const lost = S.P.filter((p) => p.status === 'lost' && p.closed_at && p.closed_at.slice(0, 7) >= S.from && p.closed_at.slice(0, 7) <= S.to).length
+    const won = S.P.filter((p) => tipeOf(p.status) === 'won' && p.closed_at && p.closed_at.slice(0, 7) >= S.from && p.closed_at.slice(0, 7) <= S.to).length
+    const lost = S.P.filter((p) => tipeOf(p.status) === 'lost' && p.closed_at && p.closed_at.slice(0, 7) >= S.from && p.closed_at.slice(0, 7) <= S.to).length
     return `<div class="g k4">${kpi('Prospek aktif', all.length)}${kpi('Follow up hari ini / telat', due, due ? 'er' : '')}${kpi('Won di periode', won, 'ok')}${kpi('Rasio menang', won + lost ? Math.round((won / (won + lost)) * 100) + '%' : '-')}</div>
-      <div class="c" style="margin-top:14px"><div style="display:flex;gap:6px;flex-wrap:wrap">${STATUS.slice(0, 4).map(([k, l, c]) => `<span class="b ${c}" style="cursor:pointer" data-fs="${k}">${l}: ${cnt(k)}</span>`).join('')}</div></div>
+      <div class="c" style="margin-top:14px"><div style="display:flex;gap:6px;flex-wrap:wrap">${STAGES.filter((x) => x.tipe === 'aktif').map((x) => `<span class="b ${x.warna}" style="cursor:pointer${S.st === x.key ? ';outline:2px solid currentColor' : ''}" data-fs="${x.key}">${esc(x.label)}: ${cnt(x.key)}</span>`).join('')}<button class="btn s" data-add="stg" style="padding:2px 10px">+ Tahap</button></div></div>
       <div class="c" style="margin-top:14px">${tools(per())}
-      <div class="tools"><button class="btn" id="add">+ Prospek baru</button><label class="btn s" style="cursor:pointer">Import Excel<input type="file" id="imp" accept=".xlsx" hidden></label><button class="btn s" data-x="pl">Download Excel</button><span class="muted" style="align-self:center">${list.length} prospek</span></div>
+      <div class="tools">${addBar('pros', 'fu', 'akt')}<label class="btn s" style="cursor:pointer">Import Excel<input type="file" id="imp" accept=".xlsx" hidden></label><button class="btn s" data-x="pl">Download Excel</button><span class="muted" style="align-self:center">${list.length} prospek</span></div>
       ${rowsOf(list)}
       <p class="muted" style="font-size:12px">Klik baris untuk melihat detail, mengubah status, dan mencatat kontak. Prospek yang jadi Won atau Lost otomatis pindah ke tab Arsip. Umur merah = lebih dari ${BATAS_UMUR} hari.</p></div>`
   },
   fu() {
     const list = aktif().filter((p) => p.next_followup && match(p)).sort((a, b) => a.next_followup.localeCompare(b.next_followup))
     const none = aktif().filter((p) => !p.next_followup && match(p))
-    return `<div class="c">${tools()}<h3>Jadwal follow up</h3>${rowsOf(list)}</div>
+    return `<div class="c">${tools()}<div class="tools">${addBar('fu', 'pros')}</div><h3>Jadwal follow up</h3>${rowsOf(list)}</div>
       <div class="c" style="margin-top:14px"><h3>Belum ada jadwal follow up (${none.length})</h3>${rowsOf(none)}</div>`
   },
   ex() {
     const list = aktif().filter((p) => umur(p) > BATAS_UMUR && match(p))
     return `<div class="c">${tools()}<h3>Prospek aktif lebih dari ${BATAS_UMUR} hari (${list.length})</h3>
       <p class="muted" style="margin-top:0">Sesuai aturan CRM: prospek yang sudah lewat ${BATAS_UMUR} hari tidak dikirimi email canvassing lagi oleh n8n. Putuskan: lanjut (ubah status/follow up) atau tandai Lost supaya masuk arsip.</p>
-      <div class="tools"><button class="btn s" id="lostall"${list.length ? '' : ' disabled'}>Tandai semua di daftar ini Lost</button></div>${rowsOf(list)}</div>`
+      <div class="tools">${addBar('fu', 'akt')}<button class="btn s" id="lostall"${list.length ? '' : ' disabled'}>Tandai semua di daftar ini Lost</button></div>${rowsOf(list)}</div>`
   },
   ar() {
     const list = S.P.filter((p) => p.archived_at && p.closed_at.slice(0, 7) >= S.from && p.closed_at.slice(0, 7) <= S.to && match(p))
     return `<div class="c">${tools(per().replace('Dibuat', 'Ditutup'))}
-      <div class="tools"><button class="btn s" data-x="ar">Download Excel</button><span class="muted" style="align-self:center">${list.length} prospek</span></div>
+      <div class="tools">${addBar('pros')}<button class="btn s" data-x="ar">Download Excel</button><span class="muted" style="align-self:center">${list.length} prospek</span></div>
       ${table(['Perusahaan', 'PIC', 'Kota', 'Status', 'Ditutup', 'Alasan lost', 'Kode klien'], list.map((p) => [`<b>${esc(p.company)}</b>`, esc(p.pic || '-'), esc(p.kota || '-'), badge(p.status), tglId(p.closed_at), esc(p.alasan_lost || '-'), esc(p.client_id || '-')]), { ids: list.map((p) => p.id), empty: 'Belum ada arsip di periode ini.' })}
       <p class="muted" style="font-size:12px">Prospek di arsip bisa dibuka lagi dengan mengubah statusnya kembali ke status aktif.</p></div>`
   },
   ak() {
-    return `<div class="c"><h3>300 aktivitas terakhir</h3>${table(['Waktu', 'Perusahaan', 'Jenis', 'Isi', 'Oleh'], S.A.map((a) => [jamId(a.tgl), esc(a.crm_prospects?.company || '-'), esc(TIPE_L[a.tipe] || a.tipe), esc(a.isi || ''), a.sumber === 'n8n' ? '<span class="b in">n8n</span>' : esc(admName(a.created_by) || '-')]), { ids: S.A.map((a) => a.prospect_id) })}</div>`
+    return `<div class="c"><div class="tools">${addBar('akt', 'fu')}</div><h3>300 aktivitas terakhir</h3>${table(['Waktu', 'Perusahaan', 'Jenis', 'Isi', 'Oleh'], S.A.map((a) => [jamId(a.tgl), esc(a.crm_prospects?.company || '-'), esc(TIPE_L[a.tipe] || a.tipe), esc(a.isi || ''), a.sumber === 'n8n' ? '<span class="b in">n8n</span>' : esc(admName(a.created_by) || '-')]), { ids: S.A.map((a) => a.prospect_id) })}</div>`
+  },
+  tp() {
+    const used = (k) => S.P.filter((p) => p.status === k).length
+    const sel = (id, list, v, dis) => `<select data-sf="${id}"${dis ? ' disabled' : ''}>${list.map(([k, l]) => `<option value="${k}"${v === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`
+    const warn = S.noStages ? '<div class="note" style="background:var(--erb);color:var(--er)">Tabel tahap belum ada. Jalankan SQL 0031_crm_tambah.sql di Supabase dulu supaya tahap dan pilihan bisa ditambah.</div>' : ''
+    return `${warn}<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Tahap pipeline</h3>${addBar('stg')}</div>
+      ${table(['Urutan', 'Nama tahap', 'Tipe', 'Warna', 'Ikut canvassing n8n', 'Prospek', ''], STAGES.map((x) => {
+        const sys = SYS_STAGES.includes(x.key)
+        return [`<input data-sf="urutan:${x.key}" type="number" value="${x.urutan}" style="width:70px">`, `<input data-sf="label:${x.key}" value="${esc(x.label)}" style="min-width:140px">`,
+          sel(`tipe:${x.key}`, [['aktif', 'Aktif'], ['won', 'Won (menang)'], ['lost', 'Lost (kalah)']], x.tipe, sys), sel(`warna:${x.key}`, WARNA, x.warna),
+          x.tipe === 'aktif' ? `<input type="checkbox" data-sf="canvass:${x.key}"${x.canvass ? ' checked' : ''}>` : '-', used(x.key),
+          sys ? '<small class="muted">tahap sistem</small>' : `<button class="btn s" data-dstg="${x.key}" style="padding:3px 10px"${used(x.key) ? ' disabled title="Masih dipakai prospek"' : ''}>Hapus</button>`]
+      }))}
+      <p class="muted" style="font-size:12px">Perubahan langsung tersimpan. Tahap bertipe Won atau Lost otomatis masuk Arsip. Tahap Baru, Dihubungi, Won, dan Lost dipakai sistem dan n8n, jadi tidak bisa dihapus (namanya tetap bisa diganti). Tahap yang masih dipakai prospek tidak bisa dihapus.</p></div>
+      <div class="g k2" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${OPT_KIND.map(([k, l]) => `<div class="c"><h3>${l}</h3>
+        <div class="tools"><input id="op-${k}" placeholder="Tambah ${l.toLowerCase()}" style="flex:1"><button class="btn s" data-aop="${k}">+ Tambah</button></div>
+        ${S.O.filter((o) => o.kind === k).map((o) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--bd)"><span>${esc(o.value)}</span><button class="x" data-dop="${o.id}" title="Hapus" style="float:none;font-size:18px">×</button></div>`).join('') || '<p class="muted">Belum ada.</p>'}</div>`).join('')}</div>`
   },
   n8() {
     const fn = (n, args, ket) => `<tr><td><code>POST ${esc(SUPABASE_URL)}/rest/v1/rpc/${n}</code><br><small class="muted">${ket}</small></td><td><code style="white-space:pre-wrap">${esc(args)}</code></td></tr>`
@@ -143,6 +178,7 @@ const V = {
       ${fn('crm_api_canvass_queue', '{"p_key":"…","p_jeda_hari":3,"p_limit":50}', 'Daftar prospek yang boleh dikirimi email canvassing berikutnya: aktif, belum unsubscribe, email kurang dari 3, umur ≤ 60 hari, email terakhir lewat p_jeda_hari.')}
       ${fn('crm_api_log_activity', '{"p_key":"…","p_tipe":"email","p_isi":"Email canvassing ke-1","p_email":"budi@contoh.co.id","p_canvass":true}', 'Catat aktivitas. p_canvass true menaikkan hitungan email (status Baru otomatis jadi Dihubungi). p_tipe: email, wa, telepon, kunjungan, meeting, catatan.')}
       ${fn('crm_api_unsubscribe', '{"p_key":"…","p_email":"budi@contoh.co.id"}', 'Dipanggil dari tautan unsubscribe di email; prospek tidak masuk antrian lagi.')}
+      ${fn('crm_api_stages', '{"p_key":"…"}', 'Daftar tahap pipeline (kode, nama, tipe). Kode tahap dipakai di kolom status saat menambah/memperbarui prospek.')}
       ${fn('crm_api_list', '{"p_key":"…","p_since":"2026-12-01T00:00:00Z","p_archived":true}', 'Baca prospek yang berubah sejak waktu tertentu. p_archived true = hanya Won/Lost (mis. untuk disalin ke Google Sheets).')}
       </tbody></table></div></div>`
   },
@@ -159,9 +195,10 @@ async function openP(id) {
       <div class="tools">${p.wa ? `<a class="btn s" href="${waLink(p.wa)}" target="_blank" rel="noopener">Chat WA</a>` : ''}${p.email ? `<a class="btn s" href="mailto:${esc(p.email)}">Kirim email</a>` : ''}</div>` : ''}
     ${field('f-co', 'Perusahaan *', p.company)}${field('f-pic', 'PIC', p.pic)}${field('f-jb', 'Jabatan', p.jabatan)}
     ${field('f-em', 'Email', p.email, 'email')}${field('f-wa', 'WhatsApp', p.wa)}${field('f-kt', 'Kota', p.kota)}
-    ${field('f-in', 'Industri', p.industri)}${field('f-sb', 'Sumber', p.sumber)}${field('f-pr', 'Potensi resi per bulan', p.potensi_resi, 'number')}
-    <label class="muted" style="font-size:12px">Status</label><select id="f-st" style="width:100%;margin-bottom:8px">${STATUS.map(([k, l]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
-    <div id="f-lw" class="${p.status === 'lost' ? '' : 'hidden'}">${field('f-al', 'Alasan lost', p.alasan_lost)}</div>
+    ${field('f-in', 'Industri', p.industri).replace('<input ', '<input list="dl-in" ')}<datalist id="dl-in">${opts('industri').map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+    ${field('f-sb', 'Sumber', p.sumber).replace('<input ', '<input list="dl-sb" ')}<datalist id="dl-sb">${opts('sumber').map((x) => `<option value="${esc(x)}">`).join('')}</datalist>${field('f-pr', 'Potensi resi per bulan', p.potensi_resi, 'number')}
+    <label class="muted" style="font-size:12px">Status</label><select id="f-st" style="width:100%;margin-bottom:8px">${STAGES.map((x) => `<option value="${x.key}"${p.status === x.key ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+    <div id="f-lw" class="${tipeOf(p.status) === 'lost' ? '' : 'hidden'}">${field('f-al', 'Alasan lost', p.alasan_lost)}</div>
     ${field('f-fu', 'Follow up berikutnya', p.next_followup, 'date')}
     <label class="muted" style="font-size:12px">Sales</label><select id="f-as" style="width:100%;margin-bottom:8px"><option value="">-</option>${S.admins.map((a) => `<option value="${a.id}"${p.assigned_to === a.id ? ' selected' : ''}>${esc(a.display_name || a.email)}</option>`).join('')}</select>
     ${field('f-cl', 'Kode klien (isi saat sudah jadi klien, mis. KT100120)', p.client_id)}
@@ -169,7 +206,7 @@ async function openP(id) {
     <label style="font-size:13px;display:block;margin-bottom:10px"><input type="checkbox" id="f-un"${p.unsubscribed ? ' checked' : ''}> Jangan kirim email canvassing (unsubscribe)</label>
     <button class="btn" id="f-sv" data-id="${p.id || ''}">Simpan</button>${p.id ? ` <button class="btn s" id="f-del" data-id="${p.id}">Hapus</button>` : ''}<p class="err" id="f-err"></p>
     ${p.id ? `<hr style="border:0;border-top:1px solid var(--bd);margin:16px 0"><h3>Catat kontak</h3>
-      <div class="tools"><select id="a-t">${TIPE.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input id="a-i" placeholder="Hasil / isi pembicaraan" style="flex:1"><button class="btn s" id="a-go" data-id="${p.id}">Catat</button></div>
+      <div class="tools"><select id="a-t">${aktTypes().map((x) => `<option>${esc(x)}</option>`).join('')}</select><input id="a-i" placeholder="Hasil / isi pembicaraan" style="flex:1"><button class="btn s" id="a-go" data-id="${p.id}">Catat</button></div>
       <div id="a-list" class="muted">Memuat riwayat...</div>` : ''}`
   dr.classList.add('o')
   if (!p.id) return
@@ -178,12 +215,72 @@ async function openP(id) {
   el.innerHTML = (data || []).length ? (data || []).map((a) => `<div style="padding:8px 0;border-bottom:1px solid var(--bd);font-size:13px"><b>${esc(TIPE_L[a.tipe] || a.tipe)}</b> <span class="muted">· ${jamId(a.tgl)} · ${a.sumber === 'n8n' ? 'n8n' : esc(admName(a.created_by) || '-')}</span><br>${esc(a.isi || '')}</div>`).join('') : 'Belum ada riwayat kontak.'
 }
 
+// Laci "Tambah": tahap baru, jadwal follow up, aktivitas.
+const pOpts = (list) => `<option value="">Pilih prospek...</option>${list.map((p) => `<option value="${p.id}">${esc(p.company)}${p.pic ? ' · ' + esc(p.pic) : ''}</option>`).join('')}`
+function openAdd(k) {
+  if (k === 'pros') return openP(null)
+  const dr = $('#dr'), now = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16)
+  let h = ''
+  if (k === 'stg') {
+    if (S.noStages) return tst('Jalankan SQL 0031_crm_tambah.sql dulu supaya tahap bisa ditambah.')
+    h = `<h3>Tahap pipeline baru</h3>${field('n-lb', 'Nama tahap *', '')}
+      <label class="muted" style="font-size:12px">Tipe</label><select id="n-tp" style="width:100%;margin-bottom:8px"><option value="aktif">Aktif (masih berjalan)</option><option value="won">Won (jadi klien, masuk arsip)</option><option value="lost">Lost (gagal, masuk arsip)</option></select>
+      <label class="muted" style="font-size:12px">Warna</label><select id="n-wr" style="width:100%;margin-bottom:8px">${WARNA.map(([w, l]) => `<option value="${w}">${l}</option>`).join('')}</select>
+      <label class="muted" style="font-size:12px">Letak setelah tahap</label><select id="n-af" style="width:100%;margin-bottom:8px">${STAGES.map((x) => `<option value="${x.urutan}"${x.key === 'negosiasi' ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+      <label style="font-size:13px;display:block;margin-bottom:10px"><input type="checkbox" id="n-cv"> Ikut email canvassing n8n</label>
+      <button class="btn" id="n-go" data-k="stg">Simpan tahap</button>`
+  } else if (k === 'fu') {
+    h = `<h3>Jadwal follow up</h3><label class="muted" style="font-size:12px">Prospek *</label><select id="n-p" style="width:100%;margin-bottom:8px">${pOpts(aktif())}</select>
+      ${field('n-d', 'Tanggal follow up *', today(), 'date')}${field('n-i', 'Rencana / catatan', '')}
+      <button class="btn" id="n-go" data-k="fu">Simpan jadwal</button>`
+  } else if (k === 'akt') {
+    h = `<h3>Catat aktivitas</h3><label class="muted" style="font-size:12px">Prospek *</label><select id="n-p" style="width:100%;margin-bottom:8px">${pOpts(S.P)}</select>
+      <label class="muted" style="font-size:12px">Jenis</label><select id="n-t" style="width:100%;margin-bottom:8px">${aktTypes().map((x) => `<option>${esc(x)}</option>`).join('')}</select>
+      ${field('n-w', 'Waktu', now, 'datetime-local')}${field('n-i', 'Hasil / isi pembicaraan *', '')}
+      ${field('n-d', 'Follow up berikutnya (opsional)', '', 'date')}
+      <button class="btn" id="n-go" data-k="akt">Simpan aktivitas</button>`
+  }
+  dr.innerHTML = `<button class="x">×</button>${h}<p class="err" id="n-err"></p>`
+  dr.classList.add('o')
+}
+async function saveAdd(k, btn) {
+  const err = (m) => ($('#n-err').textContent = m)
+  btn.disabled = true
+  try {
+    if (k === 'stg') {
+      const label = v('#n-lb'); if (!label) return err('Isi nama tahap.')
+      let key = slug(label), n = 2; while (ST[key]) key = slug(label) + '_' + n++
+      const { error } = await sb.from('crm_stages').insert({ key, label, tipe: $('#n-tp').value, warna: $('#n-wr').value, urutan: +$('#n-af').value + 5, canvass: $('#n-cv').checked && $('#n-tp').value === 'aktif' })
+      if (error) return err('Gagal menyimpan: ' + error.message)
+    } else {
+      const pid = +$('#n-p').value; if (!pid) return err('Pilih prospek.')
+      if (k === 'fu') {
+        const d = v('#n-d'); if (!d) return err('Isi tanggal.')
+        const { error } = await sb.from('crm_prospects').update({ next_followup: d }).eq('id', pid)
+        if (error) return err('Gagal menyimpan: ' + error.message)
+        await sb.from('crm_activities').insert({ prospect_id: pid, tipe: 'Catatan', isi: `Jadwal follow up ${tglId(d)}${v('#n-i') ? ': ' + v('#n-i') : ''}` })
+      } else {
+        const isi = v('#n-i'); if (!isi) return err('Isi hasil aktivitasnya.')
+        const w = v('#n-w'), row = { prospect_id: pid, tipe: $('#n-t').value, isi }
+        if (w) row.tgl = new Date(w).toISOString()
+        const { error } = await sb.from('crm_activities').insert(row)
+        if (error) return err('Gagal menyimpan: ' + error.message)
+        const p = S.P.find((x) => x.id === pid), up = {}
+        if (p?.status === 'baru') up.status = 'dihubungi'
+        if (v('#n-d')) up.next_followup = v('#n-d')
+        if (Object.keys(up).length) await sb.from('crm_prospects').update(up).eq('id', pid)
+      }
+    }
+    tst('Tersimpan'); $('#dr').classList.remove('o'); load()
+  } finally { btn.disabled = false }
+}
+
 const v = (id) => { const x = $(id).value.trim(); return x === '' ? null : x }
 async function saveP(id) {
   $('#f-err').textContent = ''
   const row = {
     company: v('#f-co'), pic: v('#f-pic'), jabatan: v('#f-jb'), email: v('#f-em'), wa: v('#f-wa'), kota: v('#f-kt'), industri: v('#f-in'), sumber: v('#f-sb'),
-    potensi_resi: v('#f-pr') == null ? null : Math.max(0, Math.round(+v('#f-pr'))), status: $('#f-st').value, alasan_lost: $('#f-st').value === 'lost' ? v('#f-al') : null,
+    potensi_resi: v('#f-pr') == null ? null : Math.max(0, Math.round(+v('#f-pr'))), status: $('#f-st').value, alasan_lost: tipeOf($('#f-st').value) === 'lost' ? v('#f-al') : null,
     next_followup: v('#f-fu'), assigned_to: v('#f-as'), client_id: v('#f-cl')?.toUpperCase() ?? null, catatan: v('#f-ct'), unsubscribed: $('#f-un').checked,
   }
   if (!row.company) return ($('#f-err').textContent = 'Nama perusahaan wajib diisi.')
@@ -213,7 +310,7 @@ const COLS = {
   created_at: ['tanggal', 'tanggal masuk', 'created', 'created at', 'tgl', 'dibuat'],
 }
 const hnorm = (h) => String(h ?? '').toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim()
-const stNorm = (s) => { const x = hnorm(s); if (!x) return null; if (/won|menang|deal|closing|klien/.test(x)) return 'won'; if (/lost|kalah|batal|tolak|gagal/.test(x)) return 'lost'; if (/nego/.test(x)) return 'negosiasi'; if (/follow/.test(x)) return 'follow_up'; if (/hubung|contact|kirim|email|wa/.test(x)) return 'dihubungi'; return 'baru' }
+const stNorm = (s) => { const x = hnorm(s); if (!x) return null; const hit = STAGES.find((st) => hnorm(st.label) === x || st.key === x.replace(/ /g, '_')); if (hit) return hit.key; if (/won|menang|deal|closing|klien/.test(x)) return 'won'; if (/lost|kalah|batal|tolak|gagal/.test(x)) return 'lost'; if (/nego/.test(x)) return 'negosiasi'; if (/follow/.test(x)) return 'follow_up'; if (/hubung|contact|kirim|email|wa/.test(x)) return 'dihubungi'; return 'baru' }
 const asDate = (x) => { if (!x) return null; if (x instanceof Date) return isNaN(x) ? null : ymd(x); const s = String(x).trim(); let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`; m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/); return m ? `${m[3]}-${pad(m[2])}-${pad(m[1])}` : null }
 
 async function importFile(f) {
@@ -268,7 +365,24 @@ $('#m').addEventListener('click', async (ev) => {
   const tr = t.closest('tr[data-p]'); if (tr && !t.closest('a')) return openP(tr.dataset.p)
   if (t.dataset.fs) { S.st = S.st === t.dataset.fs ? '' : t.dataset.fs; return render() }
   if (t.id === 'pg') { S.from = $('#p1').value || S.from; S.to = $('#p2').value || S.to; if (S.from > S.to) [S.from, S.to] = [S.to, S.from]; return render() }
-  if (t.id === 'add') return openP(null)
+  if (t.dataset.add) return openAdd(t.dataset.add)
+  if (t.dataset.dstg) {
+    if (!confirm('Hapus tahap ini?')) return
+    const { error } = await sb.from('crm_stages').delete().eq('key', t.dataset.dstg)
+    if (error) return tst('Gagal menghapus: ' + error.message)
+    tst('Tahap dihapus'); return load()
+  }
+  if (t.dataset.aop) {
+    const k = t.dataset.aop, val = $('#op-' + k).value.trim(); if (!val) return tst('Isi dulu teksnya.')
+    const { error } = await sb.from('crm_options').insert({ kind: k, value: val, urutan: 50 })
+    if (error) return tst(/crm_options_uq|duplicate/.test(error.message) ? 'Sudah ada di daftar.' : 'Gagal: ' + error.message)
+    tst('Ditambahkan'); return load()
+  }
+  if (t.dataset.dop) {
+    const { error } = await sb.from('crm_options').delete().eq('id', t.dataset.dop)
+    if (error) return tst('Gagal: ' + error.message)
+    return load()
+  }
   if (t.dataset.x === 'pl') return xlsx('crm-prospek', aktif().filter((p) => inPeriod(p) && match(p)))
   if (t.dataset.x === 'ar') return xlsx('crm-arsip', S.P.filter((p) => p.archived_at && p.closed_at.slice(0, 7) >= S.from && p.closed_at.slice(0, 7) <= S.to && match(p)))
   if (t.id === 'lostall') {
@@ -294,14 +408,25 @@ $('#m').addEventListener('click', async (ev) => {
   }
 })
 $('#m').addEventListener('input', (ev) => { if (ev.target.id === 'q') { S.q = ev.target.value; const pos = ev.target.selectionStart; render(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos) } })
-$('#m').addEventListener('change', (ev) => {
+$('#m').addEventListener('change', async (ev) => {
+  const sf = ev.target.dataset?.sf
+  if (sf) {
+    const [col, key] = sf.split(':'), el = ev.target
+    let val = el.type === 'checkbox' ? el.checked : el.value
+    if (col === 'urutan') val = Math.round(+val) || 0
+    if (col === 'label' && !String(val).trim()) return tst('Nama tahap tidak boleh kosong.')
+    const { error } = await sb.from('crm_stages').update({ [col]: val }).eq('key', key)
+    if (error) { tst('Gagal menyimpan: ' + error.message); return load() }
+    tst('Tersimpan'); return load()
+  }
   if (ev.target.id === 'st') { S.st = ev.target.value; render() }
   if (ev.target.id === 'imp' && ev.target.files[0]) { importFile(ev.target.files[0]); ev.target.value = '' }
 })
-$('#dr').addEventListener('change', (ev) => { if (ev.target.id === 'f-st') show($('#f-lw'), ev.target.value === 'lost') })
+$('#dr').addEventListener('change', (ev) => { if (ev.target.id === 'f-st') show($('#f-lw'), tipeOf(ev.target.value) === 'lost') })
 $('#dr').addEventListener('click', async (ev) => {
   const t = ev.target
   if (t.closest('.x')) return $('#dr').classList.remove('o')
+  if (t.id === 'n-go') return saveAdd(t.dataset.k, t)
   if (t.id === 'f-sv') return saveP(t.dataset.id ? +t.dataset.id : null)
   if (t.id === 'f-del') {
     if (!confirm('Hapus prospek ini beserta riwayatnya? Lebih baik tandai Lost supaya tetap ada di arsip. Penghapusan tercatat di Audit Log.')) return

@@ -116,7 +116,9 @@ Dibuka di `/crm.html` atau tombol "CRM" di header Dashboard Master. Login sama d
 Dashboard Master; hanya akun admin (role master aktif, termasuk akun tim). Butuh SQL
 `0030_crm.sql`. Fitur: pipeline (Baru, Dihubungi, Follow up, Negosiasi, Won, Lost),
 jadwal follow up, tanda prospek lewat 60 hari, arsip otomatis Won/Lost, riwayat kontak,
-import dan download Excel.
+import dan download Excel. SQL `0031_crm_tambah.sql` menambah tahap pipeline dan daftar
+pilihan (sumber, industri, jenis aktivitas) yang bisa ditambah sendiri di tab "Tahap & Pilihan",
+serta tombol Tambah di setiap tab.
 
 n8n memakai fungsi `crm_api_*` lewat `POST /rest/v1/rpc/<nama>` dengan anon key dan
 kunci CRM (`p_key`) yang dibuat di tab "Kunci n8n". Kunci disimpan sebagai hash dan
