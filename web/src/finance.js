@@ -1,6 +1,6 @@
 // TANLOGSID Dashboard Finance (perintah Bos 2026-12-14).
-// Satu sumber data: Supabase portal. Login sama dengan Dashboard Master; hanya admin (akun master), klien ditolak (RLS + fungsi server).
-// Tab Laba khusus pemilik, sama seperti 🔒 Keuntungan Bersih (owner_profit_summary menolak akun lain).
+// Satu sumber data: Supabase portal. Login sama dengan Dashboard Master; KHUSUS PEMILIK (keputusan Bos 2026-12-14),
+// admin tim dan klien ditolak (RLS + fungsi server, SQL 0034).
 if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://tanlogsid.pages.dev' + location.pathname + location.search + location.hash)
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
@@ -261,11 +261,11 @@ async function gate() {
       sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle(),
       sb.rpc('is_owner'),
     ])
-    if (!prof || prof.role !== 'master' || !prof.active) {
+    if (!prof || prof.role !== 'master' || !prof.active || owner !== true) {
       // Tidak dikeluarkan dari Dashboard Master (sesi dipakai bersama); cukup ditolak di sini.
       stop()
       show($('#f-login'), false)
-      $('#lg-err').innerHTML = 'Dashboard Finance hanya untuk admin TANLOGSID. <a href="/">Kembali ke portal</a>'
+      $('#lg-err').innerHTML = (prof?.role === 'master' ? 'Dashboard Finance khusus akun pemilik. <a href="/admin.html">Kembali ke Dashboard Master</a>' : 'Dashboard Finance khusus akun pemilik TANLOGSID. <a href="/">Kembali ke portal</a>')
       return
     }
     S.me = prof

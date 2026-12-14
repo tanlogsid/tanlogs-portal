@@ -132,6 +132,8 @@ async function start() {
   show($('#lg'), false)
   startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGSID Master (Internal)')
   if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
+  // Tombol Finance hanya terlihat oleh pemilik (keputusan Bos 2026-12-14).
+  sb.rpc('is_owner').then(({ data }) => { $('#fin-link').hidden = data !== true }, () => {})
   autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {}).then(() => inboxImport()).catch(() => {})
 }
 // Faktor harga Cek Ongkir diperbarui otomatis (tanpa menekan tombol) bila ada klien yang belum punya
