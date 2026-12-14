@@ -1,4 +1,6 @@
 // TANLOGS Portal Klien
+// Alamat lama dipindah ke alamat baru (perintah Bos 2026-12-14).
+if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://tanlogsid.pages.dev' + location.pathname + location.search + location.hash)
 // Semua data diambil dari Supabase SETELAH login. Database (RLS) yang
 // memastikan setiap akun hanya menerima datanya sendiri; kode ini tidak
 // memuat data, password, atau kolom internal apa pun.
@@ -121,7 +123,7 @@ async function start() {
     const { data: prof, error } = await sb.from('profiles').select('*').eq('id', user?.id).maybeSingle()
     if (error || !prof || !prof.active) {
       await sb.auth.signOut({ scope: 'local' })
-      $('#le').textContent = 'Akun belum aktif. Hubungi TANLOGS.'
+      $('#le').textContent = 'Akun belum aktif. Hubungi TANLOGSID.'
       return
     }
     if (prof.role === 'master') {
