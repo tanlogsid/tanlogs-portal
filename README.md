@@ -103,6 +103,18 @@ Batasan saat ini: harga resi baru dari laporan vendor dihitung otomatis hanya
 untuk aturan "Harga vendor + markup"; aturan publish rate, cashback, dan aturan
 khusus HKM perlu diisi manual sampai contoh laporan vendor lengkap tersedia.
 
+## CRM prospek (`web/crm.html`)
+
+Dibuka di `/crm.html` atau tombol "CRM" di header Dashboard Master. Login sama dengan
+Dashboard Master; hanya akun admin (role master aktif, termasuk akun tim). Butuh SQL
+`0030_crm.sql`. Fitur: pipeline (Baru, Dihubungi, Follow up, Negosiasi, Won, Lost),
+jadwal follow up, tanda prospek lewat 60 hari, arsip otomatis Won/Lost, riwayat kontak,
+import dan download Excel.
+
+n8n memakai fungsi `crm_api_*` lewat `POST /rest/v1/rpc/<nama>` dengan anon key dan
+kunci CRM (`p_key`) yang dibuat di tab "Kunci n8n". Kunci disimpan sebagai hash dan
+hanya membuka fungsi CRM; n8n tidak perlu service_role key.
+
 ## Uji hak akses
 
 ```
