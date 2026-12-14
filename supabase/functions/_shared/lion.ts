@@ -59,7 +59,7 @@ export function mapLion(code: string, journey = ''): { st: number | null; issue?
 type Ev = { code: string; journey?: string; at: string; reason?: string; receiver?: string; photo?: string; location?: string; stt?: string }
 // Terapkan kejadian (urut waktu) ke resi dashboard (awb = STT awal). Dilipat dulu di memori lalu ditulis sekali,
 // jadi sinkron ulang riwayat yang sama tidak membuat perubahan baru. Status tidak mundur kecuali retur/kendala.
-export async function applyLion(sb: ReturnType<typeof admin>, awb: string, evs: Ev[]) {
+export async function applyLion(sb: ReturnType<typeof admin>, awb: string, evs: Ev[], dry = false) {
   const { data: s } = await sb.from('shipments').select('awb,status,issue,delivered_at,receiver,pod').eq('awb', awb).maybeSingle()
   if (!s) return { ok: false, why: 'resi belum ada di dashboard' }
   let st = s.status as number, issue = s.issue as string | null, dlv = s.delivered_at, rcv = s.receiver, pod = s.pod, lastEv: Ev | null = null
@@ -82,6 +82,7 @@ export async function applyLion(sb: ReturnType<typeof admin>, awb: string, evs: 
   if (rcv !== s.receiver) patch.receiver = rcv
   if (pod !== s.pod) patch.pod = pod
   if (!Object.keys(patch).length) return { ok: true, why: 'tidak ada perubahan' }
+  if (dry) return { ok: true, why: 'uji (tidak ditulis)', patch }
   patch.updated_at = new Date().toISOString()
   const u = await sb.from('shipments').update(patch).eq('awb', awb); if (u.error) return { ok: false, why: u.error.message }
   if (patch.status != null && lastEv) await sb.from('shipment_events').insert({ awb, at: lastEv.at, status: st, location: lastEv.location ?? null, note: 'Lion API ' + lastEv.code + (lastEv.journey ? ' (' + lastEv.journey + ')' : '') + (lastEv.stt && lastEv.stt !== awb ? ' STT ' + lastEv.stt : '') + (lastEv.reason ? ': ' + lastEv.reason : '') })
@@ -91,7 +92,7 @@ export async function applyLion(sb: ReturnType<typeof admin>, awb: string, evs: 
 const FINAL = /^(CSTCNC|CRRDON|ADMCNC|POD|CNX|SCRAP|RTS|RTSHQ|CLAIM|STT ADJUSTED POD|REROUTE)$/
 // Tracking API → terapkan seluruh riwayat (rantai STT) ke resi + simpan tarif final.
 // STT dicari dengan token akun yang diketahui dulu, lalu akun lainnya (STT manual / akun tidak tercatat).
-export async function syncTrack(sb: ReturnType<typeof admin>, q: string, first?: Acct) {
+export async function syncTrack(sb: ReturnType<typeof admin>, q: string, first?: Acct, dry = false) {
   let r: Awaited<ReturnType<typeof lion>> | null = null, stts: any[] = [], acct: Acct = first ?? 'b2b'
   for (const a of first ? [first, ...ACCTS.filter((x) => x !== first)] : ACCTS) {
     if (!tok(a)) continue
@@ -108,14 +109,15 @@ export async function syncTrack(sb: ReturnType<typeof admin>, q: string, first?:
   const awb = has ? root : String(stts[0].stt_no)
   const evs = stts.flatMap((x) => (x.history ?? []).map((h: any) => ({ ...h, _stt: x.stt_no, _rcv: x.recipient_name })))
     .sort((a: any, b: any) => lionTime(a.datetime).localeCompare(lionTime(b.datetime)))
-  const a = await applyLion(sb, awb, evs.map((h: any) => ({ code: h.status_code, journey: h.stt_journey_type, at: lionTime(h.datetime), reason: h.reason || h.problem_reason_code, receiver: h.received_by || h.proof?.name || h._rcv, photo: Array.isArray(h.attachment) ? h.attachment[0] : h.attachment, location: h.city || h.location, stt: h._stt })))
+  const a = await applyLion(sb, awb, evs.map((h: any) => ({ code: h.status_code, journey: h.stt_journey_type, at: lionTime(h.datetime), reason: h.reason || h.problem_reason_code, receiver: h.received_by || h.proof?.name || h._rcv, photo: Array.isArray(h.attachment) ? h.attachment[0] : h.attachment, location: h.city || h.location, stt: h._stt })), dry)
   const upd = a.patch ? 1 : 0
   const last = evs.at(-1) ?? {}, top = stts.find((x) => x.stt_no === root) ?? stts[0]
   const fin = FINAL.test(String(last.status_code ?? '').toUpperCase()) && !/^(RTS|RTSHQ|REROUTE)$/.test(String(last.status_code ?? '').toUpperCase())
-  await sb.from('lion_tariff').upsert({
+  const row = {
     awb, account: acct, last_stt: last._stt ?? top.stt_no, journey_type: last.stt_journey_type ?? '', status_code: last.status_code ?? top.status_code, is_final: fin,
     chargeable_weight: top.chargeable_weight ?? null, chargeable_total_tariff: top.chargeable_total_tariff ?? null, total_tariff: last.total_tariff ?? null,
     summary_shipping_fee: top.summary_shipping_fee ?? null, reason_code: last.problem_reason_code ?? null, updated_at: new Date().toISOString(),
-  })
-  return { ok: true, awb, events: evs.length, update: upd, final: fin, stts: stts.map((x) => x.stt_no) }
+  }
+  if (!dry) await sb.from('lion_tariff').upsert(row)
+  return { ok: true, awb, account: acct, events: evs.length, update: upd, final: fin, stts: stts.map((x) => x.stt_no), ...(dry ? { preview: a.patch ?? null, why: a.why, last_status: last.status_code, journey: last.stt_journey_type ?? '', tariff: row.chargeable_total_tariff, weight: row.chargeable_weight } : {}) }
 }
