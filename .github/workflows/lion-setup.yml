@@ -1,0 +1,83 @@
+# Pasang integrasi API Lion Parcel dari cabang claude/lion-api (perintah Bos 2026-12-14): SQL 0028, Edge Function
+# lion-webhook / lion-sync / lion-order, lalu uji hanya-baca (tracking + cek tarif B2B/B2C). Tombol admin TIDAK ikut
+# (UI masih di PR #2). Hanya manual.
+name: lion-setup
+on:
+  workflow_dispatch:
+    inputs:
+      langkah:
+        description: 'semua | uji'
+        default: 'semua'
+      awb:
+        description: 'STT untuk uji (pisahkan koma, kosong = 2 resi Lion terbaru)'
+        default: ''
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT_REF: wtamitqdxuucvjjsfdqn
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/lion-api
+      - name: Install PostgreSQL client 17
+        if: inputs.langkah != 'uji'
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: SQL 0028
+        if: inputs.langkah != 'uji'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          eval "$(python3 - <<'PY'
+          import os, re, shlex
+          # Diurai manual (bukan urlsplit) supaya tanda [ ] atau simbol di bagian password tidak mengganggu.
+          url = os.environ["SUPABASE_DB_URL"].strip()
+          m = re.match(r"^postgres(?:ql)?://([^:@/]+)(?::.*)?@([^@:/]+)(?::(\d+))?(?:/([^?]*))?", url)
+          if not m:
+              raise SystemExit("SUPABASE_DB_URL tidak dikenali")
+          user, host, port, db = m.groups()
+          for k, v in {"PGHOST": host, "PGPORT": port or "5432", "PGUSER": user, "PGDATABASE": db or "postgres"}.items():
+              print(f"export {k}={shlex.quote(v)}")
+          PY
+          )"
+          # Buang spasi atau baris baru yang ikut tertempel di secret
+          PGPASSWORD="$(printf '%s' "$PGPASSWORD" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          export PGPASSWORD
+          echo "Koneksi ke $PGHOST:$PGPORT sebagai $PGUSER"
+          P=/usr/lib/postgresql/17/bin/psql
+          $P -v ON_ERROR_STOP=1 -f supabase/migrations/0028_lion_api.sql
+          $P -c "select count(*) lion_tariff from public.lion_tariff"
+      - uses: supabase/setup-cli@v1
+        if: inputs.langkah != 'uji'
+        with:
+          version: latest
+      - name: Pasang Edge Functions
+        if: inputs.langkah != 'uji'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_ACCESS_TOKEN" || { echo "Secret GitHub SUPABASE_ACCESS_TOKEN belum diisi"; exit 1; }
+          for f in lion-webhook lion-sync lion-order; do
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt
+          done
+      - name: Uji hanya-baca
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          TOKEN: ${{ secrets.LION_SYNC_TOKEN }}
+          AWB: ${{ inputs.awb }}
+        run: |
+          set -euo pipefail
+          test -n "$TOKEN" || { echo "Secret GitHub LION_SYNC_TOKEN belum diisi"; exit 1; }
+          base="$(printf '%s' "$URL" | sed -e 's#/rest/v1/*$##' -e 's#/$##')"
+          curl -sS -X POST -H "Authorization: Bearer $TOKEN" "$base/functions/v1/lion-sync?mode=test&awb=$AWB" | tee /tmp/uji.json
+          echo
