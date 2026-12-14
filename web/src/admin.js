@@ -1,4 +1,6 @@
 // TANLOGS Admin (area master)
+// Alamat lama dipindah ke alamat baru (perintah Bos 2026-12-14).
+if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://tanlogsid.pages.dev' + location.pathname + location.search + location.hash)
 // Akses data master hanya untuk akun berperan master yang aktif, dijaga oleh RLS.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
