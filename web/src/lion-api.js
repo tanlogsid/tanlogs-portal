@@ -23,8 +23,8 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
 
 {
   const vBk = V.bk, iBk = I.bk, vOk = V.ok, iOk = I.ok
-  V.bk = () => vBk() + (on() ? `<div class="c" style="margin-top:14px" id="lion-card"><h3>API Lion Parcel</h3><p class="mu">Centang booking Lion Parcel berstatus Menunggu, pilih akun (B2B atau B2C), lalu kirim: nomor STT langsung terbit (STT Booking for Client). Pickup dan pembatalan STT tetap lewat tim operasional Lion / Genesis (tidak tersedia lewat API). Tujuan memakai format "KECAMATAN, KOTA" dari booking.</p>
-  <div class="tools"><select id="ln-ac"><option value="b2b">Akun Lion B2B</option><option value="b2c">Akun Lion B2C</option></select><button class="btn s" id="ln-go">🚀 Buat STT terpilih</button><button class="btn" id="ln-lb">🏷 Cetak label terpilih (PDF)</button><button class="btn" id="ln-tr">🔄 Sinkron status terpilih</button><label class="mu"><input type="checkbox" id="ln-all"> Pilih semua di tabel</label></div>
+  V.bk = () => vBk() + (on() ? `<div class="c" style="margin-top:14px" id="lion-card"><h3>API Lion Parcel</h3><p class="mu">Centang booking Lion Parcel berstatus Menunggu, pilih akun (B2B atau B2C), lalu kirim: nomor STT langsung terbit (STT Booking for Client). Pickup dan pembatalan STT tetap lewat tim operasional Lion / Genesis (tidak tersedia lewat API). Tujuan memakai format "KECAMATAN, KOTA" dari booking. Cetak resi ada di menu Cek Resi.</p>
+  <div class="tools"><select id="ln-ac"><option value="b2b">Akun Lion B2B</option><option value="b2c">Akun Lion B2C</option></select><button class="btn s" id="ln-go">🚀 Buat STT terpilih</button><button class="btn" id="ln-tr">🔄 Sinkron status terpilih</button><label class="mu"><input type="checkbox" id="ln-all"> Pilih semua di tabel</label></div>
   <details style="margin-top:8px"><summary style="cursor:pointer">Data asal khusus API Lion</summary><div class="tools"><input id="ln-or" placeholder="Asal Lion: KECAMATAN, KOTA (mis. KEBON JERUK, JAKARTA BARAT)" style="min-width:320px" value="${e(M.settings.lion_origin || '')}"><button class="btn s" id="ln-sv">Simpan</button></div><p class="mu">Telepon, alamat pengirim, dan kode komoditas diambil dari Data asal (pickup) di atas.</p></details>
   <div id="ln-out" style="margin-top:8px"></div></div>` : '')
   I.bk = () => {
@@ -35,7 +35,7 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
       const b = [...tr.querySelectorAll('small')].map((s) => S.BK.find((x) => ref(x) === s.textContent)).find(Boolean)
       if (!b || b.vendor !== 'Lion Parcel' || tr.querySelector('.ln-c')) return
       const d = document.createElement('div'); d.className = 'ln-c'; d.style.marginTop = '4px'
-      d.innerHTML = b.lion_state === 'terkirim' && b.awb ? `<small class="mu">Lion API · akun ${e(String(b.lion_account || 'b2b').toUpperCase())}</small><br><label><input type="checkbox" data-lnsel="${e(b.id)}"> pilih</label> <button class="btn s" data-lnlbl="${e(b.id)}">🏷 Label</button>`
+      d.innerHTML = b.lion_state === 'terkirim' && b.awb ? `<small class="mu">Lion API · akun ${e(String(b.lion_account || 'b2b').toUpperCase())}</small><br><label><input type="checkbox" data-lnsel="${e(b.id)}"> pilih</label>`
         : b.status === 'Menunggu' ? `<label><input type="checkbox" data-lnsel="${e(b.id)}"> kirim via API Lion</label>${b.lion_error ? `<br><small class="err">${e(b.lion_error)}</small>` : ''}` : ''
       tr.lastElementChild.appendChild(d)
     })
@@ -43,7 +43,6 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
     const sel = () => [...document.querySelectorAll('[data-lnsel]:checked')].map((x) => byId(x.dataset.lnsel)).filter(Boolean)
     const out = (h) => ($('#ln-out').innerHTML = h)
     const refresh = async (ids) => { const { data } = await S.sb.from('bookings').select('*').in('id', ids); (data || []).forEach((r) => Object.assign(byId(r.id) || {}, r)); $('#bf').onchange() }
-    const label = async (ids) => { try { const r = await fn({ action: 'label', ids }); logEv('download.lion_label', ids.length + ' booking', { ids }); window.open(r.pdf_url, '_blank', 'noopener'); const bad = (r.items || []).filter((x) => x.status !== 'ok'); if (bad.length) out(`<p class="err">${bad.map((x) => e(x.stt_no + ': ' + x.status)).join(' · ')}</p>`) } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
     $('#ln-all').onchange = () => document.querySelectorAll('[data-lnsel]').forEach((x) => (x.checked = $('#ln-all').checked))
     $('#ln-sv').onclick = async () => {
       const v = { lion_origin: $('#ln-or').value.split(',').map(AN).filter(Boolean).join(', ') }
@@ -64,14 +63,31 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
         await refresh(r.results.map((x) => x.id))
       } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } finally { $('#ln-go').disabled = false }
     }
-    $('#ln-lb').onclick = () => { const L = sel().filter((b) => b.awb); if (!L.length) return tst('Centang booking yang sudah punya STT'); if (new Set(L.map((b) => b.lion_account || 'b2b')).size > 1) return tst('Cetak label per akun: pilih yang B2B saja atau B2C saja'); label(L.map((b) => b.id)) }
     $('#ln-tr').onclick = async () => { const L = sel().filter((b) => b.awb); if (!L.length) return tst('Centang booking yang sudah punya STT'); try { const r = await fn({ action: 'track', awbs: L.map((b) => b.awb) }); out(`<ul>${r.results.map((x) => `<li>${e(x.awb)}: ${x.ok ? `${x.events} riwayat${x.final ? ', final' : ''}${x.stts?.length > 1 ? ' · STT ' + e(x.stts.join(' → ')) : ''}` : e(x.why)}</li>`).join('')}</ul>`) } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
-    const orig = $('#m').onclick
-    $('#m').onclick = async (ev) => {
-      const t = ev.target.closest('[data-lnlbl]')
-      if (!t) return orig?.(ev)
-      return label([t.dataset.lnlbl])
+  }
+  // Cek Resi admin: cetak resi (label STT, PDF A6) untuk resi Lion Parcel, perintah Bos 2026-12-14 (dipindah dari Booking Masuk).
+  const iCr = I.cr
+  I.cr = () => {
+    iCr()
+    if (!on() || !$('#cx')) return
+    const add = () => {
+      const q = $('#cq').value.trim().toUpperCase(), d = S.D.find((x) => x.awb.toUpperCase() === q || (x.ext && x.ext.toUpperCase() === q))
+      if (!d || d.vendor !== 'Lion Parcel' || $('#ln-cr')) return
+      const w = document.createElement('div'); w.id = 'ln-cr'; w.className = 'tools'; w.style.margin = '10px 0'
+      w.innerHTML = `<button class="btn s" id="ln-crb">🖨 Cetak resi Lion (PDF)</button><span class="mu" id="ln-crm"></span>`
+      $('#cx').prepend(w)
+      $('#ln-crb').onclick = async () => {
+        $('#ln-crb').disabled = true; $('#ln-crm').textContent = 'Menghubungi Lion Parcel…'
+        const tab = window.open('', '_blank')
+        try {
+          const r = await fn({ action: 'label', awbs: [d.awb] })
+          logEv('download.lion_label', d.awb, { akun: r.account })
+          if (tab) tab.location.href = r.pdf_url; else window.open(r.pdf_url, '_blank', 'noopener')
+          $('#ln-crm').textContent = `Resi dibuka di tab baru (akun ${String(r.account || '').toUpperCase()})`
+        } catch (err) { tab?.close(); $('#ln-crm').innerHTML = `<span class="err">${e(err.message)}</span>` } finally { $('#ln-crb').disabled = false }
+      }
     }
+    new MutationObserver(add).observe($('#cx'), { childList: true })
   }
   // Cek Ongkir admin: tarif langsung dari API Lion (khusus master).
   V.ok = () => vOk() + (on() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><select id="ln-fac"><option value="b2b">Akun B2B</option><option value="b2c">Akun B2C</option></select><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')

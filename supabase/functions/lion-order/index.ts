@@ -3,7 +3,8 @@
 // Request pickup dan Cancel TIDAK tersedia lewat API untuk STT Booking (dikoordinasikan lewat tim operasional / Genesis).
 // Token B2B dan B2C dipakai terpisah: setiap aksi memilih akun ('b2b' | 'b2c'). action:
 //   send     {items:[{id, dest:'KECAMATAN, KOTA'}], account}   STT Booking for Client: STT langsung terbit
-//   label    {ids:[booking]}                                   Print STT (PDF A6) dengan token akun pembuat STT
+//   label    {ids:[booking]} | {awbs:[STT]}                    Print STT (PDF A6) dengan token akun pembuat STT
+//            (awbs: akun dari booking / lion_tariff; bila tidak diketahui dicoba B2B lalu B2C)
 //   track    {awbs:[]}                                         sinkron Tracking API sekarang (status, retur/reroute, tarif final)
 //   tariff   {destination, weight, length?, width?, height?, price?, origin?, account}  Cek Tarif Client
 import { admin, lion, msg, tok, tokBad, acctOf, hasToken, syncTrack } from '../_shared/lion.ts'
@@ -74,6 +75,26 @@ Deno.serve(async (req) => {
     }
     await audit('lion.order_stt', String(res.filter((x) => x.ok).length) + ' booking', { akun: acct, hasil: res })
     return json(200, { ok: true, results: res })
+  }
+
+  if (b.action === 'label' && Array.isArray(b.awbs)) {
+    // Cetak resi dari menu Cek Resi: satu STT per cetak (STT dari API maupun dari Genesis).
+    const stt = String(b.awbs[0] ?? '').trim().toUpperCase()
+    if (!stt) return json(400, { error: 'Isi nomor STT' })
+    const { data: bk } = await sb.from('bookings').select('lion_account').eq('awb', stt).maybeSingle()
+    const { data: lt } = await sb.from('lion_tariff').select('account').eq('awb', stt).maybeSingle()
+    const known = bk?.lion_account || lt?.account
+    const order = known ? [acctOf(known), acctOf(known) === 'b2b' ? 'b2c' : 'b2b'] : ['b2b', 'b2c']
+    let last: unknown = null
+    for (const a of order as ('b2b' | 'b2c')[]) {
+      if (!tok(a) || tokBad(a)) continue
+      const r = await lion('/v2/client/shipment/print-stt', { method: 'POST', token: tok(a), body: { stt_no: [stt] } })
+      const url = r.j?.pdf_url ?? r.j?.data?.pdf_url
+      await log('label', stt, { akun: a, summary: r.j?.summary, items: r.j?.items ?? r.j?.data?.items }, r.ok && !!url)
+      if (r.ok && url) { await audit('lion.label', stt, { akun: a }); return json(200, { ok: true, pdf_url: url, account: a, items: r.j?.items ?? r.j?.data?.items ?? [] }) }
+      last = r.j
+    }
+    return json(400, { error: 'Label tidak bisa dicetak: ' + msg(last) })
   }
 
   if (b.action === 'label') {

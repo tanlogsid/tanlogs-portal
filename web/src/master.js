@@ -562,11 +562,22 @@ async function lionPks(P, raw) {
     return { rk, fw }
   }
 }
+// Tarif Lion langsung dari API (akun B2C) untuk Cek Ongkir admin, khusus master saat lion_api_on aktif. Aturan Master Klien tidak berubah:
+// publish_rate API dipakai sebagai rate (pengganti tarif file PKS) dan forward_rate sebagai forward.
+async function lionApiRates(P, a) {
+  const oa = P.lion?.oa, da = P.lion?.da
+  if (!oa || !da || S.me?.role !== 'master' || String(M.settings.lion_api_on) !== 'true') return null
+  const n = (v) => Number(v) || undefined
+  const { data, error } = await S.sb.functions.invoke('lion-order', { body: { action: 'tariff', account: 'b2c', origin: `${oa.kec}, ${oa.kota}`, destination: `${da.kec}, ${da.kota}`, weight: Number(a.kg) || 0, length: n(a.p), width: n(a.l), height: n(a.t), price: n(a.nv) } })
+  if (error || !data?.ok) return null
+  const m = new Map((data.result || []).filter((x) => !x.is_embargo && Number(x.publish_rate) > 0).map((x) => [String(x.product).toUpperCase(), x]))
+  return (r) => { const x = m.get(String(r.svc).toUpperCase()); return x ? { rk: Math.round(Number(x.publish_rate)), fw: Math.round(Number(x.forward_rate) || 0), how: `tarif API Lion B2C${x.chargeable_weight && Number(x.chargeable_weight) !== Number(r.kg) ? ` (berat Lion ${x.chargeable_weight} kg)` : ''}` } : null }
+}
 const quoteRow = (cl, r, pk) => {
-  const pr = pk ? { r: null, how: 'harga PKS Lion (rate lock)' } : pksRatio(r.vendor, r.svc), rk = pk ? pk.rk : Math.round(r.base * pr.r), fwd = pk ? pk.fw : r.fwd || 0, vc = rk + fwd
+  const pr = pk ? { r: null, how: pk.how || 'harga PKS Lion (rate lock)' } : pksRatio(r.vendor, r.svc), rk = pk ? pk.rk : Math.round(r.base * pr.r), fwd = pk ? pk.fw : r.fwd || 0, vc = rk + fwd
   const q = priceFor(cl, { vendor: r.vendor, svc: r.svc, dst: r.area, w: r.kg, vc, rk, fw: fwd, pubT: r.pub, ...(r.vendor === 'ID Express' ? { std: r.pub, oth: 0 } : {}) })
   const ours = q.ours ?? q.price, ko = Math.round((q.profit_cut_rate || 0) * Math.max((ours || 0) - vc, 0))
-  return { vc, price: q.price, ours, titipan: q.titipan || 0, ko, how: q.how, vhow: pr.how + (pk ? (fwd ? `; forward PKS ${rp(fwd)}` : '') : r.fwd ? '; forward dibayar penuh ke vendor' : '') }
+  return { vc, price: q.price, ours, titipan: q.titipan || 0, ko, how: q.how, vhow: pr.how + (pk ? (fwd ? `; forward ${pk.how ? 'Lion' : 'PKS'} ${rp(fwd)}` : '') : r.fwd ? '; forward dibayar penuh ke vendor' : '') }
 }
 X.estBook = (cl, vendor, svc, city, kg) => { const q = vendor && quote(cl, vendor, svc, city, kg); return q?.price ? { price: q.price, how: q.how + ' (sistem)' } : null }
 // Faktor Cek Ongkir: harga klien ÷ tarif publish, median dari contoh tujuan, per klien per vendor+layanan.
@@ -1292,7 +1303,9 @@ I.kl = () => {
     if (!a.dk || !(Number(a.kg) > 0)) return ($('#kr').innerHTML = '<p class="mu">Isi kota tujuan, kecamatan, dan berat.</p>')
     $('#kr').innerHTML = '<p class="mu">Menghitung…</p>'
     const { w, P, out } = await areaRowsFor(cl, a), IV = { 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }
-    const LP = await lionPks(P, w.raw).catch(() => null)
+    const LP0 = await lionPks(P, w.raw).catch(() => null), LA = await lionApiRates(P, a).catch(() => null)
+    // Tarif Lion: API akun B2C (keputusan Bos 2026-12-14; sama dengan file PKS, tapi selalu terbaru), cadangan file PKS.
+    const LP = LA || LP0 ? (r) => (LA && LA(r)) || (LP0 ? LP0(r) : null) : null
     const rows = P.rows.map((r) => { const q = quoteRow(cl, r, r.vendor === 'Lion Parcel' && LP ? LP(r) : null), insS = out.find((o) => o.vendor === r.vendor && o.svc === r.svc)?.ins || 0, insC = nv > 0 ? Math.round(nv * IV[r.vendor]) : 0, cv = out.find((o) => o.vendor === r.vendor && o.svc === r.svc)?.price; return { ...r, ...q, insS, insC, cv, tot: Math.round(((q.price || 0) + insS) * (sc ? 1.011 : 1)), mg: (q.ours || 0) - q.vc - q.ko + insS - insC } })
     if (!rows.some((r) => r.vendor === 'ID Express')) for (const sv of ['Reguler', 'iDtruck']) { const q = quote(cl, 'ID Express', sv, a.dk, sv === 'iDtruck' ? w.idx4 : w.idx); if (q) rows.push({ vendor: 'ID Express', svc: sv, label: sv, kg: q.kg, pub: q.pub, fwd: 0, sla: '', slaParts: '', notes: [], ...q, insS: nv > 0 ? Math.round(nv * (/jannah/i.test(cn(cl)) ? 0.002 : 0.003)) : 0, insC: nv > 0 ? Math.round(nv * 0.002) : 0, cv: null }) }
     rows.forEach((r) => { if (r.vendor === 'ID Express') { r.tot = Math.round(((r.price || 0) + r.insS) * (sc ? 1.011 : 1)); r.mg = (r.ours || 0) - r.vc - r.ko + r.insS - r.insC } })
