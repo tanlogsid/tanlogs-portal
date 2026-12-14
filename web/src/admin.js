@@ -83,9 +83,14 @@ sb.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') setTimeout(runGate, 0)
 })
 
+// Aktivitas dibagi antar tab/halaman (admin, Keuangan, CRM memakai login yang sama): tab yang lama tidak disentuh tidak lagi
+// mengeluarkan tab lain yang sedang dipakai. Keluar hanya di browser ini (scope local), bukan di semua perangkat. Perbaikan 2026-12-14.
+const ACT = 'tanlogs-admin-active'
 let lastActive = Date.now()
-;['click', 'keydown', 'scroll'].forEach((ev) => addEventListener(ev, () => (lastActive = Date.now()), { passive: true }))
-setInterval(() => { if (UI.me && Date.now() - lastActive > IDLE_LIMIT_MS) sb.auth.signOut() }, 60_000)
+const touch = () => { const n = Date.now(); if (n - lastActive < 30_000) return; lastActive = n; try { localStorage.setItem(ACT, String(n)) } catch { /* abaikan */ } }
+;['click', 'keydown', 'scroll', 'mousemove', 'touchstart'].forEach((ev) => addEventListener(ev, touch, { passive: true }))
+try { localStorage.setItem(ACT, String(lastActive)) } catch { /* abaikan */ }
+setInterval(() => { const last = Math.max(lastActive, Number(localStorage.getItem(ACT)) || 0); if (UI.me && Date.now() - last > IDLE_LIMIT_MS) sb.auth.signOut({ scope: 'local' }) }, 60_000)
 
 function stop() {
   UI.me = null
@@ -110,9 +115,10 @@ async function gate(current) {
   if (!current()) return
   if (!session) return stop()
   const { data: prof, error: pErr } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
+  // Gangguan jaringan sesaat saat membaca profil tidak membuat keluar: sesi tetap disimpan, cukup muat ulang halaman.
   if (pErr || !prof || prof.role !== 'master' || !prof.active) {
-    await sb.auth.signOut({ scope: 'local' })
-    $('#lg-err').textContent = pErr ? `Profil tidak bisa dibaca: ${pErr.message}` : !prof ? 'Profil master belum dibuat untuk akun ini.'
+    if (!pErr) await sb.auth.signOut({ scope: 'local' })
+    $('#lg-err').textContent = pErr ? `Profil tidak bisa dibaca (${pErr.message}). Muat ulang halaman; Anda tidak perlu masuk lagi.` : !prof ? 'Profil master belum dibuat untuk akun ini.'
       : !prof.active ? 'Akun master dinonaktifkan.' : 'Akun ini bukan akun master.'
     return
   }
