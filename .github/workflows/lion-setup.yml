@@ -68,7 +68,7 @@ jobs:
           set -euo pipefail
           test -n "$SUPABASE_ACCESS_TOKEN" || { echo "Secret GitHub SUPABASE_ACCESS_TOKEN belum diisi"; exit 1; }
           for f in lion-webhook lion-sync lion-order; do
-            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --yes
           done
       - name: Uji hanya-baca
         env:
