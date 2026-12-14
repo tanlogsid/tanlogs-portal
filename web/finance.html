@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>TANLOGSID – Dashboard Finance</title>
+</head>
+<body>
+  <header><div class="logo">TANLOGSID</div><span style="color:var(--mu)">Dashboard Finance</span>
+    <div class="cl"><b id="un"></b><span class="lock">Khusus pemilik</span> <a class="btn s" href="/admin.html" style="padding:3px 10px;margin-left:6px;text-decoration:none">Dashboard Master</a><button class="btn s" id="lo" style="padding:3px 10px;margin-left:6px">Keluar</button></div></header>
+  <nav id="nav"></nav><main id="m"></main><aside id="dr"></aside>
+
+  <div id="lg"><div class="c" style="width:min(360px,92%)">
+    <div class="logo">TANLOGSID</div>
+    <p style="color:var(--mu)">Masuk ke Dashboard Finance (akun pemilik)</p>
+    <form id="f-login">
+      <input id="lg-email" type="email" autocomplete="username" placeholder="Email master" required>
+      <input id="lg-pass" type="password" autocomplete="current-password" placeholder="Password" required>
+      <button class="btn" style="width:100%;margin-top:6px">Masuk</button>
+      <p id="lg-err" style="color:var(--er);min-height:20px"></p>
+    </form>
+  </div></div>
+
+  <script type="module" src="/src/finance.js"></script>
+</body>
+</html>
