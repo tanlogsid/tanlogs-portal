@@ -8,7 +8,10 @@ export const BASE = (Deno.env.get('LION_BASE_URL') ?? 'https://api-middleware.li
 export type Acct = 'b2b' | 'b2c'
 export const ACCTS: Acct[] = ['b2b', 'b2c']
 export const acctOf = (v: unknown): Acct => (String(v ?? '').toLowerCase() === 'b2c' ? 'b2c' : 'b2b')
-export const tok = (a: Acct) => Deno.env.get(a === 'b2c' ? 'LION_TOKEN_B2C' : 'LION_TOKEN_B2B') ?? ''
+// Token ditempel apa adanya bisa membawa awalan "Bearer" atau spasi/baris baru: dibersihkan di sini.
+export const tok = (a: Acct) => String(Deno.env.get(a === 'b2c' ? 'LION_TOKEN_B2C' : 'LION_TOKEN_B2B') ?? '').trim().replace(/^Bearer\s+/i, '').trim()
+// Token valid hanya satu baris tanpa spasi; selain itu dianggap salah isi (tanpa menampilkan isinya).
+export const tokBad = (a: Acct) => { const t = tok(a); return !!t && /\s/.test(t) }
 export const hasToken = () => !!(tok('b2b') || tok('b2c'))
 
 export const admin = () => createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } })
@@ -17,7 +20,7 @@ export async function lion(path: string, opt: { method?: string; token: string; 
   const u = new URL(BASE + path)
   for (const [k, v] of Object.entries(opt.query ?? {})) if (v !== undefined && v !== '') u.searchParams.set(k, String(v))
   let r: Response
-  try { r = await fetch(u, { method: opt.method ?? 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + opt.token, Timezone: '+07:00', Platform: 'API' }, body: opt.body === undefined ? undefined : JSON.stringify(opt.body) }) } catch (e) { return { ok: false, status: 0, j: { message: { id: 'Gagal menghubungi Lion: ' + String(e).slice(0, 200) } } } }
+  try { r = await fetch(u, { method: opt.method ?? 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + opt.token, Timezone: '+07:00', Platform: 'API' }, body: opt.body === undefined ? undefined : JSON.stringify(opt.body) }) } catch (e) { return { ok: false, status: 0, j: { message: { id: 'Gagal menghubungi Lion (' + ((e as Error)?.name ?? 'error') + ')' } } } }
   const t = await r.text()
   let j: any; try { j = JSON.parse(t) } catch { j = { message: { id: 'HTTP ' + r.status + ': ' + t.slice(0, 300) } } }
   return { ok: r.ok && j?.success !== false, status: r.status, j }

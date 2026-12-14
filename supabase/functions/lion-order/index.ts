@@ -6,7 +6,7 @@
 //   label    {ids:[booking]}                                   Print STT (PDF A6) dengan token akun pembuat STT
 //   track    {awbs:[]}                                         sinkron Tracking API sekarang (status, retur/reroute, tarif final)
 //   tariff   {destination, weight, length?, width?, height?, price?, origin?, account}  Cek Tarif Client
-import { admin, lion, msg, tok, acctOf, hasToken, syncTrack } from '../_shared/lion.ts'
+import { admin, lion, msg, tok, tokBad, acctOf, hasToken, syncTrack } from '../_shared/lion.ts'
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
 
   if (b.action === 'send') {
     const acct = acctOf(b.account)
-    if (!tok(acct)) return json(400, { error: `Token Lion ${acct.toUpperCase()} belum diisi di Supabase Secrets` })
+    if (!tok(acct) || tokBad(acct)) return json(400, { error: `Token Lion ${acct.toUpperCase()} belum diisi atau isinya salah di Supabase Secrets` })
     const items: { id: string; dest: string }[] = Array.isArray(b.items) ? b.items.slice(0, 100) : []
     if (!items.length) return json(400, { error: 'Pilih booking dulu' })
     if (!origin) return json(400, { error: 'Asal Lion (Data asal pickup) belum diisi' })
@@ -102,7 +102,7 @@ Deno.serve(async (req) => {
     const q = { origin: b.origin || origin, destination: String(b.destination ?? ''), weight: Number(b.weight) || 0, commodity: b.commodity || S.lion_commodity || 'ABR036', length: b.length, width: b.width, height: b.height, price: b.price }
     if (!q.destination || !(q.weight > 0)) return json(400, { error: 'Isi tujuan dan berat' })
     const acct = acctOf(b.account)
-    if (!tok(acct)) return json(400, { error: `Token Lion ${acct.toUpperCase()} belum diisi` })
+    if (!tok(acct) || tokBad(acct)) return json(400, { error: `Token Lion ${acct.toUpperCase()} belum diisi atau isinya salah` })
     const r = await lion('/v3/tariff', { token: tok(acct), query: q as Record<string, string | number | undefined> })
     if (!r.ok) return json(400, { error: msg(r.j) })
     const d = r.j?.data ?? r.j

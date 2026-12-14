@@ -1,6 +1,6 @@
 // Sinkron Tracking API Lion untuk resi Lion yang belum final (cadangan webhook) + resi final yang belum punya tarif final,
 // termasuk STT yang dibuat manual (webhook Lion hanya untuk STT dari API). Dipanggil terjadwal dengan Authorization: Bearer <LION_SYNC_TOKEN>.
-import { admin, syncTrack, lion, tok, ACCTS, msg } from '../_shared/lion.ts'
+import { admin, syncTrack, lion, tok, tokBad, ACCTS, msg } from '../_shared/lion.ts'
 
 Deno.serve(async (req) => {
   const syncTok = Deno.env.get('LION_SYNC_TOKEN') ?? ''
@@ -17,6 +17,7 @@ Deno.serve(async (req) => {
     const accounts: Record<string, unknown> = {}
     for (const a of ACCTS) {
       if (!tok(a)) { accounts[a] = 'token kosong'; continue }
+      if (tokBad(a)) { accounts[a] = 'isi secret salah: harus token saja (satu baris, tanpa judul/teks lain)'; continue }
       const r = await lion('/v3/tariff', { token: tok(a), query: { origin: 'KEBON JERUK, JAKARTA BARAT', destination: 'ANDIR, BANDUNG', weight: 1, commodity: 'ABR036' } })
       const d = r.j?.data ?? r.j
       accounts[a] = r.ok ? { tarif_ok: true, produk: (d?.result ?? []).map((x: any) => `${x.product} total ${x.total_tariff} (publish ${x.publish_rate} + forward ${x.forward_rate}) SLA ${x.estimasi_sla}`) } : { tarif_ok: false, http: r.status, pesan: msg(r.j) }
@@ -25,7 +26,7 @@ Deno.serve(async (req) => {
     for (const a of awbs) track.push(await syncTrack(sb, a, undefined, true).catch((e) => ({ awb: a, ok: false, why: String(e) })))
     return new Response(JSON.stringify({ mode: 'test', base: Deno.env.get('LION_BASE_URL') ?? '(default)', webhook_token: !!Deno.env.get('LION_WEBHOOK_TOKEN'), accounts, track }, null, 1), { headers: { 'Content-Type': 'application/json' } })
   } catch (e) {
-    return new Response(JSON.stringify({ mode: 'test', error: String((e as Error)?.stack ?? e).slice(0, 800) }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+    return new Response(JSON.stringify({ mode: 'test', error: (e as Error)?.name ?? 'error' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
   }
   const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10)
   // Resi Lion terbuka (belum POD atau masih kendala/retur) + yang tarif finalnya belum tercatat.
