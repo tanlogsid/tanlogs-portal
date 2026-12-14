@@ -89,7 +89,7 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
       const a = $('#ln-p1').value, z = $('#ln-p2').value; if (!a || !z) return tst('Isi tanggal dari dan sampai')
       const L = S.D.filter((d) => d.vendor === 'Lion Parcel' && d.ymd >= a && d.ymd <= z).map((d) => d.awb)
       $('#ln-bl').value = L.join('\n'); $('#ln-bl').oninput()
-      if (!L.length) tst('Tidak ada resi Lion pada periode ini')
+      if (!L.length) { const last = S.D.filter((d) => d.vendor === 'Lion Parcel').reduce((m, d) => (d.ymd > m ? d.ymd : m), ''); $('#ln-blm').innerHTML = `<p class="err">Belum ada resi Lion di dashboard untuk periode ini.${last ? ` Resi Lion terakhir yang masuk bertanggal ${e(last)}.` : ''} Resi baru masuk lewat impor Laporan Vendor (file Lion); setelah diimpor, isi otomatis per periode langsung bisa.</p>` } else $('#ln-blm').innerHTML = ''
     }
     $('#ln-blb').onclick = async () => {
       const L = parse(); if (!L.length) return tst('Tempel nomor STT Lion dulu')
