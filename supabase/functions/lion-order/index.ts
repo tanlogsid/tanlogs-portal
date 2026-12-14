@@ -78,23 +78,35 @@ Deno.serve(async (req) => {
   }
 
   if (b.action === 'label' && Array.isArray(b.awbs)) {
-    // Cetak resi dari menu Cek Resi: satu STT per cetak (STT dari API maupun dari Genesis).
-    const stt = String(b.awbs[0] ?? '').trim().toUpperCase()
-    if (!stt) return json(400, { error: 'Isi nomor STT' })
-    const { data: bk } = await sb.from('bookings').select('lion_account').eq('awb', stt).maybeSingle()
-    const { data: lt } = await sb.from('lion_tariff').select('account').eq('awb', stt).maybeSingle()
-    const known = bk?.lion_account || lt?.account
-    const order = known ? [acctOf(known), acctOf(known) === 'b2b' ? 'b2c' : 'b2b'] : ['b2b', 'b2c']
-    let last: unknown = null
-    for (const a of order as ('b2b' | 'b2c')[]) {
-      if (!tok(a) || tokBad(a)) continue
-      const r = await lion('/v2/client/shipment/print-stt', { method: 'POST', token: tok(a), body: { stt_no: [stt] } })
-      const url = r.j?.pdf_url ?? r.j?.data?.pdf_url
-      await log('label', stt, { akun: a, summary: r.j?.summary, items: r.j?.items ?? r.j?.data?.items }, r.ok && !!url)
-      if (r.ok && url) { await audit('lion.label', stt, { akun: a }); return json(200, { ok: true, pdf_url: url, account: a, items: r.j?.items ?? r.j?.data?.items ?? [] }) }
-      last = r.j
+    // Cetak resi dari menu Cek Resi (satu atau banyak STT, dari API maupun Genesis). Dikelompokkan per akun (B2B/B2C):
+    // akun dari booking / lion_tariff, bila tidak diketahui B2B dulu; STT yang ditolak dicoba ulang dengan akun lain.
+    const stts = [...new Set(b.awbs.map((x: unknown) => String(x ?? '').trim().toUpperCase()).filter(Boolean))].slice(0, 150) as string[]
+    if (!stts.length) return json(400, { error: 'Isi nomor STT' })
+    const { data: bk } = await sb.from('bookings').select('awb, lion_account').in('awb', stts)
+    const { data: lt } = await sb.from('lion_tariff').select('awb, account').in('awb', stts)
+    const known = new Map<string, string>(); (lt ?? []).forEach((x) => x.account && known.set(x.awb, x.account)); (bk ?? []).forEach((x) => x.lion_account && known.set(x.awb, x.lion_account))
+    const other = (a: 'b2b' | 'b2c') => (a === 'b2b' ? 'b2c' : 'b2b') as 'b2b' | 'b2c'
+    const pdfs: { account: string; pdf_url: string; stts: string[] }[] = [], gagal = new Map<string, string>()
+    const print = async (a: 'b2b' | 'b2c', list: string[]) => {
+      if (!list.length) return [] as string[]
+      if (!tok(a) || tokBad(a)) { list.forEach((x) => gagal.set(x, `token ${a.toUpperCase()} belum diisi`)); return list }
+      const r = await lion('/v2/client/shipment/print-stt', { method: 'POST', token: tok(a), body: { stt_no: list } })
+      const url = r.j?.pdf_url ?? r.j?.data?.pdf_url, items: any[] = r.j?.items ?? r.j?.data?.items ?? []
+      await log('label', list.join(','), { akun: a, summary: r.j?.summary, items }, r.ok && !!url)
+      const bad = new Set(items.filter((x) => x?.stt_no && String(x.status ?? 'ok').toLowerCase() !== 'ok').map((x) => { gagal.set(String(x.stt_no), String(x.status ?? x.message ?? 'ditolak')); return String(x.stt_no) }))
+      if (!r.ok || !url) { list.forEach((x) => gagal.set(x, msg(r.j))); return list }
+      const ok = list.filter((x) => !bad.has(x)); if (ok.length) { pdfs.push({ account: a, pdf_url: url, stts: ok }); ok.forEach((x) => gagal.delete(x)) }
+      return [...bad]
     }
-    return json(400, { error: 'Label tidak bisa dicetak: ' + msg(last) })
+    for (const a of ['b2b', 'b2c'] as const) {
+      const rej = await print(a, stts.filter((x) => acctOf(known.get(x) ?? 'b2b') === a))
+      // Coba ulang dengan akun lain: satu panggilan bila banyak, lalu satu per satu bila panggilan gabungan gagal total.
+      const rej2 = await print(other(a), rej)
+      if (rej2.length > 1 && rej2.length === rej.length && rej2.length <= 20) for (const x of rej2) { const r1 = await print(a, [x]); if (r1.length) await print(other(a), [x]) }
+    }
+    await audit('lion.label', stts.length + ' STT', { pdf: pdfs.map((x) => ({ akun: x.account, jumlah: x.stts.length })), gagal: gagal.size })
+    if (!pdfs.length) return json(400, { error: 'Resi tidak bisa dicetak: ' + [...gagal].map(([k, v]) => `${k} (${v})`).join(', ') })
+    return json(200, { ok: true, pdfs, pdf_url: pdfs[0].pdf_url, account: pdfs[0].account, gagal: [...gagal].map(([stt, why]) => ({ stt, why })) })
   }
 
   if (b.action === 'label') {

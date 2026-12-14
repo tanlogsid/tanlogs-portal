@@ -66,10 +66,49 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
     $('#ln-tr').onclick = async () => { const L = sel().filter((b) => b.awb); if (!L.length) return tst('Centang booking yang sudah punya STT'); try { const r = await fn({ action: 'track', awbs: L.map((b) => b.awb) }); out(`<ul>${r.results.map((x) => `<li>${e(x.awb)}: ${x.ok ? `${x.events} riwayat${x.final ? ', final' : ''}${x.stts?.length > 1 ? ' · STT ' + e(x.stts.join(' → ')) : ''}` : e(x.why)}</li>`).join('')}</ul>`) } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
   }
   // Cek Resi admin: cetak resi (label STT, PDF A6) untuk resi Lion Parcel, perintah Bos 2026-12-14 (dipindah dari Booking Masuk).
-  const iCr = I.cr
+  const vCr = V.cr, iCr = I.cr
+  V.cr = () => vCr() + (on() ? `<div class="c" style="margin-top:14px"><h3>🖨 Cetak banyak resi Lion sekaligus</h3><p class="mu">Tempel nomor STT Lion (pisahkan dengan baris baru, spasi, atau koma), atau isi otomatis dari periode tanggal kirim (mengikuti filter klien di pojok kanan atas). Semua resi jadi PDF per akun (B2B/B2C dipilih otomatis), maksimal 150 resi per PDF.</p><div class="tools" style="margin-bottom:6px"><select id="ln-pp"><option value="d">Hari ini</option><option value="y">Kemarin</option><option value="w">Minggu ini (Senin–hari ini)</option><option value="m">Bulan ini</option><option value="lm">Bulan lalu</option><option value="c">Pilih tanggal…</option></select><label class="mu">Dari <input type="date" id="ln-p1"></label><label class="mu">Sampai <input type="date" id="ln-p2"></label><button class="btn" id="ln-pf">Isi resi Lion periode ini</button></div><textarea id="ln-bl" rows="4" style="width:100%;max-width:560px" placeholder="19LP...&#10;19LP..."></textarea><div class="tools" style="margin-top:6px"><button class="btn s" id="ln-blb">🖨 Cetak semua (PDF)</button><span class="mu" id="ln-blc"></span></div><div id="ln-blm" style="margin-top:6px"></div></div>` : '')
   I.cr = () => {
     iCr()
     if (!on() || !$('#cx')) return
+    const parse = () => [...new Set($('#ln-bl').value.toUpperCase().split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))]
+    $('#ln-bl').oninput = () => { const n = parse().length; $('#ln-blc').textContent = n ? `${n} resi${n > 150 ? ` (dicetak bertahap, maksimal 150 resi per PDF)` : ''}` : '' }
+    const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10)
+    const setP = () => {
+      const t = new Date(), v = $('#ln-pp').value, d0 = new Date(t), d1 = new Date(t)
+      if (v === 'c') return
+      if (v === 'y') { d0.setDate(t.getDate() - 1); d1.setDate(t.getDate() - 1) }
+      if (v === 'w') d0.setDate(t.getDate() - ((t.getDay() + 6) % 7))
+      if (v === 'm') d0.setDate(1)
+      if (v === 'lm') { d0.setMonth(t.getMonth() - 1, 1); d1.setDate(0) }
+      $('#ln-p1').value = ymd(d0); $('#ln-p2').value = ymd(d1)
+    }
+    $('#ln-pp').onchange = setP; setP()
+    for (const id of ['ln-p1', 'ln-p2']) $('#' + id).onchange = () => ($('#ln-pp').value = 'c')
+    $('#ln-pf').onclick = () => {
+      const a = $('#ln-p1').value, z = $('#ln-p2').value; if (!a || !z) return tst('Isi tanggal dari dan sampai')
+      const L = S.D.filter((d) => d.vendor === 'Lion Parcel' && d.ymd >= a && d.ymd <= z).map((d) => d.awb)
+      $('#ln-bl').value = L.join('\n'); $('#ln-bl').oninput()
+      if (!L.length) tst('Tidak ada resi Lion pada periode ini')
+    }
+    $('#ln-blb').onclick = async () => {
+      const L = parse(); if (!L.length) return tst('Tempel nomor STT Lion dulu')
+      $('#ln-blb').disabled = true; $('#ln-blm').innerHTML = `<p class="mu">Menyiapkan ${L.length} resi di Lion Parcel…</p>`
+      const tab = window.open('', '_blank')
+      try {
+        // Lion menerima maksimal 150 STT per cetak: dibagi per 150, hasilnya beberapa PDF.
+        const P = [], G = []
+        for (let i = 0; i < L.length; i += 150) {
+          if (L.length > 150) $('#ln-blm').innerHTML = `<p class="mu">Menyiapkan resi ${i + 1}–${Math.min(i + 150, L.length)} dari ${L.length}…</p>`
+          try { const r = await fn({ action: 'label', awbs: L.slice(i, i + 150) }); P.push(...(r.pdfs || [{ account: r.account, pdf_url: r.pdf_url, stts: L.slice(i, i + 150) }])); G.push(...(r.gagal || [])) } catch (err) { if (L.length <= 150) throw err; L.slice(i, i + 150).forEach((x) => G.push({ stt: x, why: err.message })) }
+        }
+        if (!P.length) throw new Error('Resi tidak bisa dicetak: ' + G.slice(0, 10).map((x) => x.stt + ' (' + x.why + ')').join(', '))
+        const r = { gagal: G }
+        logEv('download.lion_label', L.length + ' STT', { pdf: P.map((x) => ({ akun: x.account, jumlah: x.stts.length })), gagal: G.length })
+        if (tab) tab.location.href = P[0].pdf_url; else window.open(P[0].pdf_url, '_blank', 'noopener')
+        $('#ln-blm').innerHTML = `<p><b>${P.reduce((a, x) => a + x.stts.length, 0)}</b> resi siap dicetak.</p><ul>${P.map((x, i) => `<li><a href="${e(x.pdf_url)}" target="_blank" rel="noopener">PDF akun ${e(String(x.account).toUpperCase())} (${x.stts.length} resi)</a>${i === 0 ? ' · sudah dibuka di tab baru' : ' · klik untuk membuka'}</li>`).join('')}</ul>${(r.gagal || []).length ? `<p class="err">${r.gagal.length} resi gagal: ${r.gagal.map((x) => e(x.stt + ' (' + x.why + ')')).join(', ')}</p>` : ''}`
+      } catch (err) { tab?.close(); $('#ln-blm').innerHTML = `<p class="err">${e(err.message)}</p>` } finally { $('#ln-blb').disabled = false }
+    }
     const add = () => {
       const q = $('#cq').value.trim().toUpperCase(), d = S.D.find((x) => x.awb.toUpperCase() === q || (x.ext && x.ext.toUpperCase() === q))
       if (!d || d.vendor !== 'Lion Parcel' || $('#ln-cr')) return
