@@ -8,7 +8,7 @@
 // dikirim ke browser.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
-const PORTAL_URL = Deno.env.get('PORTAL_URL') ?? 'https://tanlogs-portal.pages.dev'
+const PORTAL_URL = Deno.env.get('PORTAL_URL') ?? 'https://tanlogsid.pages.dev'
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',

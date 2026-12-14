@@ -121,7 +121,7 @@ async function start() {
     const { data: prof, error } = await sb.from('profiles').select('*').eq('id', user?.id).maybeSingle()
     if (error || !prof || !prof.active) {
       await sb.auth.signOut({ scope: 'local' })
-      $('#le').textContent = 'Akun belum aktif. Hubungi TANLOGS.'
+      $('#le').textContent = 'Akun belum aktif. Hubungi TANLOGSID.'
       return
     }
     if (prof.role === 'master') {

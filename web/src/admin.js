@@ -121,7 +121,7 @@ async function gate(current) {
 async function start() {
   await loadAll()
   show($('#lg'), false)
-  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGS Master (Internal)')
+  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGSID Master (Internal)')
   if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
   autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {})
 }
