@@ -1,6 +1,6 @@
 -- Pemeriksaan hanya-baca.
 begin read only;
-select o3, d3, product, w_from, w_to, flat, rate from public.lion_pks_rate where product in ('REGPACK','JAGOPACK','BOSSPACK') and o3 = 'CGK' and d3 = 'BDO' order by product, w_from limit 12;
-select product, kota, kec, fwd_origin, fwd_dest from public.lion_pks_fwd where c3 in ('CGK','BDO') and (kec ilike 'kebon jeruk' or kec ilike 'andir') limit 10;
-select account, count(*) from public.lion_tariff group by 1;
+select ship_date, count(*) from public.shipments where vendor = 'Lion Parcel' and ship_date >= '2026-12-08' group by 1 order by 1 desc;
+select max(created_at) terakhir_dibuat from public.shipments where vendor = 'Lion Parcel';
+select date(created_at) tgl, status, count(*), count(awb) ada_stt from public.bookings where vendor = 'Lion Parcel' and created_at >= '2026-12-12' group by 1,2 order by 1 desc;
 commit;
