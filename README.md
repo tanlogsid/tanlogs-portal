@@ -82,6 +82,13 @@ Simpan `BACKUP_PASSPHRASE` juga di tempat aman lain; tanpa itu backup tidak bisa
 Memulihkan backup: unduh artifact, lalu
 `gpg -d tanlogs-YYYYMMDD.dump.gpg > db.dump` dan `pg_restore -d <DB_URL> db.dump`.
 
+## Dashboard Finance (`web/finance.html`)
+
+Dibuka di `/finance.html` (tombol **Finance** di Dashboard Master). Login sama dengan Dashboard Master,
+hanya untuk admin (semua akun master aktif); klien ditolak. Tab 🔒 Laba khusus pemilik. Datanya dari Supabase portal yang sama (satu sumber data):
+arus kas, piutang klien per umur, hutang vendor per bulan, laba per bulan/klien (hitungan Keuntungan Bersih
+dikurangi biaya operasional), biaya operasional, dan kas masuk di luar portal. Butuh SQL `0029_finance.sql`.
+
 ## Area master (`web/admin.html`)
 
 Dibuka di `/admin.html`. Login email + password akun berperan master
