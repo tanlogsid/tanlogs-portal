@@ -1,6 +1,6 @@
 // Edge Function order Lion Parcel, KHUSUS akun master; dipanggil dari admin dengan token login master.
 // Sesuai konfirmasi Lion (2026-12-14): integrasi TRILION memakai STT Booking for Client, Cek Tarif Client, Tracking, Print STT.
-// Request pickup TIDAK tersedia lewat API untuk STT Booking (dikoordinasikan lewat tim operasional / Genesis).
+// Request pickup dan Cancel TIDAK tersedia lewat API untuk STT Booking (dikoordinasikan lewat tim operasional / Genesis).
 // Token B2B dan B2C dipakai terpisah: setiap aksi memilih akun ('b2b' | 'b2c'). action:
 //   send     {items:[{id, dest:'KECAMATAN, KOTA'}], account}   STT Booking for Client: STT langsung terbit
 //   label    {ids:[booking]}                                   Print STT (PDF A6) dengan token akun pembuat STT
