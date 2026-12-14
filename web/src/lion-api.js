@@ -54,7 +54,7 @@ async function toShipments(list, account) {
 {
   const vBk = V.bk, iBk = I.bk, vOk = V.ok, iOk = I.ok
   V.bk = () => vBk() + (on() ? `<div class="c" style="margin-top:14px" id="lion-card"><h3>API Lion Parcel</h3><p class="mu">Centang booking Lion Parcel berstatus Menunggu, pilih akun (B2B atau B2C), lalu kirim: nomor STT langsung terbit (STT Booking for Client). STT baru langsung masuk Pengiriman dengan harga aturan Master Klien. Pickup dan pembatalan STT tetap lewat tim operasional Lion / Genesis (tidak tersedia lewat API). Tujuan memakai format "KECAMATAN, KOTA" dari booking. Cetak resi ada di menu Cek Resi.</p>
-  <div class="tools"><select id="ln-ac"><option value="b2b">Akun Lion B2B</option><option value="b2c">Akun Lion B2C</option></select><button class="btn s" id="ln-go">🚀 Buat STT terpilih</button><button class="btn" id="ln-tr">🔄 Sinkron status terpilih</button><button class="btn" id="ln-sh">📥 Masukkan STT terpilih ke Pengiriman</button><label class="mu"><input type="checkbox" id="ln-all"> Pilih semua di tabel</label></div>
+  <div class="tools"><select id="ln-ac"><option value="b2b">Akun Lion B2B</option><option value="b2c">Akun Lion B2C</option></select><button class="btn s" id="ln-go">🚀 Buat STT terpilih</button><button class="btn" id="ln-tr">🔄 Sinkron status terpilih</button><label class="mu"><input type="checkbox" id="ln-all"> Pilih semua di tabel</label></div>
   <details style="margin-top:8px"><summary style="cursor:pointer">Data asal khusus API Lion</summary><div class="tools"><input id="ln-or" placeholder="Asal Lion: KECAMATAN, KOTA (mis. KEBON JERUK, JAKARTA BARAT)" style="min-width:320px" value="${e(M.settings.lion_origin || '')}"><button class="btn s" id="ln-sv">Simpan</button></div><p class="mu">Telepon, alamat pengirim, dan kode komoditas diambil dari Data asal (pickup) di atas.</p></details>
   <div id="ln-out" style="margin-top:8px"></div></div>` : '')
   I.bk = () => {
@@ -100,14 +100,15 @@ async function toShipments(list, account) {
         }
       } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } finally { $('#ln-go').disabled = false }
     }
-    $('#ln-sh').onclick = async () => {
-      const L = sel().filter((b) => b.awb && b.lion_state === 'terkirim'); if (!L.length) return tst('Centang booking yang sudah punya STT dari API Lion')
-      $('#ln-sh').disabled = true; out('<p class="mu">Memasukkan ke Pengiriman…</p>')
-      const acc = [...new Set(L.map((b) => b.lion_account || 'b2b'))], sh = []
-      for (const a of acc) sh.push(...(await toShipments(L.filter((b) => (b.lion_account || 'b2b') === a), a)))
-      out(`<ul>${sh.map((x) => `<li${x.ok ? '' : ' class="err"'}>${e(x.b.awb)}: ${e(x.why)}</li>`).join('')}</ul>`); $('#ln-sh').disabled = false
-      if (sh.some((x) => x.ok && !/sudah ada/.test(x.why))) M.reload?.()
-    }
+    // Tanpa tombol (perintah Bos 2026-12-14): STT dari API yang belum ada di Pengiriman dimasukkan otomatis saat halaman ini dibuka.
+    ;(async () => {
+      const L = S.BK.filter((b) => b.awb && b.lion_state === 'terkirim' && !S.ALL.some((d) => d.awb === b.awb)); if (!L.length) return
+      const sh = []
+      for (const a of [...new Set(L.map((b) => b.lion_account || 'b2b'))]) sh.push(...(await toShipments(L.filter((b) => (b.lion_account || 'b2b') === a), a)))
+      const ok = sh.filter((x) => x.ok && !/sudah ada/.test(x.why)), no = sh.filter((x) => !x.ok)
+      if (ok.length || no.length) out(`<p>${ok.length ? `<b>${ok.length}</b> STT API dimasukkan otomatis ke Pengiriman.` : ''}${no.length ? ` <span class="err">${no.map((x) => e(x.b.awb + ': ' + x.why)).join(' · ')}</span>` : ''}</p>`)
+      if (ok.length) M.reload?.()
+    })()
     $('#ln-tr').onclick = async () => { const L = sel().filter((b) => b.awb); if (!L.length) return tst('Centang booking yang sudah punya STT'); try { const r = await fn({ action: 'track', awbs: L.map((b) => b.awb) }); out(`<ul>${r.results.map((x) => `<li>${e(x.awb)}: ${x.ok ? `${x.events} riwayat${x.final ? ', final' : ''}${x.stts?.length > 1 ? ' · STT ' + e(x.stts.join(' → ')) : ''}` : e(x.why)}</li>`).join('')}</ul>`) } catch (err) { out(`<p class="err">${e(err.message)}</p>`) } }
   }
   // Cek Resi admin: cetak resi (label STT, PDF A6) untuk resi Lion Parcel, perintah Bos 2026-12-14 (dipindah dari Booking Masuk).
