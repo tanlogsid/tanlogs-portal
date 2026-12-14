@@ -1486,7 +1486,7 @@ I.au = async () => {
   load(false)
 }
 
-export { mapShip, mapInv, again }
+export { mapShip, mapInv, again, costRow, insSell }
 
 // ---------- Ubah klien pemilik resi (laci resi, khusus master) -------------------------------------
 X.shipAdmin = async (d, dr) => {
