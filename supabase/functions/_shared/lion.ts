@@ -16,7 +16,8 @@ export const admin = () => createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.
 export async function lion(path: string, opt: { method?: string; token: string; body?: unknown; query?: Record<string, string | number | undefined> }) {
   const u = new URL(BASE + path)
   for (const [k, v] of Object.entries(opt.query ?? {})) if (v !== undefined && v !== '') u.searchParams.set(k, String(v))
-  const r = await fetch(u, { method: opt.method ?? 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + opt.token, Timezone: '+07:00', Platform: 'API' }, body: opt.body === undefined ? undefined : JSON.stringify(opt.body) })
+  let r: Response
+  try { r = await fetch(u, { method: opt.method ?? 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + opt.token, Timezone: '+07:00', Platform: 'API' }, body: opt.body === undefined ? undefined : JSON.stringify(opt.body) }) } catch (e) { return { ok: false, status: 0, j: { message: { id: 'Gagal menghubungi Lion: ' + String(e).slice(0, 200) } } } }
   const t = await r.text()
   let j: any; try { j = JSON.parse(t) } catch { j = { message: { id: 'HTTP ' + r.status + ': ' + t.slice(0, 300) } } }
   return { ok: r.ok && j?.success !== false, status: r.status, j }

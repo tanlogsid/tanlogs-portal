@@ -8,7 +8,7 @@ Deno.serve(async (req) => {
   const sb = admin()
   // Mode uji (hanya baca): ?mode=test[&awb=STT,STT] → tracking tanpa menulis ke resi + cek tarif per akun.
   const url = new URL(req.url)
-  if (url.searchParams.get('mode') === 'test') {
+  if (url.searchParams.get('mode') === 'test') try {
     let awbs = (url.searchParams.get('awb') ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 5)
     if (!awbs.length) {
       const { data } = await sb.from('shipments').select('awb').eq('vendor', 'Lion Parcel').order('ship_date', { ascending: false }).limit(2)
@@ -24,6 +24,8 @@ Deno.serve(async (req) => {
     const track = []
     for (const a of awbs) track.push(await syncTrack(sb, a, undefined, true).catch((e) => ({ awb: a, ok: false, why: String(e) })))
     return new Response(JSON.stringify({ mode: 'test', base: Deno.env.get('LION_BASE_URL') ?? '(default)', webhook_token: !!Deno.env.get('LION_WEBHOOK_TOKEN'), accounts, track }, null, 1), { headers: { 'Content-Type': 'application/json' } })
+  } catch (e) {
+    return new Response(JSON.stringify({ mode: 'test', error: String((e as Error)?.stack ?? e).slice(0, 800) }), { status: 500, headers: { 'Content-Type': 'application/json' } })
   }
   const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10)
   // Resi Lion terbuka (belum POD atau masih kendala/retur) + yang tarif finalnya belum tercatat.
