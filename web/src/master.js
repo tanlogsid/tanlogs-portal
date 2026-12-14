@@ -1367,6 +1367,33 @@ I.kl = () => {
   $('#kqf').onclick = async () => { $('#kqf').disabled = true; $('#kqm').textContent = 'Menghitung…'; await new Promise((r) => setTimeout(r, 30)); const r = await rebuildQuoteFactors(); $('#kqf').disabled = false; $('#kqm').textContent = r.error ? (/client_quote_factor/.test(r.error.message) ? 'Jalankan SQL 0021 dulu.' : r.error.message) : `${r.n} faktor tersimpan.`; if (!r.error && lastA) run(lastA) }
 }
 
+// Tab Tagihan (admin): tagihan vendor ke TANLOGSID berdampingan dengan tagihan ke klien, per vendor (perintah Bos 2026-12-14).
+// Tagihan vendor = biaya kirim (vendor_cost) + asuransi vendor (insurance_cost, bila kosong asuransi resi) + pajak 1,1% dari biaya
+// kirim, sama dengan hitungan Hutang Vendor di Keuangan. Khusus admin; portal klien tidak memuat bagian ini.
+{
+  const iTg = I.tg
+  I.tg = () => {
+    iTg()
+    const add = () => {
+      const m = $('#pr')?.value; if (!m || !$('#tgr') || $('#tgv')) return
+      const l = S.D.filter((d) => d.ymd?.slice(0, 7) === m)
+      const vs = ['Lion Parcel', 'ID Express', 'Sicepat'].concat([...new Set(l.map((d) => d.vendor))].filter((v) => !['Lion Parcel', 'ID Express', 'Sicepat'].includes(v)))
+      const R = vs.map((v) => {
+        const x = l.filter((d) => d.vendor === v), vc = x.reduce((a, d) => a + (d.vc || 0), 0), vi = x.reduce((a, d) => a + (d.insc != null ? d.insc : d.insf || 0), 0), tax = Math.round(vc * 0.011)
+        const kl = x.reduce((a, d) => a + d.cp + (d.insf || 0) + (d.pkf || 0), 0), nv = x.filter((d) => !d.vc).length
+        return { v, n: x.length, kl, vc, vi, tax, vt: vc + vi + tax, nv }
+      }).filter((r) => r.n)
+      const T = R.reduce((a, r) => ({ n: a.n + r.n, kl: a.kl + r.kl, vc: a.vc + r.vc, vi: a.vi + r.vi, tax: a.tax + r.tax, vt: a.vt + r.vt, nv: a.nv + r.nv }), { n: 0, kl: 0, vc: 0, vi: 0, tax: 0, vt: 0, nv: 0 })
+      const row = (r, b) => `<tr${b ? ' style="font-weight:700;background:var(--pl)"' : ''}><td>${e(r.v)}</td><td>${r.n}</td><td>${rp(r.kl)}</td><td>${rp(r.vc)}</td><td>${rp(r.vi)}</td><td>${rp(r.tax)}</td><td><b>${rp(r.vt)}</b></td><td style="color:${r.kl - r.vt < 0 ? 'var(--er)' : 'inherit'}">${rp(r.kl - r.vt)}</td></tr>`
+      const box = document.createElement('div'); box.id = 'tgv'; box.className = 'c'; box.style.marginTop = '14px'
+      box.innerHTML = `<h3>🔒 Tagihan vendor vs tagihan ke klien</h3><p class="mu">Khusus admin, tidak tampil di portal klien. Tagihan ke klien = ongkos kirim + asuransi + packing kayu (tanpa service charge 1,1%). Tagihan vendor = biaya kirim + asuransi vendor + pajak 1,1%, sama dengan Hutang Vendor di Keuangan.${T.nv ? ` <span class="err">${T.nv} resi belum punya biaya vendor.</span>` : ''}</p><div class="tw"><table><tr><th>Vendor</th><th>Resi</th><th>Tagihan ke klien</th><th>Biaya kirim vendor</th><th>Asuransi vendor</th><th>Pajak 1,1%</th><th>Tagihan vendor</th><th>Selisih</th></tr>${R.map((r) => row(r)).join('')}${R.length > 1 ? row({ ...T, v: 'Total' }, 1) : ''}</table></div>`
+      $('#tgr').appendChild(box)
+    }
+    add()
+    new MutationObserver(add).observe($('#tgr'), { childList: true })
+  }
+}
+
 // ---------- Booking masuk ------------------------------------------------------------------
 V.bk = () => `<div class="note">Booking yang diunggah klien dari menu Upload Booking. Isi nomor resi lalu tandai Diproses.</div><div class="c"><div class="tools"><select id="bf"><option>Menunggu</option><option>Diproses</option><option>Dibatalkan</option><option value="">Semua</option></select><select id="bfv"><option value="">Semua vendor</option>${['Lion Parcel', 'ID Express', 'Sicepat'].map((v) => `<option>${v}</option>`).join('')}<option value="-">Vendor belum diisi</option></select><label class="mu">Dari <input type="date" id="bd1"></label><label class="mu">Sampai <input type="date" id="bd2"></label><button class="btn s" id="bex">⬇ Ekspor Excel (internal)</button><button class="btn" id="bvx" title="Tanpa harga, estimasi, atau data klien internal">⬇ Excel untuk vendor</button><button class="btn" id="bix" title="Format template upload massal ID Express (sheet Order)">⬇ Upload ID Express</button><button class="btn" id="blx" title="Format template bulk booking Lion Parcel (Domestik Klien)">⬇ Upload Lion Parcel</button></div>
 <details class="c" style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Data asal (pickup) untuk file Upload ID Express dan Lion Parcel</summary><p style="color:var(--mu)">Telepon dan alamat pengirim dipakai di kedua file. Nama pengirim diambil dari kolom Nama Pengirim tiap booking. Origin Province/City/Area (khusus ID Express) harus persis sesuai daftar ID Express. Kode komoditas Lion diisi sesuai panduan Lion (dipakai bila booking tidak punya kode sendiri).</p><div class="tools"><input id="io-ph" placeholder="Sender Phone" value="${e(M.settings.idx_sender_phone || '')}"><input id="io-ad" placeholder="Sender Address" style="min-width:320px" value="${e(M.settings.idx_sender_address || '')}"><input id="io-pv" list="io-pvl" placeholder="Origin Province" value="${e(M.settings.idx_origin_province || 'DKI JAKARTA')}"><input id="io-ct" list="io-ctl" placeholder="Origin City" value="${e(M.settings.idx_origin_city || 'JAKARTA BARAT')}"><input id="io-ar" list="io-arl" placeholder="Origin Area" value="${e(M.settings.idx_origin_area || 'GROGOL PETAMBURAN')}"><input id="io-km" placeholder="Kode komoditas Lion (mis. ABR036)" value="${e(M.settings.lion_commodity || '')}" style="width:220px"><button class="btn s" id="io-sv">Simpan</button></div><datalist id="io-pvl">${Object.keys(IDXA).map((p) => `<option value="${e(p)}">`).join('')}</datalist><datalist id="io-ctl"></datalist><datalist id="io-arl"></datalist><p class="err" id="io-err"></p></details><p style="color:var(--mu);margin:6px 0 0">Excel untuk vendor hanya berisi data pengiriman (pengirim, penerima, alamat, berat, dimensi, layanan, isi, nilai barang), tanpa harga dan estimasi. Satu sheet per vendor.</p><div class="tw"><table id="btb"></table></div></div>`
