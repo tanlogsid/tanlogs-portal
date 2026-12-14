@@ -24,8 +24,9 @@ const pad = (n) => String(n).padStart(2, '0')
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` }
 const ymEnd = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${pad(new Date(y, m, 0).getDate())}` }
 const isDemo = (id) => /^KTDEMO/i.test(id || '')
-const VENDORS = ['Lion Parcel', 'ID Express', 'Sicepat']
-const KATEGORI = ['Gaji', 'Sewa', 'Listrik & Internet', 'Bensin & Transport', 'e-Meterai', 'Packing', 'Marketing', 'Pajak', 'Bank & Admin', 'Lain-lain']
+// Daftar bawaan dipakai bila SQL 0032 (tabel fin_categories) belum dijalankan.
+const DEF_CAT = [...['Gaji', 'Sewa', 'Listrik & Internet', 'Bensin & Transport', 'e-Meterai', 'Packing', 'Marketing', 'Pajak', 'Bank & Admin', 'Lain-lain'].map((nama) => ({ jenis: 'biaya', nama })),
+  ...['Lion Parcel', 'ID Express', 'Sicepat'].map((nama) => ({ jenis: 'vendor', nama }))]
 const logEv = (action, target, detail) => sb.rpc('log_event', { p_action: action, p_target: target ?? null, p_detail: detail ?? null }).then(() => {}, () => {})
 let toastT
 const tst = (msg) => { let t = $('#tst'); if (!t) { t = document.createElement('div'); t.id = 'tst'; t.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1f1a1c;color:#fff;padding:10px 16px;border-radius:10px;z-index:60;font-size:13px'; document.body.append(t) } t.textContent = msg; show(t, true); clearTimeout(toastT); toastT = setTimeout(() => show(t, false), 3500) }
@@ -38,7 +39,8 @@ async function xlsx(name, head, rows) {
     tst('Excel disimpan: ' + nm)
   } catch (err) { tst('Unduhan gagal: ' + (err?.message || err)) }
 }
-const table = (head, rows, opt = {}) => `<div class="tw"><table><thead><tr>${head.map((h, i) => `<th${opt.num?.includes(i) ? ' style="text-align:right"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map((r) => `<tr>${r.map((v, i) => `<td${opt.num?.includes(i) ? ' style="text-align:right"' : ''}>${v}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${head.length}" class="muted">Belum ada data.</td></tr>`}</tbody></table></div>`
+// Tabel kecil (≤ 4 kolom) tidak memakai lebar minimum supaya muat di kartu setengah layar.
+const table = (head, rows, opt = {}) => `<div class="tw"><table${head.length <= 4 ? ' style="min-width:0"' : ''}><thead><tr>${head.map((h, i) => `<th${opt.num?.includes(i) ? ' style="text-align:right"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map((r) => `<tr>${r.map((v, i) => `<td${opt.num?.includes(i) ? ' style="text-align:right"' : ''}>${v}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${head.length}" class="muted">Belum ada data.</td></tr>`}</tbody></table></div>`
 const kpi = (label, val, color) => `<div class="c kpi"><small>${label}</small><div style="font-size:20px${color ? ';color:var(--' + color + ')' : ''}">${val}</div></div>`
 
 // ---------- state ------------------------------------------------------------
@@ -60,6 +62,7 @@ async function load() {
     sb.from('fin_cash_in').select('*, clients(name), invoices(invoice_no)').gte('tgl', from).lte('tgl', to).order('tgl', { ascending: false }),
     sb.from('clients').select('id, name').order('name'),
   ])
+  const cat = await sb.from('fin_categories').select('*').order('nama')
   const e = [cf, ar, vp, pf, ex, vpay, ci, cl].find((r) => r.error)?.error
   if (e) {
     S.err = /fin_|does not exist|function/i.test(e.message) && !/Khusus/.test(e.message) ? 'Tabel finance belum ada. Jalankan SQL 0029_finance.sql di Supabase dulu.' : e.message
@@ -69,6 +72,7 @@ async function load() {
     cf: cf.data || [], ar: (ar.data || []).filter((r) => !isDemo(r.client_id)), vp: vp.data || [],
     pf: (pf.data || []).filter((r) => !isDemo(r.client_id)), ex: ex.data || [], vpay: vpay.data || [], ci: ci.data || [],
     cl: (cl.data || []).filter((r) => !isDemo(r.id)),
+    cat: cat.error ? DEF_CAT : cat.data || [], catMissing: !!cat.error,
   }
   logEv('view.finance', `${from}..${to}`)
   render()
@@ -92,7 +96,7 @@ const V = {
     const masuk = sum(d.cf, (r) => +r.masuk_portal + +r.masuk_lain), keluar = sum(d.cf, (r) => +r.bayar_vendor + +r.biaya)
     const ar = sum(d.ar, 'sisa'), arLate = sum(d.ar.filter((r) => r.telat_hari > 0), 'sisa'), ap = sum(d.vp, (r) => Math.max(0, +r.sisa))
     const top = [...d.ar].sort((a, b) => b.telat_hari - a.telat_hari || b.sisa - a.sisa).slice(0, 5)
-    return `<div class="g k4">${kpi('Kas masuk', rp(masuk), 'ok')}${kpi('Kas keluar', rp(keluar), 'er')}${kpi('Saldo arus kas', rp(masuk - keluar))}${S.owner ? kpi('🔒 Laba bersih setelah biaya', rp(net - ops), net - ops >= 0 ? 'ok' : 'er') : kpi('Invoice belum lunas', d.ar.length + ' invoice', 'wa')}</div>
+    return `<div class="tools" style="justify-content:flex-end">${addBar(['biaya', 'vendorpay', 'kasmasuk'])}</div><div class="g k4">${kpi('Kas masuk', rp(masuk), 'ok')}${kpi('Kas keluar', rp(keluar), 'er')}${kpi('Saldo arus kas', rp(masuk - keluar))}${S.owner ? kpi('🔒 Laba bersih setelah biaya', rp(net - ops), net - ops >= 0 ? 'ok' : 'er') : kpi('Invoice belum lunas', d.ar.length + ' invoice', 'wa')}</div>
       <div class="g k4" style="margin-top:14px">${kpi('Piutang klien (belum dibayar)', rp(ar), 'wa')}${kpi('Piutang lewat jatuh tempo', rp(arLate), 'er')}${kpi('Hutang vendor (sisa)', rp(ap), 'wa')}${kpi('Biaya operasional', rp(ops))}</div>
       <div class="g k2" style="margin-top:14px"><div class="c"><h3>Tagihan yang perlu dikejar</h3>${table(['Invoice', 'Klien', 'Sisa', 'Telat'], top.map((r) => [esc(r.invoice_no), esc(r.client_name), rp(r.sisa), r.telat_hari ? `<span class="b er">${r.telat_hari} hari</span>` : '<span class="b wa">belum</span>']), { num: [2] })}</div>
       ${S.owner ? '' : '<div class="c"><h3>Arus kas per bulan</h3>' + (d.cf.length ? d.cf.map((x) => `<div class="bar" style="grid-template-columns:70px 1fr 120px"><span>${ymLabel(x.ym)}</span><i style="width:${Math.max(2, (Math.abs(x.bersih) / Math.max(1, ...d.cf.map((y) => Math.abs(y.bersih)))) * 100)}%;${x.bersih < 0 ? 'background:var(--er)' : ''}"></i><span>${rp(x.bersih)}</span></div>`).join('') : '<p class="muted">Belum ada data.</p>') + '</div>'}${!S.owner ? '' : `<div class="c"><h3>🔒 Laba per bulan</h3>${(() => { const p = profitByYm(), o = opsByYm(); const ks = [...new Set([...Object.keys(p), ...Object.keys(o)])].sort(); const mx = Math.max(1, ...ks.map((k) => Math.abs((p[k]?.net || 0) - (o[k] || 0)))); return ks.length ? ks.map((k) => { const v = (p[k]?.net || 0) - (o[k] || 0); return `<div class="bar" style="grid-template-columns:70px 1fr 120px"><span>${ymLabel(k)}</span><i style="width:${Math.max(2, (Math.abs(v) / mx) * 100)}%;${v < 0 ? 'background:var(--er)' : ''}"></i><span>${rp(v)}</span></div>` }).join('') : '<p class="muted">Belum ada data.</p>' })()}</div>`}</div>
@@ -100,33 +104,32 @@ const V = {
   },
   ak() {
     const r = S.data.cf
-    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Arus kas per bulan</h3><button class="btn s" data-x="ak">Download Excel</button></div>
+    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Arus kas per bulan</h3>${addBar(['biaya', 'vendorpay', 'kasmasuk'])}<button class="btn s" data-x="ak">Download Excel</button></div>
       ${table(['Bulan', 'Masuk (bukti bayar portal)', 'Masuk lain', 'Bayar vendor', 'Biaya operasional', 'Bersih'], r.map((x) => [ymLabel(x.ym), rp(x.masuk_portal), rp(x.masuk_lain), rp(x.bayar_vendor), rp(x.biaya), `<b>${rp(x.bersih)}</b>`]), { num: [1, 2, 3, 4, 5] })}
-      <p class="muted" style="font-size:12px">Uang masuk dihitung saat bukti bayar diterima (Lunas) di portal, ditambah catatan di tab Kas Masuk Lain. Uang keluar dari catatan pembayaran vendor dan biaya operasional.</p></div>`
+      <p class="muted" style="font-size:12px">Uang masuk dihitung saat bukti bayar diterima (Lunas) di portal, ditambah catatan Kas Masuk Lain. Uang keluar dari catatan pembayaran vendor dan biaya operasional.</p></div>`
   },
   pi() {
     const r = S.data.ar
     const bk = [['Belum jatuh tempo', (x) => x.telat_hari === 0], ['Telat 1–30 hari', (x) => x.telat_hari >= 1 && x.telat_hari <= 30], ['Telat 31–60 hari', (x) => x.telat_hari > 30 && x.telat_hari <= 60], ['Telat > 60 hari', (x) => x.telat_hari > 60]]
     return `<div class="g k4">${bk.map(([l, f], i) => kpi(l, rp(sum(r.filter(f), 'sisa')), i === 0 ? 'wa' : 'er')).join('')}</div>
-      <div class="c" style="margin-top:14px"><div class="tools"><h3 style="margin:0;flex:1">Invoice belum lunas (semua periode)</h3><button class="btn s" data-x="pi">Download Excel</button></div>
-      ${table(['Invoice', 'Klien', 'Periode', 'Jatuh tempo', 'Total', 'Dibayar', 'Sisa', 'Status'], r.map((x) => [esc(x.invoice_no), esc(x.client_name), `${x.period_start} s.d. ${x.period_end}`, x.due_date || '-', rp(x.total), rp(x.dibayar), `<b>${rp(x.sisa)}</b>`, x.telat_hari ? `<span class="b er">Telat ${x.telat_hari} hari</span>` : `<span class="b wa">${esc(x.status)}</span>`]), { num: [4, 5, 6] })}
-      <p class="muted" style="font-size:12px">Invoice yang dibayar lewat transfer langsung (tanpa unggah bukti di portal) bisa dicatat di tab Kas Masuk Lain dengan memilih nomor invoicenya.</p></div>`
+      <div class="c" style="margin-top:14px"><div class="tools"><h3 style="margin:0;flex:1">Invoice belum lunas (semua periode)</h3>${addBar(['kasmasuk'], 'Catat pembayaran')}<button class="btn s" data-x="pi">Download Excel</button></div>
+      ${table(['Invoice', 'Klien', 'Periode', 'Jatuh tempo', 'Total', 'Dibayar', 'Sisa', 'Status', ''], r.map((x) => [esc(x.invoice_no), esc(x.client_name), `${x.period_start} s.d. ${x.period_end}`, x.due_date || '-', rp(x.total), rp(x.dibayar), `<b>${rp(x.sisa)}</b>`, x.telat_hari ? `<span class="b er">Telat ${x.telat_hari} hari</span>` : `<span class="b wa">${esc(x.status)}</span>`, `<button class="btn s" data-add="kasmasuk" data-pre='${esc(JSON.stringify({ invoice_id: x.invoice_id, client_id: x.client_id, jumlah: x.sisa, keterangan: 'Pembayaran ' + x.invoice_no }))}' style="padding:3px 10px">+ Catat bayar</button>`]), { num: [4, 5, 6] })}
+      <p class="muted" style="font-size:12px">Untuk invoice yang dibayar lewat transfer langsung (tanpa unggah bukti di portal). Pembayaran yang dicatat di sini mengurangi piutang dan masuk ke Kas Masuk Lain.</p></div>`
   },
   hv() {
     const r = S.data.vp
-    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Tagihan vendor per bulan kiriman</h3><button class="btn s" data-x="hv">Download Excel</button></div>
-      ${table(['Bulan', 'Vendor', 'Resi', 'Biaya kirim', 'Asuransi', 'Pajak 1,1%', 'Tagihan', 'Dibayar', 'Sisa'], r.map((x) => [ymLabel(x.ym), esc(x.vendor), x.resi, rp(x.biaya_kirim), rp(x.biaya_asuransi), rp(x.pajak), rp(x.tagihan), rp(x.dibayar), `<b style="color:var(--${x.sisa > 0 ? 'wa' : 'ok'})">${rp(x.sisa)}</b>`]), { num: [2, 3, 4, 5, 6, 7, 8] })}
+    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Tagihan vendor per bulan kiriman</h3>${addBar(['vendorpay', 'vendor'])}<button class="btn s" data-x="hv">Download Excel</button></div>
+      ${table(['Bulan', 'Vendor', 'Resi', 'Biaya kirim', 'Asuransi', 'Pajak 1,1%', 'Tagihan', 'Dibayar', 'Sisa', ''], r.map((x) => [ymLabel(x.ym), esc(x.vendor), x.resi, rp(x.biaya_kirim), rp(x.biaya_asuransi), rp(x.pajak), rp(x.tagihan), rp(x.dibayar), `<b style="color:var(--${x.sisa > 0 ? 'wa' : 'ok'})">${rp(x.sisa)}</b>`, x.sisa > 0 ? `<button class="btn s" data-add="vendorpay" data-pre='${esc(JSON.stringify({ vendor: x.vendor, periode: x.ym, jumlah: x.sisa }))}' style="padding:3px 10px">+ Bayar</button>` : '']), { num: [2, 3, 4, 5, 6, 7, 8] })}
       <p class="muted" style="font-size:12px">Tagihan dihitung dari biaya vendor per resi di portal. Bila tagihan asli vendor berbeda, catat pembayaran sesuai yang dibayar; selisihnya terlihat di kolom Sisa.</p></div>
-      <div class="c" style="margin-top:14px"><h3>Catat pembayaran ke vendor</h3>
-      <div class="tools"><input type="date" id="vp-t" value="${today()}"><input id="vp-v" list="vp-vl" placeholder="Vendor"><datalist id="vp-vl">${VENDORS.map((v) => `<option value="${v}">`).join('')}</datalist>
-      <input type="month" id="vp-p" value="${S.to}" title="Bulan kiriman yang dibayar"><input id="vp-j" inputmode="numeric" placeholder="Jumlah (Rp)"><input id="vp-k" placeholder="Keterangan (opsional)"><button class="btn" id="vp-go">Simpan</button></div><p class="err" id="vp-err"></p>
-      ${table(['Tanggal', 'Vendor', 'Untuk bulan', 'Jumlah', 'Keterangan', ''], S.data.vpay.map((x) => [x.tgl, esc(x.vendor), ymLabel(x.periode), rp(x.jumlah), esc(x.keterangan), `<button class="btn s" data-del="fin_vendor_payments:${x.id}" style="padding:3px 10px">Hapus</button>`]), { num: [3] })}</div>`
+      <div class="c" style="margin-top:14px"><div class="tools"><h3 style="margin:0;flex:1">Pembayaran ke vendor</h3>${addBar(['vendorpay'])}</div>
+      ${table(['Tanggal', 'Vendor', 'Untuk bulan', 'Jumlah', 'Keterangan', ''], S.data.vpay.map((x) => [x.tgl, esc(x.vendor), ymLabel(x.periode), rp(x.jumlah), esc(x.keterangan), rowBtns('vendorpay', x.id)]), { num: [3] })}</div>
+      ${catCard('vendor', 'Daftar vendor')}`
   },
   lb() {
     const p = profitByYm(), o = opsByYm(), ks = [...new Set([...Object.keys(p), ...Object.keys(o)])].sort()
     const cl = {}; S.data.pf.forEach((r) => { const x = (cl[r.client_id] ||= { n: r.client_name, resi: 0, omzet: 0, net: 0 }); x.resi += +r.resi; x.omzet += +r.omzet; x.net += +r.net_profit })
     const cr = Object.entries(cl).sort((a, b) => b[1].net - a[1].net)
-    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Laba per bulan</h3><button class="btn s" data-x="lb">Download Excel</button></div>
+    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Laba per bulan</h3>${addBar(['biaya'])}<button class="btn s" data-x="lb">Download Excel</button></div>
       ${table(['Bulan', 'Resi', 'Omzet', 'Laba bersih kiriman', 'Biaya operasional', 'Laba setelah biaya', 'Margin'], ks.map((k) => { const a = p[k] || { omzet: 0, net: 0, resi: 0 }, b = o[k] || 0, v = a.net - b; return [ymLabel(k), a.resi, rp(a.omzet), rp(a.net), rp(b), `<b style="color:var(--${v >= 0 ? 'ok' : 'er'})">${rp(v)}</b>`, a.omzet ? ((v / a.omzet) * 100).toFixed(1) + '%' : '-'] }), { num: [1, 2, 3, 4, 5, 6] })}</div>
       <div class="c" style="margin-top:14px"><div class="tools"><h3 style="margin:0;flex:1">Laba per klien</h3><button class="btn s" data-x="lbk">Download Excel</button></div>
       ${table(['Kode', 'Klien', 'Resi', 'Omzet', 'Laba bersih kiriman', 'Margin'], cr.map(([id, x]) => [esc(id), esc(x.n), x.resi, rp(x.omzet), `<b>${rp(x.net)}</b>`, x.omzet ? ((x.net / x.omzet) * 100).toFixed(1) + '%' : '-']), { num: [2, 3, 4, 5] })}
@@ -134,23 +137,93 @@ const V = {
   },
   by() {
     const r = S.data.ex, kat = {}; r.forEach((x) => (kat[x.kategori] = (kat[x.kategori] || 0) + +x.jumlah))
-    return `<div class="c"><h3>Catat biaya operasional</h3>
-      <div class="tools"><input type="date" id="by-t" value="${today()}"><input id="by-c" list="by-cl" placeholder="Kategori"><datalist id="by-cl">${KATEGORI.map((v) => `<option value="${v}">`).join('')}</datalist>
-      <input id="by-j" inputmode="numeric" placeholder="Jumlah (Rp)"><input id="by-k" placeholder="Keterangan" style="flex:1;min-width:180px"><button class="btn" id="by-go">Simpan</button></div><p class="err" id="by-err"></p></div>
-      <div class="g k2" style="margin-top:14px"><div class="c"><h3>Per kategori</h3>${table(['Kategori', 'Jumlah'], Object.entries(kat).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), rp(v)]), { num: [1] })}</div>
-      <div class="c"><div class="tools"><h3 style="margin:0;flex:1">Daftar biaya (${r.length})</h3><button class="btn s" data-x="by">Download Excel</button></div>
-      ${table(['Tanggal', 'Kategori', 'Keterangan', 'Jumlah', ''], r.map((x) => [x.tgl, esc(x.kategori), esc(x.keterangan), rp(x.jumlah), `<button class="btn s" data-del="fin_expenses:${x.id}" style="padding:3px 10px">Hapus</button>`]), { num: [3] })}</div></div>`
+    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Biaya operasional (${r.length})</h3>${addBar(['biaya', 'kategori'])}<button class="btn s" data-x="by">Download Excel</button></div>
+      ${table(['Tanggal', 'Kategori', 'Keterangan', 'Jumlah', ''], r.map((x) => [x.tgl, esc(x.kategori), esc(x.keterangan), rp(x.jumlah), rowBtns('biaya', x.id)]), { num: [3] })}</div>
+      <div class="g k2" style="margin-top:14px"><div class="c"><h3>Total per kategori</h3>${table(['Kategori', 'Jumlah'], Object.entries(kat).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), rp(v)]), { num: [1] })}</div>
+      ${catCard('biaya', 'Daftar kategori biaya')}</div>`
   },
   km() {
-    const inv = S.data.ar
-    return `<div class="c"><h3>Catat uang masuk di luar portal</h3><p class="muted" style="margin-top:0">Untuk transfer klien yang tidak diunggah buktinya di portal, atau pemasukan lain. Bila untuk invoice tertentu, pilih invoicenya supaya piutang berkurang.</p>
-      <div class="tools"><input type="date" id="km-t" value="${today()}"><select id="km-c"><option value="">(bukan dari klien)</option>${S.data.cl.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)})</option>`).join('')}</select>
-      <select id="km-i"><option value="">(tanpa invoice)</option>${inv.map((x) => `<option value="${x.invoice_id}" data-c="${esc(x.client_id)}">${esc(x.invoice_no)} · sisa ${rp(x.sisa)}</option>`).join('')}</select>
-      <input id="km-j" inputmode="numeric" placeholder="Jumlah (Rp)"><input id="km-k" placeholder="Keterangan"><button class="btn" id="km-go">Simpan</button></div><p class="err" id="km-err"></p></div>
-      <div class="c" style="margin-top:14px"><div class="tools"><h3 style="margin:0;flex:1">Kas masuk lain di periode ini</h3><button class="btn s" data-x="km">Download Excel</button></div>
-      ${table(['Tanggal', 'Klien', 'Invoice', 'Jumlah', 'Keterangan', ''], S.data.ci.map((x) => [x.tgl, esc(x.clients?.name || '-'), esc(x.invoices?.invoice_no || '-'), rp(x.jumlah), esc(x.keterangan), `<button class="btn s" data-del="fin_cash_in:${x.id}" style="padding:3px 10px">Hapus</button>`]), { num: [3] })}</div>`
+    return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Kas masuk di luar portal</h3>${addBar(['kasmasuk'])}<button class="btn s" data-x="km">Download Excel</button></div>
+      <p class="muted" style="margin-top:0">Untuk transfer klien yang tidak diunggah buktinya di portal, atau pemasukan lain. Bila untuk invoice tertentu, pilih invoicenya supaya piutang berkurang.</p>
+      ${table(['Tanggal', 'Klien', 'Invoice', 'Jumlah', 'Keterangan', ''], S.data.ci.map((x) => [x.tgl, esc(x.clients?.name || '-'), esc(x.invoices?.invoice_no || '-'), rp(x.jumlah), esc(x.keterangan), rowBtns('kasmasuk', x.id)]), { num: [3] })}</div>`
   },
 }
+
+// ---------- tombol Tambah / Ubah: satu formulir di panel samping untuk setiap jenis data -------------
+const catNames = (j) => S.data.cat.filter((c) => c.jenis === j).map((c) => c.nama)
+const invOpts = () => S.data.ar.map((x) => [x.invoice_id, `${x.invoice_no} · ${x.client_name} · sisa ${rp(x.sisa)}`])
+const FORMS = {
+  biaya: { label: 'Biaya', title: 'biaya operasional', table: 'fin_expenses', list: () => S.data.ex, fields: [
+    ['tgl', 'Tanggal', 'date'], ['kategori', 'Kategori', 'pick', () => catNames('biaya')], ['jumlah', 'Jumlah (Rp)', 'money'], ['keterangan', 'Keterangan', 'text']] },
+  vendorpay: { label: 'Pembayaran vendor', title: 'pembayaran ke vendor', table: 'fin_vendor_payments', list: () => S.data.vpay, fields: [
+    ['tgl', 'Tanggal bayar', 'date'], ['vendor', 'Vendor', 'pick', () => catNames('vendor')], ['periode', 'Untuk bulan kiriman', 'month'], ['jumlah', 'Jumlah (Rp)', 'money'], ['keterangan', 'Keterangan', 'text']] },
+  kasmasuk: { label: 'Kas masuk', title: 'kas masuk', table: 'fin_cash_in', list: () => S.data.ci, fields: [
+    ['tgl', 'Tanggal', 'date'], ['invoice_id', 'Untuk invoice (opsional)', 'select', invOpts], ['client_id', 'Dari klien (opsional)', 'select', () => S.data.cl.map((c) => [c.id, `${c.name} (${c.id})`])],
+    ['jumlah', 'Jumlah (Rp)', 'money'], ['keterangan', 'Keterangan', 'text']] },
+  kategori: { label: 'Kategori', title: 'kategori biaya', table: 'fin_categories', fixed: { jenis: 'biaya' }, fields: [['nama', 'Nama kategori', 'text']] },
+  vendor: { label: 'Vendor', title: 'vendor', table: 'fin_categories', fixed: { jenis: 'vendor' }, fields: [['nama', 'Nama vendor', 'text']] },
+}
+const addBar = (keys, text) => keys.map((k) => `<button class="btn" data-add="${k}">+ ${keys.length === 1 && text ? text : 'Tambah ' + FORMS[k].label.toLowerCase()}</button>`).join('')
+const rowBtns = (k, id) => `<button class="btn s" data-edit="${k}:${id}" style="padding:3px 10px">Ubah</button> <button class="btn s" data-del="${FORMS[k].table}:${id}" style="padding:3px 10px">Hapus</button>`
+const catCard = (j, title) => `<div class="c"${j === 'vendor' ? ' style="margin-top:14px"' : ''}><div class="tools"><h3 style="margin:0;flex:1">${title}</h3>${addBar([j === 'biaya' ? 'kategori' : 'vendor'])}</div>
+  ${S.data.catMissing ? '<p class="note">Jalankan SQL 0032_finance_categories.sql supaya daftar ini bisa ditambah.</p>' : ''}
+  ${table(['Nama', ''], S.data.cat.filter((c) => c.jenis === j).map((c) => [esc(c.nama), c.id ? `<button class="btn s" data-del="fin_categories:${c.id}" style="padding:3px 10px">Hapus</button>` : '']))}</div>`
+
+function openForm(key, id, pre = {}) {
+  const f = FORMS[key], row = id ? f.list().find((x) => String(x.id) === String(id)) : { tgl: today(), periode: S.to, ...pre }
+  if (!row) return tst('Data tidak ditemukan. Muat ulang halaman.')
+  const v = (k) => row[k] ?? ''
+  const input = ([k, label, type, opts]) => {
+    const st = 'style="width:100%;margin:4px 0 10px"'
+    if (type === 'select') return `<select id="ff-${k}" ${st}><option value="">(kosong)</option>${opts().map(([val, t]) => `<option value="${esc(val)}"${String(val) === String(v(k)) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+    if (type === 'pick') return `<input id="ff-${k}" list="ff-${k}-l" value="${esc(v(k))}" placeholder="Pilih atau ketik baru" ${st}><datalist id="ff-${k}-l">${opts().map((o) => `<option value="${esc(o)}">`).join('')}</datalist>`
+    if (type === 'money') return `<input id="ff-${k}" inputmode="numeric" value="${v(k) ? Number(v(k)).toLocaleString('id-ID') : ''}" placeholder="0" ${st}>`
+    return `<input id="ff-${k}" type="${type}" value="${esc(v(k))}" ${st}>`
+  }
+  const dr = $('#dr')
+  dr.innerHTML = `<button class="x">×</button><h3>${id ? 'Ubah' : 'Tambah'} ${f.title}</h3>
+    ${f.fields.map((fd) => `<label class="muted" style="font-size:13px">${fd[1]}</label>${input(fd)}`).join('')}
+    <button class="btn" id="ff-go" style="width:100%">Simpan</button><p class="err" id="ff-err"></p>`
+  dr.classList.add('o')
+  const inv = $('#ff-invoice_id')
+  if (inv) inv.onchange = () => { const x = S.data.ar.find((a) => a.invoice_id === inv.value); if (x) { $('#ff-client_id').value = x.client_id; if (!num($('#ff-jumlah').value)) $('#ff-jumlah').value = Number(x.sisa).toLocaleString('id-ID') } }
+  dr.querySelector('.x').onclick = () => dr.classList.remove('o')
+  $('#ff-go').onclick = async () => {
+    const out = { ...(f.fixed || {}) }
+    for (const [k, label, type] of f.fields) {
+      const raw = $('#ff-' + k).value.trim()
+      out[k] = type === 'money' ? num(raw) : raw || null
+      if (['tgl', 'periode', 'jumlah', 'kategori', 'vendor', 'nama'].includes(k) && !out[k]) return ($('#ff-err').textContent = `Isi ${label.toLowerCase()}.`)
+    }
+    $('#ff-go').disabled = true
+    const q = id ? sb.from(f.table).update(out).eq('id', id) : sb.from(f.table).insert(out)
+    const { error } = await q
+    $('#ff-go').disabled = false
+    if (error) return ($('#ff-err').textContent = /duplicate|unique/i.test(error.message) ? 'Nama itu sudah ada.' : /fin_categories/.test(error.message) ? 'Jalankan SQL 0032_finance_categories.sql dulu.' : 'Gagal menyimpan: ' + error.message)
+    // Kategori/vendor baru yang diketik di formulir ikut disimpan ke daftar supaya muncul lagi berikutnya.
+    const nc = key === 'biaya' ? ['biaya', out.kategori] : key === 'vendorpay' ? ['vendor', out.vendor] : null
+    if (nc && !S.data.catMissing && !catNames(nc[0]).includes(nc[1])) await sb.from('fin_categories').insert({ jenis: nc[0], nama: nc[1] })
+    dr.classList.remove('o')
+    tst(id ? 'Perubahan tersimpan' : 'Tersimpan')
+    load()
+  }
+}
+
+$('#m').addEventListener('click', async (ev) => {
+  const t = ev.target.closest('button')
+  if (!t) return
+  if (t.id === 'pg') { S.from = $('#p1').value || S.from; S.to = $('#p2').value || S.to; if (S.from > S.to) [S.from, S.to] = [S.to, S.from]; return load() }
+  if (t.dataset.x) return X[t.dataset.x]()
+  if (t.dataset.add) return openForm(t.dataset.add, null, t.dataset.pre ? JSON.parse(t.dataset.pre) : {})
+  if (t.dataset.edit) { const [k, id] = t.dataset.edit.split(':'); return openForm(k, id) }
+  if (t.dataset.del) {
+    const [tb, id] = t.dataset.del.split(':')
+    if (!confirm('Hapus catatan ini? Penghapusan tetap tercatat di Audit Log.')) return
+    const { error } = await sb.from(tb).delete().eq('id', id)
+    if (error) return tst('Gagal menghapus: ' + error.message)
+    tst('Dihapus'); return load()
+  }
+})
 
 const X = {
   ak: () => xlsx('arus-kas', ['Bulan', 'Masuk portal', 'Masuk lain', 'Bayar vendor', 'Biaya operasional', 'Bersih'], S.data.cf.map((x) => [x.ym, +x.masuk_portal, +x.masuk_lain, +x.bayar_vendor, +x.biaya, +x.bersih])),
@@ -163,48 +236,6 @@ const X = {
 }
 
 const num = (s) => Math.round(Number(String(s).replace(/[^\d]/g, '')) || 0)
-async function save(table, row, errEl, btn) {
-  $(errEl).textContent = ''
-  $(btn).disabled = true
-  const { error } = await sb.from(table).insert(row)
-  $(btn).disabled = false
-  if (error) return ($(errEl).textContent = 'Gagal menyimpan: ' + error.message)
-  tst('Tersimpan')
-  load()
-}
-
-$('#m').addEventListener('click', async (ev) => {
-  const t = ev.target
-  if (t.id === 'pg') { S.from = $('#p1').value || S.from; S.to = $('#p2').value || S.to; if (S.from > S.to) [S.from, S.to] = [S.to, S.from]; return load() }
-  if (t.dataset.x) return X[t.dataset.x]()
-  if (t.dataset.del) {
-    const [tb, id] = t.dataset.del.split(':')
-    if (!confirm('Hapus catatan ini? Penghapusan tetap tercatat di Audit Log.')) return
-    const { error } = await sb.from(tb).delete().eq('id', id)
-    if (error) return tst('Gagal menghapus: ' + error.message)
-    tst('Dihapus'); return load()
-  }
-  if (t.id === 'by-go') {
-    const j = num($('#by-j').value), k = $('#by-c').value.trim()
-    if (!k) return ($('#by-err').textContent = 'Isi kategori.')
-    if (!j) return ($('#by-err').textContent = 'Isi jumlah.')
-    return save('fin_expenses', { tgl: $('#by-t').value, kategori: k, keterangan: $('#by-k').value.trim() || null, jumlah: j }, '#by-err', '#by-go')
-  }
-  if (t.id === 'vp-go') {
-    const j = num($('#vp-j').value), v = $('#vp-v').value.trim()
-    if (!v) return ($('#vp-err').textContent = 'Isi vendor.')
-    if (!j) return ($('#vp-err').textContent = 'Isi jumlah.')
-    return save('fin_vendor_payments', { tgl: $('#vp-t').value, vendor: v, periode: $('#vp-p').value, jumlah: j, keterangan: $('#vp-k').value.trim() || null }, '#vp-err', '#vp-go')
-  }
-  if (t.id === 'km-go') {
-    const j = num($('#km-j').value), inv = $('#km-i').value
-    let c = $('#km-c').value
-    if (inv) c = $('#km-i').selectedOptions[0].dataset.c
-    if (!j) return ($('#km-err').textContent = 'Isi jumlah.')
-    return save('fin_cash_in', { tgl: $('#km-t').value, client_id: c || null, invoice_id: inv || null, jumlah: j, keterangan: $('#km-k').value.trim() || null }, '#km-err', '#km-go')
-  }
-})
-$('#m').addEventListener('change', (ev) => { if (ev.target.id === 'km-i' && ev.target.value) $('#km-c').value = ev.target.selectedOptions[0].dataset.c })
 $('#nav').onclick = (ev) => { const b = ev.target.closest('[data-t]'); if (!b) return; S.tab = b.dataset.t; render() }
 
 // ---------- login ------------------------------------------------------------------
