@@ -11,6 +11,8 @@ export default defineConfig({
         admin: resolve(import.meta.dirname, 'admin.html'),
         finance: resolve(import.meta.dirname, 'finance.html'),
         crm: resolve(import.meta.dirname, 'crm.html'),
+        // Halaman lacak publik bermerek untuk pembeli klien (tanpa login).
+        lacak: resolve(import.meta.dirname, 'lacak.html'),
       },
     },
   },

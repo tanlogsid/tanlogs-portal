@@ -787,9 +787,26 @@ I.iv = () => { if (S.U.role === 'm') X.ivInit() }
 // ---------- laci detail ------------------------------------------------------------------------
 const drawer = (html) => { const dr = $('#dr'); dr.innerHTML = '<button class="x">×</button>' + html; dr.classList.add('o') }
 
+const trackUrl = (awb) => `${location.origin}/lacak.html?r=${encodeURIComponent(awb)}`
+const logoOf = (cl) => (S.CL.find((c) => c.id === cl) || {}).logo
 async function openShip(d) {
   drawer(`<h3>${e(d.awb)}</h3><p>${e(d.vendor)} · ${e(d.svc)} · ${d.w} kg<br>Tujuan: ${e(d.dst)} · Penerima: ${e(d.rcv || '–')}${sk() ? `<br>Klien: ${e(cn(d.cl))}` : ''}${d.ext ? `<br>No Eksternal: ${e(d.ext)}` : ''}${d.sla ? `<br>SLA: ${d.sla} hari${d.dlv ? ` · diterima ${fd(new Date(d.dlv))}` : ''} · ${slaBadge(d)}` : ''}${d.pod ? `<br>Bukti POD: <a href="${e(d.pod)}" target="_blank" rel="noopener">Lihat foto POD</a>` : ''}</p>${d.ins ? `<p><span class="b in">🛡 Asuransi aktif</span> Nilai barang ${rp(d.nv)} · Premi ${rp(d.insf || d.nv * INS)}</p>` : '<p style="color:var(--mu)">Tanpa asuransi</p>'}${d.issue ? `<p><span class="b er">${e(d.issue)}</span></p>` : ''}<ul class="tl" id="tl">${ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')}</ul>${mapSvg(d)}${d.st === 5 ? `<div class="note">📸 POD diterima oleh ${e(d.rcv || 'penerima')}.${d.pod ? ' Foto dan tanda tangan tersedia.' : ''}</div>` : ''}<h3 style="margin-top:14px">Laporkan kendala</h3><textarea id="dk" placeholder="Jelaskan kendala resi ini"></textarea><button class="btn s" id="dkb" style="margin-top:6px">Buat tiket</button>`)
   $('#dkb').onclick = async () => { const t = $('#dk').value.trim(); if (!t) return tst('Isi penjelasan kendala dulu'); await newTicket(d, t.slice(0, 120), t) }
+  // Link lacak bermerek untuk pembeli (perintah Bos 2026-12-15): logo klien + TANLOGSID, data minimal, nama penerima disamarkan.
+  const tl = $('#tl'); if (tl) tl.insertAdjacentHTML('afterend', `<div class="c" style="margin-top:12px;padding:10px"><b>Link lacak untuk pembeli</b><br><small class="mu">Bagikan ke pembeli Anda: tampil logo Anda + TANLOGSID, tanpa harga dan alamat, nama penerima disamarkan.</small><div class="tools" style="margin-top:6px"><input id="lk-u" readonly value="${e(trackUrl(d.awb))}" style="flex:1;min-width:180px"><button class="btn s" id="lk-c">Salin</button><a class="btn s" href="${e(trackUrl(d.awb))}" target="_blank" rel="noopener">Buka</a></div><small><a href="#" id="lk-logo">${logoOf(d.cl) ? 'Ganti' : 'Pasang'} logo ${e(cn(d.cl))}</a></small><input type="file" id="lk-f" accept="image/png,image/jpeg,image/webp" hidden></div>`)
+  if ($('#lk-c')) {
+    $('#lk-c').onclick = () => { navigator.clipboard?.writeText(trackUrl(d.awb)).then(() => tst('Link lacak disalin'), () => { $('#lk-u').select(); tst('Salin manual (Ctrl+C)') }); logEv('share.lacak', d.awb) }
+    $('#lk-logo').onclick = (ev) => { ev.preventDefault(); $('#lk-f').click() }
+    $('#lk-f').onchange = async (ev) => {
+      const f = ev.target.files[0]; if (!f) return
+      if (f.size > 200 * 1024) return tst('Logo maksimal 200 KB')
+      const url = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f) })
+      const { error } = await S.sb.rpc('set_client_logo', { p_client: d.cl, p_logo: url })
+      if (error) return tst(/set_client_logo/.test(error.message) ? 'Fitur logo belum aktif (SQL 0036 belum dijalankan)' : 'Gagal: ' + error.message)
+      const c = S.CL.find((x) => x.id === d.cl); if (c) c.logo = url
+      tst('Logo tersimpan'); $('#lk-logo').textContent = 'Ganti logo ' + cn(d.cl)
+    }
+  }
   if (X.shipAdmin) X.shipAdmin(d, $('#dr'))
   const { data: ev } = await S.sb.from('shipment_events').select('at,status,location,note').eq('awb', d.awb).order('at')
   if (!ev?.length || !$('#tl')) return
