@@ -92,7 +92,7 @@ async function track(no: string): Promise<string | null> {
     `📦 *${s.awb}*`,
     `Ekspedisi: ${s.vendor}${s.service ? ' ' + s.service : ''}`,
     `Tujuan: ${s.destination ?? '-'}`,
-    `Status: *${ST[s.status] ?? '-'}*`,
+    `Status: *${s.status === 4 && /retur/i.test(s.issue ?? '') ? 'Retur' : ST[s.status] ?? '-'}*`,
   ]
   if (s.status === 5 && s.receiver) lines.push(`Diterima oleh: ${mask(s.receiver)}`)
   if (s.issue && s.status !== 5) lines.push('⚠️ Ada kendala pada kiriman ini, sedang ditangani tim kami.')
