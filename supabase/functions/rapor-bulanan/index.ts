@@ -10,6 +10,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { raporData, raporHtml, raporSubject, raporText } from '../_shared/rapor.js'
 import { setTariffTables } from '../_shared/tarif-publik.js'
+import { loadPublik } from '../_shared/pembanding.js'
 import LION_T from '../_shared/rates-lion-cgk.json' with { type: 'json' }
 import SC_T from '../_shared/rates-sicepat-cgk.json' with { type: 'json' }
 setTariffTables(LION_T, SC_T)
@@ -59,15 +60,12 @@ Deno.serve(async (req) => {
       if (data.users.length < 1000) break
     }
 
-    // Tarif publish ID Express (file publik portal) untuk pembanding kurir lain; asal = pengaturan admin, bawaan Jakarta Barat.
+    // Tarif & SLA publish (file publik portal /rates) untuk pembanding kurir lain; asal = pengaturan admin, bawaan Jakarta Barat.
     let idx: any = null
     try {
       const { data: st } = await sb.from('app_settings').select('value').eq('key', 'idx_origin_city').maybeSingle()
-      const I = await (await fetch(`${PORTAL}/rates/idx/idx.json`)).json()
-      const asal = String(st?.value || 'JAKARTA BARAT').toUpperCase().trim()
-      const oi = Math.max(0, I.o.findIndex((x: string[]) => x[0] === asal))
-      idx = { I, T: await (await fetch(`${PORTAL}/rates/idx/o/${oi}.json`)).json() }
-    } catch (e) { console.error('Tarif ID Express tidak terbaca, pembanding tanpa ID Express', e) }
+      idx = await loadPublik((p: string) => fetch(`${PORTAL}/rates/${p}`).then((r) => (r.ok ? r.json() : null)), String(st?.value || 'JAKARTA BARAT').toUpperCase().trim())
+    } catch (e) { console.error('Tabel tarif publik tidak terbaca', e) }
 
     const reports = []
     for (const c of cl ?? []) {

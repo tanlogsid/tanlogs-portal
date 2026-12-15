@@ -8,6 +8,7 @@ import { readSheet } from 'read-excel-file/universal-single-thread'
 import { vendorTariff, tariffDests, LION_SVC } from './tariff.js'
 import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg, tolKg, isCargoSvc } from './rates.js'
 import { raporData, raporHtml, bulanLabel } from '../../supabase/functions/_shared/rapor.js'
+import { loadPublik } from '../../supabase/functions/_shared/pembanding.js'
 
 export const $ = (s) => document.querySelector(s)
 export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
@@ -300,9 +301,9 @@ let RBM = ''
 const rbRaw = (d) => ({ awb: d.awb, client_id: d.cl, vendor: d.vendor, service: d.svc, destination: d.dst, ship_date: d.ymd, weight_kg: d.w, client_price: d.cp, insurance_fee: d.insf, packing_fee: d.pkf, status: d.st, sla_days: d.sla, delivered_at: d.dlv })
 const rbMonths = () => [...new Set(S.D.map((d) => String(d.ymd).slice(0, 7)))].sort().reverse()
 const rbName = () => (S.U.cl ? cn(S.U.cl) : S.U.role === 'm' ? 'Semua klien' : S.U.cls.length === 1 ? cn(S.U.cls[0]) : 'Semua akun')
-// Tarif publish ID Express (file publik /rates/idx) untuk pembanding kurir lain, asal Jakarta Barat seperti email.
+// Tarif & SLA publish (file publik /rates) untuk pembanding kurir lain, asal Jakarta Barat seperti email.
 let RBIDX = null
-const rbIdx = () => RBIDX || (RBIDX = Promise.all([fetch('/rates/idx/idx.json').then((r) => r.json()), fetch('/rates/idx/o/0.json').then((r) => r.json())]).then(([I, T]) => ({ I, T })).catch(() => null))
+const rbIdx = () => RBIDX || (RBIDX = loadPublik((p) => fetch('/rates/' + p).then((r) => (r.ok ? r.json() : null))).catch(() => null))
 const rbBuild = async () => { const ids = new Set(S.D.map((d) => d.cl)); return raporHtml(raporData(S.D.map(rbRaw), (S.ISS || []).filter((i) => ids.has(i.client_id)), S.QF || [], RBM, await rbIdx()), rbName()) }
 V.rb = () => {
   const ms = rbMonths(), now = today().slice(0, 7)
