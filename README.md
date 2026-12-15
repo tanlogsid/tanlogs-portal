@@ -119,6 +119,9 @@ jadwal follow up, tanda prospek lewat 60 hari, arsip otomatis Won/Lost, riwayat 
 import dan download Excel. SQL `0031_crm_tambah.sql` menambah tahap pipeline dan daftar
 pilihan (sumber, industri, jenis aktivitas) yang bisa ditambah sendiri di tab "Tahap & Pilihan",
 serta tombol Tambah di setiap tab.
+SQL `0035_crm_klien.sql` menyambungkan CRM ke Master Klien (prospek Won dihubungkan ke klien
+yang ada atau dibuat jadi klien baru) dan tab "Pencapaian Sales" (resi dan omzet klien sejak Won,
+per sales; tanpa biaya vendor atau keuntungan).
 
 n8n memakai fungsi `crm_api_*` lewat `POST /rest/v1/rpc/<nama>` dengan anon key dan
 kunci CRM (`p_key`) yang dibuat di tab "Kunci n8n". Kunci disimpan sebagai hash dan
