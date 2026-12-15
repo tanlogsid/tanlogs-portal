@@ -52,8 +52,8 @@ const waLink = (n) => { let d = String(n || '').replace(/\D/g, ''); if (!d) retu
 
 // ---------- state ------------------------------------------------------------
 const thisYm = today().slice(0, 7)
-const S = { me: null, tab: 'pl', from: `${thisYm.slice(0, 4)}-01`, to: thisYm, q: '', st: '', P: null, A: [], O: [], admins: [], keys: [], err: '', newKey: '', noStages: false }
-const TABS = [['pl', 'Pipeline'], ['fu', 'Follow up'], ['ex', `Lewat ${BATAS_UMUR} hari`], ['ar', 'Arsip Won/Lost'], ['ak', 'Aktivitas'], ['tp', 'Tahap & Pilihan'], ['n8', 'Kunci n8n']]
+const S = { me: null, tab: 'pl', from: `${thisYm.slice(0, 4)}-01`, to: thisYm, q: '', st: '', P: null, A: [], O: [], admins: [], keys: [], err: '', newKey: '', noStages: false, CL: [], PRC: [], ach: null, achErr: '', sales: '' }
+const TABS = [['pl', 'Pipeline'], ['fu', 'Follow up'], ['ex', `Lewat ${BATAS_UMUR} hari`], ['ar', 'Arsip Won/Lost'], ['ak', 'Aktivitas'], ['sa', 'Pencapaian Sales'], ['tp', 'Tahap & Pilihan'], ['n8', 'Kunci n8n']]
 
 async function load() {
   S.P = null; S.err = ''; render()
@@ -67,11 +67,16 @@ async function load() {
   S.noStages = !!sg.error
   setStages(sg.error || !(sg.data || []).length ? DEF_STAGES : sg.data)
   S.O = op.error ? [] : op.data || []
+  // Master Klien (untuk menghubungkan prospek Won). Klien demo tidak ditampilkan.
+  const [cl, pr] = await Promise.all([sb.from('clients').select('id, name, status').order('name'), sb.from('client_pricing').select('client_id')])
+  S.CL = (cl.data || []).filter((c) => !/^KTDEMO/i.test(c.id)); S.PRC = (pr.data || []).map((x) => x.client_id).filter((x) => !/^KTDEMO/i.test(x))
+  S.ach = null
   const e = [p, a, ad, k].find((r) => r.error)?.error
   if (e) { S.err = /crm_|does not exist|schema cache/i.test(e.message) ? 'Tabel CRM belum ada. Jalankan SQL 0030_crm.sql di Supabase dulu.' : e.message; S.P = []; return render() }
   S.P = p.data || []; S.A = a.data || []; S.admins = ad.data || []; S.keys = k.data || []
   render()
 }
+const clName = (id) => S.CL.find((c) => c.id === id)?.name || ''
 const admName = (id) => { const a = S.admins.find((x) => x.id === id); return a ? a.display_name || a.email : '' }
 
 // ---------- tampilan -----------------------------------------------------------
@@ -147,6 +152,34 @@ const V = {
   ak() {
     return `<div class="c"><div class="tools">${addBar('akt', 'fu')}</div><h3>300 aktivitas terakhir</h3>${table(['Waktu', 'Perusahaan', 'Jenis', 'Isi', 'Oleh'], S.A.map((a) => [jamId(a.tgl), esc(a.crm_prospects?.company || '-'), esc(TIPE_L[a.tipe] || a.tipe), esc(a.isi || ''), a.sumber === 'n8n' ? '<span class="b in">n8n</span>' : esc(admName(a.created_by) || '-')]), { ids: S.A.map((a) => a.prospect_id) })}</div>`
   },
+  sa() {
+    if (!S.ach && !S.achErr) { loadAch(); return '<p class="muted">Memuat pencapaian...</p>' }
+    if (S.achErr) return `<div class="note" style="background:var(--erb);color:var(--er)">${esc(S.achErr)}</div>`
+    const inP = (d) => d && d.slice(0, 7) >= S.from && d.slice(0, 7) <= S.to
+    const P = S.P.filter((p) => !S.sales || (S.sales === '-' ? !p.assigned_to : p.assigned_to === S.sales))
+    const ids = new Set(P.map((p) => p.id)), A = S.ach.filter((r) => ids.has(r.prospect_id))
+    const wonP = P.filter((p) => tipeOf(p.status) === 'won' && inP(p.closed_at))
+    const rp = (n) => 'Rp ' + Math.round(+n || 0).toLocaleString('id-ID'), nf = (n) => (+n || 0).toLocaleString('id-ID')
+    const resi = A.reduce((t, r) => t + +r.resi, 0), omzet = A.reduce((t, r) => t + +r.omzet, 0)
+    // per sales
+    const bySales = {}
+    const sk = (p) => p.assigned_to || '-'
+    P.filter((p) => p.client_id || (tipeOf(p.status) === 'won' && inP(p.closed_at))).forEach((p) => { (bySales[sk(p)] ||= { won: 0, kl: new Set(), resi: 0, omzet: 0 }); if (tipeOf(p.status) === 'won' && inP(p.closed_at)) bySales[sk(p)].won++ })
+    A.forEach((r) => { const p = S.P.find((x) => x.id === r.prospect_id); const x = (bySales[sk(p)] ||= { won: 0, kl: new Set(), resi: 0, omzet: 0 }); x.kl.add(r.client_id); x.resi += +r.resi; x.omzet += +r.omzet })
+    const sName = (k) => (k === '-' ? '(belum ada sales)' : admName(k) || 'Akun nonaktif')
+    // per klien
+    const byCl = {}
+    A.forEach((r) => { const x = (byCl[r.prospect_id] ||= { resi: 0, omzet: 0 }); x.resi += +r.resi; x.omzet += +r.omzet })
+    const linked = P.filter((p) => p.client_id).sort((a, b) => (byCl[b.id]?.omzet || 0) - (byCl[a.id]?.omzet || 0))
+    const yms = [...new Set(A.map((r) => r.ym))].sort()
+    const sel = `<select id="sl"><option value="">Semua sales</option>${S.admins.map((a) => `<option value="${a.id}"${S.sales === a.id ? ' selected' : ''}>${esc(a.display_name || a.email)}</option>`).join('')}<option value="-"${S.sales === '-' ? ' selected' : ''}>(belum ada sales)</option></select>`
+    return `<div class="c"><div class="tools" style="align-items:center">${sel}${per().replace('Dibuat', 'Periode')}<button class="btn s" data-x="sa">Download Excel</button></div>
+      <div class="g k4">${kpi('Prospek jadi Won', nf(wonP.length), 'ok')}${kpi('Klien terhubung', nf(new Set(A.map((r) => r.client_id)).size))}${kpi('Resi dari klien hasil sales', nf(resi))}${kpi('Omzet (harga ke klien)', rp(omzet), 'ok')}</div></div>
+      <div class="c" style="margin-top:14px"><h3>Per sales</h3>${table(['Sales', 'Won di periode', 'Klien aktif kirim', 'Resi', 'Omzet'], Object.entries(bySales).sort((a, b) => b[1].omzet - a[1].omzet).map(([k, x]) => [esc(sName(k)), nf(x.won), nf(x.kl.size), nf(x.resi), `<b>${rp(x.omzet)}</b>`]), { empty: 'Belum ada prospek Won atau klien terhubung.' })}</div>
+      <div class="c" style="margin-top:14px"><h3>Per klien hasil prospek</h3>${table(['Klien', 'Prospek', 'Sales', 'Won sejak', 'Resi', 'Omzet', 'Rata-rata/resi'], linked.map((p) => { const x = byCl[p.id] || { resi: 0, omzet: 0 }; return [`<b>${esc(p.client_id)}</b> · ${esc(clName(p.client_id))}`, esc(p.company), esc(admName(p.assigned_to) || '-'), tglId(p.closed_at), nf(x.resi), rp(x.omzet), x.resi ? rp(x.omzet / x.resi) : '-'] }), { ids: linked.map((p) => p.id), empty: 'Belum ada prospek yang terhubung ke klien. Buka prospek Won lalu klik "Hubungkan" atau "Buat klien baru".' })}</div>
+      ${yms.length ? `<div class="c" style="margin-top:14px"><h3>Per bulan</h3>${table(['Bulan', 'Resi', 'Omzet'], yms.map((ym) => { const rr = A.filter((r) => r.ym === ym); return [ym, nf(rr.reduce((t, r) => t + +r.resi, 0)), rp(rr.reduce((t, r) => t + +r.omzet, 0))] }))}</div>` : ''}
+      <p class="muted" style="font-size:12px">Yang dihitung hanya resi klien sejak tanggal prospeknya menjadi Won (resi sebelum itu bukan hasil sales). Omzet = harga kirim yang ditagihkan ke klien, tanpa biaya vendor atau keuntungan. Data demo tidak dihitung.</p>`
+  },
   tp() {
     const used = (k) => S.P.filter((p) => p.status === k).length
     const sel = (id, list, v, dis) => `<select data-sf="${id}"${dis ? ' disabled' : ''}>${list.map(([k, l]) => `<option value="${k}"${v === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`
@@ -201,7 +234,7 @@ async function openP(id) {
     <div id="f-lw" class="${tipeOf(p.status) === 'lost' ? '' : 'hidden'}">${field('f-al', 'Alasan lost', p.alasan_lost)}</div>
     ${field('f-fu', 'Follow up berikutnya', p.next_followup, 'date')}
     <label class="muted" style="font-size:12px">Sales</label><select id="f-as" style="width:100%;margin-bottom:8px"><option value="">-</option>${S.admins.map((a) => `<option value="${a.id}"${p.assigned_to === a.id ? ' selected' : ''}>${esc(a.display_name || a.email)}</option>`).join('')}</select>
-    ${field('f-cl', 'Kode klien (isi saat sudah jadi klien, mis. KT100120)', p.client_id)}
+    ${p.id ? clientBox(p) : ''}
     <label class="muted" style="font-size:12px">Catatan</label><textarea id="f-ct" rows="3" style="width:100%;margin-bottom:8px">${esc(p.catatan || '')}</textarea>
     <label style="font-size:13px;display:block;margin-bottom:10px"><input type="checkbox" id="f-un"${p.unsubscribed ? ' checked' : ''}> Jangan kirim email canvassing (unsubscribe)</label>
     <button class="btn" id="f-sv" data-id="${p.id || ''}">Simpan</button>${p.id ? ` <button class="btn s" id="f-del" data-id="${p.id}">Hapus</button>` : ''}<p class="err" id="f-err"></p>
@@ -281,14 +314,59 @@ async function saveP(id) {
   const row = {
     company: v('#f-co'), pic: v('#f-pic'), jabatan: v('#f-jb'), email: v('#f-em'), wa: v('#f-wa'), kota: v('#f-kt'), industri: v('#f-in'), sumber: v('#f-sb'),
     potensi_resi: v('#f-pr') == null ? null : Math.max(0, Math.round(+v('#f-pr'))), status: $('#f-st').value, alasan_lost: tipeOf($('#f-st').value) === 'lost' ? v('#f-al') : null,
-    next_followup: v('#f-fu'), assigned_to: v('#f-as'), client_id: v('#f-cl')?.toUpperCase() ?? null, catatan: v('#f-ct'), unsubscribed: $('#f-un').checked,
+    next_followup: v('#f-fu'), assigned_to: v('#f-as'), catatan: v('#f-ct'), unsubscribed: $('#f-un').checked,
   }
   if (!row.company) return ($('#f-err').textContent = 'Nama perusahaan wajib diisi.')
   $('#f-sv').disabled = true
-  const r = id ? await sb.from('crm_prospects').update(row).eq('id', id) : await sb.from('crm_prospects').insert(row)
+  const r = id ? await sb.from('crm_prospects').update(row).eq('id', id).select('id').single() : await sb.from('crm_prospects').insert(row).select('id').single()
   $('#f-sv').disabled = false
-  if (r.error) return ($('#f-err').textContent = /crm_prospects_email_uq/.test(r.error.message) ? 'Email ini sudah dipakai prospek lain.' : /client_id_fkey/.test(r.error.message) ? 'Kode klien tidak ditemukan di Master Klien.' : 'Gagal menyimpan: ' + r.error.message)
-  tst('Tersimpan'); $('#dr').classList.remove('o'); load()
+  if (r.error) return ($('#f-err').textContent = /crm_prospects_email_uq/.test(r.error.message) ? 'Email ini sudah dipakai prospek lain.' : 'Gagal menyimpan: ' + r.error.message)
+  const old = id ? S.P.find((x) => x.id === id) : null
+  tst('Tersimpan'); await load()
+  // Prospek baru saja jadi Won dan belum terhubung ke klien: langsung tawarkan hubungkan / buat klien.
+  if (tipeOf(row.status) === 'won' && !old?.client_id) { openP(r.data.id); tst('Prospek Won: hubungkan ke klien di Master Klien supaya resinya terhitung'); return }
+  $('#dr').classList.remove('o')
+}
+
+// ---------- sambungan ke Master Klien (perintah Bos 2026-12-15) ----------------------------
+const nextCode = () => { const n = S.CL.map((c) => /^KT(\d+)$/.exec(c.id)?.[1]).filter(Boolean).map(Number); return 'KT' + (n.length ? Math.max(...n) + 1 : 100101) }
+function clientBox(p) {
+  const won = tipeOf(p.status) === 'won'
+  if (p.client_id) return `<div class="note" style="background:var(--okb);color:var(--ok);margin:4px 0 10px">Klien di Master Klien: <b>${esc(p.client_id)} · ${esc(clName(p.client_id) || '?')}</b><br>
+    <small>Resi klien ini sejak ${tglId(p.closed_at)} dihitung sebagai pencapaian ${esc(admName(p.assigned_to) || 'sales')} (tab Pencapaian Sales).</small><br>
+    <button class="btn s" id="cl-un" data-id="${p.id}" style="margin-top:6px">Lepas hubungan</button></div>`
+  const taken = new Set(S.P.filter((x) => x.client_id).map((x) => x.client_id))
+  return `<div class="c" style="margin:4px 0 10px;padding:12px${won ? ';border-color:var(--ok)' : ''}"><b style="font-size:13px">${won ? '✅ Prospek Won: jadikan klien' : 'Sudah jadi klien?'}</b>
+    <p class="muted" style="font-size:12px;margin:4px 0 8px">Hubungkan ke klien di Master Klien supaya resi dan omzetnya tampil di Pencapaian Sales. Prospek otomatis jadi Won.</p>
+    <select id="cl-sel" style="width:100%;margin-bottom:6px"><option value="">Pilih klien yang sudah ada...</option>${S.CL.filter((c) => !taken.has(c.id)).map((c) => `<option value="${esc(c.id)}">${esc(c.id)} · ${esc(c.name)}</option>`).join('')}</select>
+    <div class="tools" style="margin:0"><button class="btn s" id="cl-link" data-id="${p.id}">Hubungkan</button><button class="btn" id="cl-new" data-id="${p.id}">+ Buat klien baru dari prospek ini</button></div></div>`
+}
+function openMake(pid) {
+  const p = S.P.find((x) => x.id === +pid); if (!p) return
+  const cps = S.CL.filter((c) => S.PRC.includes(c.id))
+  $('#dr').innerHTML = `<button class="x">×</button><h3>Klien baru dari prospek</h3>
+    <p class="muted" style="margin-top:0;font-size:12px">Klien langsung masuk Master Klien dan prospek <b>${esc(p.company)}</b> jadi Won. Aturan harga disalin dari klien yang dipilih; bisa diubah nanti di Dashboard Master › Master Klien, begitu juga akun login klien.</p>
+    ${field('mc-id', 'Kode klien *', nextCode())}${field('mc-nm', 'Nama klien *', p.company)}${field('mc-pic', 'PIC (untuk invoice)', p.pic)}
+    <label class="muted" style="font-size:12px">Alamat tagihan</label><textarea id="mc-ad" rows="2" style="width:100%;margin-bottom:8px">${esc(p.kota || '')}</textarea>
+    <label class="muted" style="font-size:12px">Termin</label><select id="mc-tp" style="width:100%;margin-bottom:8px">${[7, 14, 30].map((t) => `<option value="${t}"${t === 14 ? ' selected' : ''}>${t} hari</option>`).join('')}</select>
+    <label class="muted" style="font-size:12px">Siklus tagihan</label><select id="mc-bc" style="width:100%;margin-bottom:8px"><option>BULANAN</option><option>PROJECT</option></select>
+    <label style="font-size:13px;display:block;margin-bottom:8px"><input type="checkbox" id="mc-np"> Punya NPWP</label>
+    <label class="muted" style="font-size:12px">Salin aturan harga dari klien *</label><select id="mc-cp" style="width:100%;margin-bottom:8px"><option value="">Pilih...</option>${cps.map((c) => `<option value="${esc(c.id)}">${esc(c.id)} · ${esc(c.name)}</option>`).join('')}</select>
+    ${field('mc-al', 'Alias shipper di laporan vendor (pisahkan koma, opsional)', p.company.toUpperCase())}
+    <button class="btn" id="mc-go" data-id="${p.id}">Simpan klien baru</button> <button class="btn s" data-back="${p.id}">Kembali</button><p class="err" id="mc-err"></p>`
+  $('#dr').classList.add('o')
+}
+async function makeClient(btn) {
+  const err = (m) => ($('#mc-err').textContent = m), pid = +btn.dataset.id
+  if (!v('#mc-id') || !v('#mc-nm')) return err('Kode dan nama klien wajib diisi.')
+  if (!$('#mc-cp').value) return err('Pilih klien untuk disalin aturan harganya.')
+  btn.disabled = true
+  const { data, error } = await sb.rpc('crm_make_client', { p_prospect_id: pid, p_id: v('#mc-id'), p_name: v('#mc-nm'), p_copy_from: $('#mc-cp').value,
+    p_pic: v('#mc-pic'), p_address: v('#mc-ad'), p_terms: +$('#mc-tp').value, p_billing: $('#mc-bc').value, p_npwp: $('#mc-np').checked,
+    p_aliases: (v('#mc-al') || '').split(',').map((x) => x.trim()).filter(Boolean) })
+  btn.disabled = false
+  if (error) return err(/function|schema cache/i.test(error.message) ? 'Jalankan SQL 0035_crm_klien.sql di Supabase dulu.' : 'Gagal: ' + error.message)
+  tst(`Klien ${data} tersimpan di Master Klien`); await load(); openP(pid)
 }
 
 // ---------- import Excel -----------------------------------------------------------
@@ -348,7 +426,23 @@ async function importFile(f) {
   load()
 }
 
+async function loadAch() {
+  const { data, error } = await sb.rpc('crm_sales_achievement', { p_from: `${S.from}-01`, p_to: ymEnd(S.to) })
+  if (error) S.achErr = /function|schema cache/i.test(error.message) ? 'Jalankan SQL 0035_crm_klien.sql di Supabase dulu supaya Pencapaian Sales bisa dihitung.' : error.message
+  else { S.achErr = ''; S.ach = data || [] }
+  if (S.tab === 'sa') render()
+}
+
 // ---------- Excel ------------------------------------------------------------------
+async function xlsxSa() {
+  const nm = `crm-pencapaian-sales-${today()}.xlsx`
+  const rows = (S.ach || []).map((r) => { const p = S.P.find((x) => x.id === r.prospect_id) || {}; return [r.ym, admName(p.assigned_to) || '', p.company, r.client_id, clName(r.client_id), p.closed_at?.slice(0, 10), +r.resi, +r.omzet] })
+    .filter((r, i) => { const p = S.P.find((x) => x.id === S.ach[i].prospect_id); return !S.sales || (S.sales === '-' ? !p?.assigned_to : p?.assigned_to === S.sales) })
+  try {
+    await writeExcelFile([['Bulan', 'Sales', 'Prospek', 'Kode klien', 'Klien', 'Won sejak', 'Resi', 'Omzet'].map((x) => ({ value: x, fontWeight: 'bold' })), ...rows.map((r) => r.map((x) => ({ value: x === '' || x == null ? null : x })))]).toFile(nm)
+    logEv('export.crm', nm, { baris: rows.length }); tst('Excel disimpan: ' + nm)
+  } catch (err) { tst('Unduhan gagal: ' + (err?.message || err)) }
+}
 async function xlsx(name, list) {
   const nm = `${name}-${today()}.xlsx`
   const head = ['ID', 'Perusahaan', 'PIC', 'Jabatan', 'Email', 'WhatsApp', 'Kota', 'Industri', 'Sumber', 'Status', 'Potensi resi/bulan', 'Follow up', 'Sales', 'Kode klien', 'Email canvassing', 'Unsubscribe', 'Dibuat', 'Ditutup', 'Alasan lost', 'Catatan']
@@ -364,7 +458,8 @@ $('#m').addEventListener('click', async (ev) => {
   const t = ev.target
   const tr = t.closest('tr[data-p]'); if (tr && !t.closest('a')) return openP(tr.dataset.p)
   if (t.dataset.fs) { S.st = S.st === t.dataset.fs ? '' : t.dataset.fs; return render() }
-  if (t.id === 'pg') { S.from = $('#p1').value || S.from; S.to = $('#p2').value || S.to; if (S.from > S.to) [S.from, S.to] = [S.to, S.from]; return render() }
+  if (t.id === 'pg') { S.from = $('#p1').value || S.from; S.to = $('#p2').value || S.to; if (S.from > S.to) [S.from, S.to] = [S.to, S.from]; S.ach = null; S.achErr = ''; return render() }
+  if (t.dataset.x === 'sa') return xlsxSa()
   if (t.dataset.add) return openAdd(t.dataset.add)
   if (t.dataset.dstg) {
     if (!confirm('Hapus tahap ini?')) return
@@ -420,6 +515,7 @@ $('#m').addEventListener('change', async (ev) => {
     tst('Tersimpan'); return load()
   }
   if (ev.target.id === 'st') { S.st = ev.target.value; render() }
+  if (ev.target.id === 'sl') { S.sales = ev.target.value; render() }
   if (ev.target.id === 'imp' && ev.target.files[0]) { importFile(ev.target.files[0]); ev.target.value = '' }
 })
 $('#dr').addEventListener('change', (ev) => { if (ev.target.id === 'f-st') show($('#f-lw'), tipeOf(ev.target.value) === 'lost') })
@@ -427,6 +523,19 @@ $('#dr').addEventListener('click', async (ev) => {
   const t = ev.target
   if (t.closest('.x')) return $('#dr').classList.remove('o')
   if (t.id === 'n-go') return saveAdd(t.dataset.k, t)
+  if (t.id === 'cl-new') return openMake(t.dataset.id)
+  if (t.dataset.back) return openP(t.dataset.back)
+  if (t.id === 'mc-go') return makeClient(t)
+  if (t.id === 'cl-link' || t.id === 'cl-un') {
+    const pid = +t.dataset.id, cid = t.id === 'cl-link' ? $('#cl-sel').value : null
+    if (t.id === 'cl-link' && !cid) return tst('Pilih kliennya dulu.')
+    if (t.id === 'cl-un' && !confirm('Lepas hubungan prospek ini dari klien? Resinya tidak lagi dihitung di Pencapaian Sales. Data klien di Master Klien tidak dihapus.')) return
+    t.disabled = true
+    const { error } = await sb.rpc('crm_link_client', { p_prospect_id: pid, p_client_id: cid })
+    t.disabled = false
+    if (error) return tst(/function|schema cache/i.test(error.message) ? 'Jalankan SQL 0035_crm_klien.sql di Supabase dulu.' : 'Gagal: ' + error.message)
+    tst(cid ? 'Terhubung ke ' + cid : 'Hubungan dilepas'); await load(); return openP(pid)
+  }
   if (t.id === 'f-sv') return saveP(t.dataset.id ? +t.dataset.id : null)
   if (t.id === 'f-del') {
     if (!confirm('Hapus prospek ini beserta riwayatnya? Lebih baik tandai Lost supaya tetap ada di arsip. Penghapusan tercatat di Audit Log.')) return
