@@ -1,6 +1,6 @@
 /**
- * TANLOGSID – Impor otomatis "Daily operasional report" Lion Parcel dari Gmail ke dashboard.
- * Cara kerja: tiap jam membaca email Lion dengan judul "Daily operasional report" yang punya lampiran .xlsx,
+ * TANLOGSID – Impor otomatis "Daily Operational Report" Lion Parcel dari Gmail ke dashboard.
+ * Cara kerja: tiap jam membaca email Lion dengan judul "Daily Operational Report" (dari datalio@thelionparcel.com, akun B2B maupun B2C) yang punya lampiran .xlsx,
  * lalu mengirim lampirannya ke kotak masuk laporan dashboard (Edge Function report-inbox).
  * Saat admin dashboard dibuka, laporan baru diimpor otomatis.
  *
@@ -8,7 +8,7 @@
  * (nilainya sama persis dengan secret REPORT_INBOX_TOKEN di Supabase).
  */
 const URL_INBOX = 'https://wtamitqdxuucvjjsfdqn.supabase.co/functions/v1/report-inbox';
-const CARI = 'subject:"Daily operasional report" has:attachment newer_than:3d';
+const CARI = 'from:datalio@thelionparcel.com subject:"Daily Operational Report" has:attachment newer_than:3d';
 const KUNCI_SUDAH = 'SUDAH_DIKIRIM'; // daftar ID email yang sudah dikirim (disimpan di Script Properties)
 
 function kirimLaporanLion() {
@@ -21,7 +21,7 @@ function kirimLaporanLion() {
     thread.getMessages().forEach(function (msg) {
       const id = msg.getId();
       if (sudah.indexOf(id) >= 0) return;
-      if (!/daily operasional report/i.test(msg.getSubject())) return;
+      if (!/daily operational report/i.test(msg.getSubject())) return;
       const files = msg.getAttachments().filter(function (a) { return /\.xlsx$/i.test(a.getName()); });
       if (!files.length) return;
       let ok = true;
