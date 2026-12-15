@@ -181,7 +181,7 @@ async function loadAll() {
   // Akun login demo ikut dipisah; akun master (tanpa client) selalu tampil.
   M.profiles = profiles.filter((p) => p.role === 'master' || (p.client_id ? keep(p.client_id) : !demoOn()))
   clients = clients.filter((c) => keep(c.id))
-  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, addr: c.address }))
+  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, addr: c.address, logo: c.logo_url }))
   UI.SC = Object.fromEntries(pricing.map((p) => [p.client_id, !!p.service_charge]))
   UI.ALL = ships.filter((r) => keep(r.client_id)).map(mapShip)
   UI.INV = invoices.filter((r) => keep(r.client_id)).map(mapInv)

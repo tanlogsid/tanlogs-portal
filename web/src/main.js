@@ -158,7 +158,7 @@ async function loadAll() {
     sb.from('tickets').select('*').order('created_at', { ascending: false }),
     sb.from('bookings').select('*').order('created_at', { ascending: false }).limit(500),
   ])
-  UI.CL = (c.data ?? []).map((x) => ({ id: x.id, nama: x.name, cut: x.billing_cycle, top: x.payment_terms_days, grp: x.group_id, pic: x.pic_name, addr: x.address }))
+  UI.CL = (c.data ?? []).map((x) => ({ id: x.id, nama: x.name, cut: x.billing_cycle, top: x.payment_terms_days, grp: x.group_id, pic: x.pic_name, addr: x.address, logo: x.logo_url }))
   UI.ALL = (s.data ?? []).map(mapShip)
   UI.INV = (i.data ?? []).map(mapInv)
   UI.PAY = p.data ?? []

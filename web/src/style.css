@@ -42,3 +42,6 @@ input,select{font:inherit;padding:8px 10px;border:1px solid var(--bd);border-rad
 textarea{font:inherit;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);width:100%;min-height:70px}
 .link{background:none;border:0;color:var(--pr);cursor:pointer;font:inherit;padding:0}
 .mu{color:var(--mu)}
+
+/* Rapor Bulanan: angka yang bisa diklik untuk melihat daftar resi */
+#rb-b [data-rb]{cursor:pointer;color:var(--pr);text-decoration:underline dotted;text-underline-offset:3px}#rb-b td[data-rb]{text-decoration:none}#rb-b td[data-rb]:hover{outline:2px solid var(--pr)}
