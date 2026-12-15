@@ -7,6 +7,8 @@ import writeExcelFile from 'write-excel-file/browser'
 import { readSheet } from 'read-excel-file/universal-single-thread'
 import { vendorTariff, tariffDests, LION_SVC } from './tariff.js'
 import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg, tolKg, isCargoSvc } from './rates.js'
+import { raporData, raporHtml, bulanLabel } from '../../supabase/functions/_shared/rapor.js'
+import { loadPublik } from '../../supabase/functions/_shared/pembanding.js'
 
 export const $ = (s) => document.querySelector(s)
 export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
@@ -122,7 +124,7 @@ export { VM }
 
 // ---------- navigasi --------------------------------------------------------------------
 // Tab Peta Pelacakan dihapus (perintah Bos 2026-12-15): peta yang sama sudah ada di Cek Resi dan detail resi.
-const tabs = [['rs', 'Ringkasan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['ok', 'Cek Ongkir'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
+const tabs = [['rs', 'Ringkasan'], ['rb', 'Rapor Bulanan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['ok', 'Cek Ongkir'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
 let cur = 'rs'
 export const V = {}, I = {}
 const mn = () => {
@@ -291,6 +293,32 @@ V.rs = () => {
   return `<div class="g k4"><div class="c kpi"><small>Total kiriman</small><div>${D.length}</div></div><div class="c kpi"><small>Terkirim (POD)</small><div style="color:var(--ok)">${dl}</div></div><div class="c kpi"><small>Dalam perjalanan</small><div style="color:var(--pr)">${tr}</div></div><div class="c kpi"><small>Ada kendala</small><div style="color:var(--er)">${is}</div></div><div class="c kpi"><small>Berasuransi</small><div style="color:var(--pr)">${D.filter((d) => d.ins).length}</div></div></div>
 <div class="g k2" style="margin-top:14px"><div class="c"><h3>Kiriman periode berjalan (1–${nd} ${MN[mo_]} ${yr}): ${inM.length}</h3><div class="trend">${days.map((x) => `<div title="${x[0]} ${MN[mo_]}: ${x[1]} kiriman" style="height:${(x[1] / mx) * 100}%"></div>`).join('')}</div><div style="display:flex;justify-content:space-between;color:var(--mu);font-size:12px;margin-top:4px"><span>1 ${MN[mo_]}</span><span>${nd} ${MN[mo_]}</span></div></div><div class="c"><h3>Kiriman per minggu</h3><div class="trend" style="gap:14px">${wks.map((x) => `<div style="background:none;opacity:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-height:0;height:100%"><b style="font-size:13px">${x[1]}</b><div style="width:100%;flex:none;height:${Math.max((x[1] / mw) * 100 - 18, 2)}%;background:var(--pr);border-radius:4px 4px 0 0;opacity:.85"></div></div>`).join('')}</div><div style="display:flex;gap:14px;color:var(--mu);font-size:11px;margin-top:4px">${wks.map((x) => `<span style="flex:1;text-align:center">${x[0].replace(' (', '<br>(')}</span>`).join('')}</div></div></div><div class="c" style="margin-top:14px"><h3>Status kiriman</h3>${bars(cnt('st', (d) => ST[d.st]))}</div>
 <div id="sla-box">${slaCard()}</div><div class="c" style="margin-top:14px"><h3>Kiriman terbaru</h3><div class="tw"><table>${TH()}${rows(D.slice(0, 6))}</table></div></div>`
+}
+
+// ---------- Rapor Bulanan (perintah Bos 2026-12-15): Performa SLA + hemat dibanding tarif publish ----------
+// Isi sama persis dengan email awal bulan (supabase/functions/_shared/rapor.js). Tanpa biaya vendor/titipan/cashback/keuntungan.
+let RBM = ''
+const rbRaw = (d) => ({ awb: d.awb, client_id: d.cl, vendor: d.vendor, service: d.svc, destination: d.dst, ship_date: d.ymd, weight_kg: d.w, client_price: d.cp, insurance_fee: d.insf, packing_fee: d.pkf, status: d.st, sla_days: d.sla, delivered_at: d.dlv })
+const rbMonths = () => [...new Set(S.D.map((d) => String(d.ymd).slice(0, 7)))].sort().reverse()
+const rbName = () => (S.U.cl ? cn(S.U.cl) : S.U.role === 'm' ? 'Semua klien' : S.U.cls.length === 1 ? cn(S.U.cls[0]) : 'Semua akun')
+// Tarif & SLA publish (file publik /rates) untuk pembanding kurir lain, asal Jakarta Barat seperti email.
+let RBIDX = null
+const rbIdx = () => RBIDX || (RBIDX = loadPublik((p) => fetch('/rates/' + p).then((r) => (r.ok ? r.json() : null))).catch(() => null))
+const rbBuild = async () => { const ids = new Set(S.D.map((d) => d.cl)); return raporHtml(raporData(S.D.map(rbRaw), (S.ISS || []).filter((i) => ids.has(i.client_id)), S.QF || [], RBM, await rbIdx()), rbName()) }
+V.rb = () => {
+  const ms = rbMonths(), now = today().slice(0, 7)
+  if (!ms.includes(RBM)) RBM = ms.find((m) => m < now) || ms[0] || now
+  return `<div class="note">Rapor bulanan akun Anda: ketepatan waktu kirim (SLA), kendala, tujuan terbanyak, dan penghematan dibanding tarif publish resmi vendor. Rapor bulan lalu juga dikirim otomatis lewat email setiap tanggal 1.</div><div class="c"><div class="tools"><label class="mu">Bulan <select id="rb-m">${ms.map((m) => `<option value="${m}"${m === RBM ? ' selected' : ''}>${bulanLabel(m)}${m === now ? ' (berjalan)' : ''}</option>`).join('') || `<option>${bulanLabel(now)}</option>`}</select></label><button class="btn s" id="rb-p">🖨 Cetak / simpan PDF</button></div><div id="rb-b" style="margin-top:10px;background:#fff;padding:14px;border-radius:8px"><p class="mu">Menyusun rapor…</p></div></div>`
+}
+I.rb = () => {
+  $('#rb-m').onchange = (ev) => { RBM = ev.target.value; again() }
+  const m0 = RBM; rbBuild().then((h) => { if (RBM === m0 && $('#rb-b')) $('#rb-b').innerHTML = h })
+  $('#rb-p').onclick = async () => {
+    const w = window.open('', '_blank'); if (!w) return tst('Izinkan pop-up untuk mencetak')
+    const html = await rbBuild()
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Rapor ${e(rbName())} ${e(bulanLabel(RBM))}</title></head><body style="margin:24px">${html}<script>setTimeout(()=>print(),300)<\/script></body></html>`); w.document.close()
+    logEv('export.rapor_bulanan', RBM, { akun: S.U.cl || 'semua' })
+  }
 }
 
 V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / tujuan…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}</select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button>${sk() ? `<select id="fc"><option value="">Semua akun</option>${[...new Set(S.D.map((d) => d.cl))].sort((a, b) => cn(a).localeCompare(cn(b))).map((c) => `<option value="${e(c)}">${e(cn(c))}</option>`).join('')}</select>` : ''}<span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button></div><div id="pgs"></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
