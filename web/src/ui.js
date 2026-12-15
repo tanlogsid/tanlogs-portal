@@ -8,7 +8,7 @@ import { readSheet } from 'read-excel-file/universal-single-thread'
 import { vendorTariff, tariffDests, LION_SVC } from './tariff.js'
 import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg, tolKg, isCargoSvc } from './rates.js'
 import { raporData, raporHtml, bulanLabel } from '../../supabase/functions/_shared/rapor.js'
-import { loadPublik } from '../../supabase/functions/_shared/pembanding.js'
+import { loadPublik, KELAS_LABEL } from '../../supabase/functions/_shared/pembanding.js'
 
 export const $ = (s) => document.querySelector(s)
 export const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
@@ -304,15 +304,26 @@ const rbName = () => (S.U.cl ? cn(S.U.cl) : S.U.role === 'm' ? 'Semua klien' : S
 // Tarif & SLA publish (file publik /rates) untuk pembanding kurir lain, asal Jakarta Barat seperti email.
 let RBIDX = null
 const rbIdx = () => RBIDX || (RBIDX = loadPublik((p) => fetch('/rates/' + p).then((r) => (r.ok ? r.json() : null))).catch(() => null))
-const rbBuild = async () => { const ids = new Set(S.D.map((d) => d.cl)); return raporHtml(raporData(S.D.map(rbRaw), (S.ISS || []).filter((i) => ids.has(i.client_id)), S.QF || [], RBM, await rbIdx()), rbName()) }
+let RBR = null, RBK = ''
+const rbBuild = async () => { const ids = new Set(S.D.map((d) => d.cl)); RBR = raporData(S.D.map(rbRaw), (S.ISS || []).filter((i) => ids.has(i.client_id)), S.QF || [], RBM, await rbIdx()); return raporHtml(RBR, rbName()) }
+// Klik angka di rapor → daftar resinya (perintah Bos 2026-12-15).
+const RBT = { all: 'Semua resi', ok: 'Tepat waktu (SLA tercapai)', late: 'Terlambat', on: 'Masih proses', na: 'Belum bisa dinilai', lead: 'Paket yang sudah diterima', retur: 'Paket retur', kendala: 'Resi dengan kendala', pasar: 'Resi yang dibandingkan dengan kurir lain', own: 'Resi berharga di bawah tarif publish', tidak: 'Resi yang tidak bisa dibandingkan' }
+const rbTitle = (k) => { const [a, b, c, d] = k.split('|'); return RBT[k] || (a === 'v' ? `${b} · ${RBT[c] || c}` : a === 'kota' ? `Tujuan ${b}` : a === 'b' ? `Pembanding ${b} ${c}` : a === 's' ? `Saran kurir: ${b} (${KELAS_LABEL[c] || c})` : a === 'own' ? `${b} ${c} di bawah tarif publish` : k) }
+const rbList = () => { if (!RBK || !RBR) return []; const set = new Set(RBR.lists[RBK] || []); return S.D.filter((d) => set.has(d.awb)) }
+const rbListHtml = () => { const l = rbList(); return RBK ? `<h3 style="margin-top:14px">${e(rbTitle(RBK))} (${l.length} resi) <button class="btn s" id="rb-dl">⬇ Unduh Excel</button> <button class="btn s" id="rb-x">Tutup</button></h3><div class="tw"><table>${TH()}${rows(l.slice(0, 500)) || '<tr><td colspan="12" class="mu">Tidak ada resi.</td></tr>'}</table></div>${l.length > 500 ? '<small class="mu">500 resi pertama yang tampil; unduhan Excel berisi semua.</small>' : ''}` : '' }
 V.rb = () => {
   const ms = rbMonths(), now = today().slice(0, 7)
   if (!ms.includes(RBM)) RBM = ms.find((m) => m < now) || ms[0] || now
-  return `<div class="note">Rapor bulanan akun Anda: ketepatan waktu kirim (SLA), kendala, tujuan terbanyak, dan penghematan dibanding tarif publish resmi vendor. Rapor bulan lalu juga dikirim otomatis lewat email setiap tanggal 1.</div><div class="c"><div class="tools"><label class="mu">Bulan <select id="rb-m">${ms.map((m) => `<option value="${m}"${m === RBM ? ' selected' : ''}>${bulanLabel(m)}${m === now ? ' (berjalan)' : ''}</option>`).join('') || `<option>${bulanLabel(now)}</option>`}</select></label><button class="btn s" id="rb-p">🖨 Cetak / simpan PDF</button></div><div id="rb-b" style="margin-top:10px;background:#fff;padding:14px;border-radius:8px"><p class="mu">Menyusun rapor…</p></div></div>`
+  return `<div class="note">Rapor bulanan akun Anda: ketepatan waktu kirim (SLA), kendala, tujuan terbanyak, dan penghematan dibanding tarif publish resmi vendor. Rapor bulan lalu juga dikirim otomatis lewat email setiap tanggal 1.</div><div class="c"><div class="tools"><label class="mu">Bulan <select id="rb-m">${ms.map((m) => `<option value="${m}"${m === RBM ? ' selected' : ''}>${bulanLabel(m)}${m === now ? ' (berjalan)' : ''}</option>`).join('') || `<option>${bulanLabel(now)}</option>`}</select></label><button class="btn s" id="rb-p">🖨 Cetak / simpan PDF</button></div><div id="rb-b" style="margin-top:10px;background:#fff;padding:14px;border-radius:8px"><p class="mu">Menyusun rapor…</p></div><div id="rb-l"></div></div>`
 }
 I.rb = () => {
   $('#rb-m').onchange = (ev) => { RBM = ev.target.value; again() }
-  const m0 = RBM; rbBuild().then((h) => { if (RBM === m0 && $('#rb-b')) $('#rb-b').innerHTML = h })
+  const m0 = RBM; RBK = ''; rbBuild().then((h) => { if (RBM === m0 && $('#rb-b')) $('#rb-b').innerHTML = h })
+  $('#rb-b').onclick = (ev) => { const c = ev.target.closest('[data-rb]'); if (!c) return; RBK = RBK === c.dataset.rb ? '' : c.dataset.rb; $('#rb-l').innerHTML = rbListHtml(); if (RBK) $('#rb-l').scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+  $('#rb-l').onclick = async (ev) => {
+    if (ev.target.closest('#rb-x')) { RBK = ''; $('#rb-l').innerHTML = ''; return }
+    if (ev.target.closest('#rb-dl')) { const l = rbList(), nm = `rapor-${RBM}-${RBK.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${S.U.cl || 'semua'}.xlsx`; try { await writeExcelFile(toRows(xr(l))).toFile(nm); logEv('export.rapor_resi', nm, { baris: l.length }); tst('Excel disimpan: ' + nm) } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + ')') } }
+  }
   $('#rb-p').onclick = async () => {
     const w = window.open('', '_blank'); if (!w) return tst('Izinkan pop-up untuk mencetak')
     const html = await rbBuild()
