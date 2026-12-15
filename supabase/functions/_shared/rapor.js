@@ -58,7 +58,7 @@ export function raporData(ships, issues, factors, ym) {
   for (const s of S) {
     const cp = Number(s.client_price) || 0, f = fx.get(`${s.client_id}|${s.vendor}|${svcKey(s.vendor, s.service)}`)
     if (!cp || !s.service || !f || !(f < 0.995)) continue
-    const pub = Math.round(cp / f), k = `${s.vendor}|${String(s.service).trim()}`
+    const pub = Math.max(cp, Math.round(cp / f / 100) * 100), k = `${s.vendor}|${String(s.service).trim()}`
     const h = hm.get(k) ?? { vendor: s.vendor, svc: String(s.service).trim(), n: 0, cp: 0, pub: 0 }
     h.n++; h.cp += cp; h.pub += pub; hm.set(k, h)
   }
