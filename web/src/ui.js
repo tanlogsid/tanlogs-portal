@@ -121,7 +121,8 @@ export const STD = ['AWB / STT', 'Tanggal', 'Destinasi', 'Berat', 'Biaya', 'Stat
 export { VM }
 
 // ---------- navigasi --------------------------------------------------------------------
-const tabs = [['rs', 'Ringkasan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['pt', 'Peta Pelacakan'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['ok', 'Cek Ongkir'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
+// Tab Peta Pelacakan dihapus (perintah Bos 2026-12-15): peta yang sama sudah ada di Cek Resi dan detail resi.
+const tabs = [['rs', 'Ringkasan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['ok', 'Cek Ongkir'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
 let cur = 'rs'
 export const V = {}, I = {}
 const mn = () => {
@@ -329,8 +330,6 @@ I.cr = () => {
   $('#cq').onkeydown = (ev) => { if (ev.key === 'Enter') f() }
 }
 
-V.pt = () => `<div class="note">Peta skematis rute asal ke tujuan. Posisi paket mengikuti status terakhir.</div><div class="c"><div class="tools"><select id="ps">${S.D.slice(0, 2000).map((d) => `<option value="${e(d.awb)}">${e(d.awb)} → ${e(d.dst)} (${ST[d.st]})</option>`).join('')}</select></div><div id="pm"></div></div>`
-I.pt = () => { const f = () => { const d = S.D.find((x) => x.awb === $('#ps').value); $('#pm').innerHTML = d ? mapSvg(d) + `<p><b>${e(d.awb)}</b> · ${e(d.vendor)} · <span class="b ${bd(d.st)}">${ST[d.st]}</span></p>` : 'Belum ada kiriman' }; $('#ps').onchange = f; f() }
 
 // Top Kiriman: bisa difilter per bulan dan diunduh (semua daftar lengkap, bukan hanya 6 teratas).
 let TPM = ''

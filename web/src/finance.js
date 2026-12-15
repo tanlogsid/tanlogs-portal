@@ -5,6 +5,7 @@ if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
 import writeExcelFile from 'write-excel-file/browser'
+import { syncInvoicePaid } from './paystatus.js'
 
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
 // Kunci sesi sama dengan Dashboard Master: sudah masuk di admin berarti langsung masuk di sini.
@@ -114,7 +115,7 @@ const V = {
     return `<div class="g k4">${bk.map(([l, f], i) => kpi(l, rp(sum(r.filter(f), 'sisa')), i === 0 ? 'wa' : 'er')).join('')}</div>
       <div class="c" style="margin-top:14px"><div class="tools"><h3 style="margin:0;flex:1">Invoice belum lunas (semua periode)</h3>${addBar(['kasmasuk'], 'Catat pembayaran')}<button class="btn s" data-x="pi">Download Excel</button></div>
       ${table(['Invoice', 'Klien', 'Periode', 'Jatuh tempo', 'Total', 'Dibayar', 'Sisa', 'Status', ''], r.map((x) => [esc(x.invoice_no), esc(x.client_name), `${x.period_start} s.d. ${x.period_end}`, x.due_date || '-', rp(x.total), rp(x.dibayar), `<b>${rp(x.sisa)}</b>`, x.telat_hari ? `<span class="b er">Telat ${x.telat_hari} hari</span>` : `<span class="b wa">${esc(x.status)}</span>`, `<button class="btn s" data-add="kasmasuk" data-pre='${esc(JSON.stringify({ invoice_id: x.invoice_id, client_id: x.client_id, jumlah: x.sisa, keterangan: 'Pembayaran ' + x.invoice_no }))}' style="padding:3px 10px">+ Catat bayar</button>`]), { num: [4, 5, 6] })}
-      <p class="muted" style="font-size:12px">Untuk invoice yang dibayar lewat transfer langsung (tanpa unggah bukti di portal). Pembayaran yang dicatat di sini mengurangi piutang dan masuk ke Kas Masuk Lain.</p></div>`
+      <p class="muted" style="font-size:12px">Untuk invoice yang dibayar lewat transfer langsung (tanpa unggah bukti di portal). Pembayaran yang dicatat di sini mengurangi piutang dan masuk ke Kas Masuk Lain. Bila sudah penuh, invoice otomatis berstatus Lunas di Dashboard Master dan portal klien.</p></div>`
   },
   hv() {
     const r = S.data.vp
@@ -151,7 +152,8 @@ const V = {
 
 // ---------- tombol Tambah / Ubah: satu formulir di panel samping untuk setiap jenis data -------------
 const catNames = (j) => S.data.cat.filter((c) => c.jenis === j).map((c) => c.nama)
-const invOpts = () => S.data.ar.map((x) => [x.invoice_id, `${x.invoice_no} · ${x.client_name} · sisa ${rp(x.sisa)}`])
+// Invoice yang sudah lunas tidak ada di daftar piutang; saat mengubah catatan lama, invoicenya tetap ditampilkan supaya tidak hilang.
+const invOpts = (row) => { const o = S.data.ar.map((x) => [x.invoice_id, `${x.invoice_no} · ${x.client_name} · sisa ${rp(x.sisa)}`]); return row?.invoice_id && !o.some((x) => x[0] === row.invoice_id) ? [[row.invoice_id, `${row.invoices?.invoice_no || 'Invoice'} · sudah lunas`], ...o] : o }
 const FORMS = {
   biaya: { label: 'Biaya', title: 'biaya operasional', table: 'fin_expenses', list: () => S.data.ex, fields: [
     ['tgl', 'Tanggal', 'date'], ['kategori', 'Kategori', 'pick', () => catNames('biaya')], ['jumlah', 'Jumlah (Rp)', 'money'], ['keterangan', 'Keterangan', 'text']] },
@@ -175,7 +177,7 @@ function openForm(key, id, pre = {}) {
   const v = (k) => row[k] ?? ''
   const input = ([k, label, type, opts]) => {
     const st = 'style="width:100%;margin:4px 0 10px"'
-    if (type === 'select') return `<select id="ff-${k}" ${st}><option value="">(kosong)</option>${opts().map(([val, t]) => `<option value="${esc(val)}"${String(val) === String(v(k)) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+    if (type === 'select') return `<select id="ff-${k}" ${st}><option value="">(kosong)</option>${opts(row).map(([val, t]) => `<option value="${esc(val)}"${String(val) === String(v(k)) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
     if (type === 'pick') return `<input id="ff-${k}" list="ff-${k}-l" value="${esc(v(k))}" placeholder="Pilih atau ketik baru" ${st}><datalist id="ff-${k}-l">${opts().map((o) => `<option value="${esc(o)}">`).join('')}</datalist>`
     if (type === 'money') return `<input id="ff-${k}" inputmode="numeric" value="${v(k) ? Number(v(k)).toLocaleString('id-ID') : ''}" placeholder="0" ${st}>`
     return `<input id="ff-${k}" type="${type}" value="${esc(v(k))}" ${st}>`
@@ -199,12 +201,15 @@ function openForm(key, id, pre = {}) {
     const q = id ? sb.from(f.table).update(out).eq('id', id) : sb.from(f.table).insert(out)
     const { error } = await q
     $('#ff-go').disabled = false
+    let lun = false
+    // Kas masuk untuk invoice: status invoice ikut berubah (Lunas bila sudah penuh), juga invoice lama bila pilihannya diganti.
+    if (!error && key === 'kasmasuk') { const ids = [...new Set([out.invoice_id, id ? row.invoice_id : null].filter(Boolean))]; const st = await Promise.all(ids.map((x) => syncInvoicePaid(sb, x))); lun = st.includes('Lunas') }
     if (error) return ($('#ff-err').textContent = /duplicate|unique/i.test(error.message) ? 'Nama itu sudah ada.' : /fin_categories/.test(error.message) ? 'Jalankan SQL 0032_finance_categories.sql dulu.' : 'Gagal menyimpan: ' + error.message)
     // Kategori/vendor baru yang diketik di formulir ikut disimpan ke daftar supaya muncul lagi berikutnya.
     const nc = key === 'biaya' ? ['biaya', out.kategori] : key === 'vendorpay' ? ['vendor', out.vendor] : null
     if (nc && !S.data.catMissing && !catNames(nc[0]).includes(nc[1])) await sb.from('fin_categories').insert({ jenis: nc[0], nama: nc[1] })
     dr.classList.remove('o')
-    tst(id ? 'Perubahan tersimpan' : 'Tersimpan')
+    tst((id ? 'Perubahan tersimpan' : 'Tersimpan') + (lun ? '. Invoice ditandai Lunas.' : ''))
     load()
   }
 }
@@ -219,8 +224,10 @@ $('#m').addEventListener('click', async (ev) => {
   if (t.dataset.del) {
     const [tb, id] = t.dataset.del.split(':')
     if (!confirm('Hapus catatan ini? Penghapusan tetap tercatat di Audit Log.')) return
+    const inv = tb === 'fin_cash_in' ? S.data.ci.find((x) => String(x.id) === String(id))?.invoice_id : null
     const { error } = await sb.from(tb).delete().eq('id', id)
     if (error) return tst('Gagal menghapus: ' + error.message)
+    if (inv) await syncInvoicePaid(sb, inv)
     tst('Dihapus'); return load()
   }
 })
