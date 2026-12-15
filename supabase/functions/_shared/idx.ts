@@ -27,7 +27,11 @@ export async function idxGetTracking(nos: string[]) {
   const body = new URLSearchParams({ data, appId: APP_ID, sign: await sign(data) })
   const r2 = await fetch(BASE + '/open/v1/waybill/get-tracking', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
   const t2 = await r2.text()
-  try { return JSON.parse(t2) } catch { return { code: -1, desc: `HTTP ${r.status}/${r2.status}: ${t.slice(0, 120).replace(/\s+/g, ' ')}` } }
+  try { return JSON.parse(t2) } catch {
+    const title = (t2.match(/<title>([^<]*)<\/title>/i) || t.match(/<title>([^<]*)<\/title>/i) || [])[1] || ''
+    const cf = /cloudflare/i.test(t + t2) ? ' (diblokir Cloudflare/firewall ID Express)' : ''
+    return { code: -1, desc: `HTTP ${r.status}/${r2.status}: ${title.trim() || t2.slice(0, 120).replace(/\s+/g, ' ')}${cf}` }
+  }
 }
 
 // Kode operasi webhook 4.1 → status dashboard (0 Pickup … 5 POD) + kendala.

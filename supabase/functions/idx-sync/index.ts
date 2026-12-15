@@ -16,8 +16,9 @@ Deno.serve(async (req) => {
     const { data: st } = await sb.from('app_settings').select('key, value').in('key', ['idx_origin_province', 'idx_origin_city', 'idx_origin_area'])
     const S = Object.fromEntries((st ?? []).map((x) => [x.key, x.value]))
     const oc = cityId(S.idx_origin_province ?? '', S.idx_origin_city ?? ''), od = areaId(S.idx_origin_province ?? '', S.idx_origin_city ?? '', S.idx_origin_area ?? '')
+    const ip = await fetch('https://api.ipify.org').then((r) => r.text()).catch(() => '?')
     const fee = oc && od ? await idxCall('/open/v2/waybill/get-standard-fee', { senderCityId: oc, recipientDistrictId: od.d, weight: 1 }).catch((e) => ({ code: -1, desc: (e as Error)?.name })) : { code: null, desc: 'Data asal (pickup) ID Express belum diisi di admin' }
-    return new Response(JSON.stringify({ mode: 'test', base: BASE, app_id_set: !!APP_ID, security_key_set: !!Deno.env.get('IDX_SECURITY_KEY'),
+    return new Response(JSON.stringify({ mode: 'test', base: BASE, ip_keluar: ip, app_id_set: !!APP_ID, security_key_set: !!Deno.env.get('IDX_SECURITY_KEY'),
       tracking: { code: tr?.code, desc: tr?.desc, resi: awbs, ditemukan: items.map((it: any) => ({ awb: it.basicInfo?.waybillNo ?? it.waybillNo, riwayat: (it.historys ?? it.history ?? []).length, terakhir: (it.historys ?? it.history ?? []).slice(-1)[0]?.operationType ?? null })) },
       tarif: { code: fee?.code, desc: fee?.desc, rute: `${S.idx_origin_city ?? '?'} → ${S.idx_origin_area ?? '?'} 1 kg`, hasil: (Array.isArray(fee?.data) ? fee.data : fee?.data ? [fee.data] : []).map((x: any) => ({ layanan: x.expressType ?? x.serviceType, publish: x.publishRate, akun: x.clientRate, sla: `${x.minSla ?? '?'}-${x.maxSla ?? '?'}` })) } }, null, 1), { headers: { 'Content-Type': 'application/json' } })
   } catch (e) { return new Response(JSON.stringify({ mode: 'test', error: (e as Error)?.name ?? 'error' }), { status: 500 }) }
