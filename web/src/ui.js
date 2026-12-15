@@ -300,17 +300,22 @@ let RBM = ''
 const rbRaw = (d) => ({ awb: d.awb, client_id: d.cl, vendor: d.vendor, service: d.svc, destination: d.dst, ship_date: d.ymd, weight_kg: d.w, client_price: d.cp, insurance_fee: d.insf, packing_fee: d.pkf, status: d.st, sla_days: d.sla, delivered_at: d.dlv })
 const rbMonths = () => [...new Set(S.D.map((d) => String(d.ymd).slice(0, 7)))].sort().reverse()
 const rbName = () => (S.U.cl ? cn(S.U.cl) : S.U.role === 'm' ? 'Semua klien' : S.U.cls.length === 1 ? cn(S.U.cls[0]) : 'Semua akun')
-const rbBuild = () => { const ids = new Set(S.D.map((d) => d.cl)); return raporHtml(raporData(S.D.map(rbRaw), (S.ISS || []).filter((i) => ids.has(i.client_id)), S.QF || [], RBM), rbName()) }
+// Tarif publish ID Express (file publik /rates/idx) untuk pembanding kurir lain, asal Jakarta Barat seperti email.
+let RBIDX = null
+const rbIdx = () => RBIDX || (RBIDX = Promise.all([fetch('/rates/idx/idx.json').then((r) => r.json()), fetch('/rates/idx/o/0.json').then((r) => r.json())]).then(([I, T]) => ({ I, T })).catch(() => null))
+const rbBuild = async () => { const ids = new Set(S.D.map((d) => d.cl)); return raporHtml(raporData(S.D.map(rbRaw), (S.ISS || []).filter((i) => ids.has(i.client_id)), S.QF || [], RBM, await rbIdx()), rbName()) }
 V.rb = () => {
   const ms = rbMonths(), now = today().slice(0, 7)
   if (!ms.includes(RBM)) RBM = ms.find((m) => m < now) || ms[0] || now
-  return `<div class="note">Rapor bulanan akun Anda: ketepatan waktu kirim (SLA), kendala, tujuan terbanyak, dan penghematan dibanding tarif publish resmi vendor. Rapor bulan lalu juga dikirim otomatis lewat email setiap tanggal 1.</div><div class="c"><div class="tools"><label class="mu">Bulan <select id="rb-m">${ms.map((m) => `<option value="${m}"${m === RBM ? ' selected' : ''}>${bulanLabel(m)}${m === now ? ' (berjalan)' : ''}</option>`).join('') || `<option>${bulanLabel(now)}</option>`}</select></label><button class="btn s" id="rb-p">🖨 Cetak / simpan PDF</button></div><div id="rb-b" style="margin-top:10px;background:#fff;padding:14px;border-radius:8px">${rbBuild()}</div></div>`
+  return `<div class="note">Rapor bulanan akun Anda: ketepatan waktu kirim (SLA), kendala, tujuan terbanyak, dan penghematan dibanding tarif publish resmi vendor. Rapor bulan lalu juga dikirim otomatis lewat email setiap tanggal 1.</div><div class="c"><div class="tools"><label class="mu">Bulan <select id="rb-m">${ms.map((m) => `<option value="${m}"${m === RBM ? ' selected' : ''}>${bulanLabel(m)}${m === now ? ' (berjalan)' : ''}</option>`).join('') || `<option>${bulanLabel(now)}</option>`}</select></label><button class="btn s" id="rb-p">🖨 Cetak / simpan PDF</button></div><div id="rb-b" style="margin-top:10px;background:#fff;padding:14px;border-radius:8px"><p class="mu">Menyusun rapor…</p></div></div>`
 }
 I.rb = () => {
   $('#rb-m').onchange = (ev) => { RBM = ev.target.value; again() }
-  $('#rb-p').onclick = () => {
+  const m0 = RBM; rbBuild().then((h) => { if (RBM === m0 && $('#rb-b')) $('#rb-b').innerHTML = h })
+  $('#rb-p').onclick = async () => {
     const w = window.open('', '_blank'); if (!w) return tst('Izinkan pop-up untuk mencetak')
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Rapor ${e(rbName())} ${e(bulanLabel(RBM))}</title></head><body style="margin:24px">${rbBuild()}<script>setTimeout(()=>print(),300)<\/script></body></html>`); w.document.close()
+    const html = await rbBuild()
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Rapor ${e(rbName())} ${e(bulanLabel(RBM))}</title></head><body style="margin:24px">${html}<script>setTimeout(()=>print(),300)<\/script></body></html>`); w.document.close()
     logEv('export.rapor_bulanan', RBM, { akun: S.U.cl || 'semua' })
   }
 }

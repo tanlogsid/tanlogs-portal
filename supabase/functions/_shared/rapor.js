@@ -7,6 +7,8 @@
 // (client_quote_factor = harga klien ÷ tarif publish resmi, sudah terbuka untuk klien lewat RLS 0021).
 // Asuransi tidak ikut dihitung di "hemat" (asuransi tidak pernah masuk cashback/titipan atau diskon).
 
+import { pembanding, kelasOf, KELAS_LABEL } from './pembanding.js'
+
 const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
 export const bulanLabel = (ym) => `${BULAN[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`
 const dayN = (ymd) => Math.floor(Date.parse(String(ymd).slice(0, 10) + 'T00:00:00Z') / 864e5)
@@ -33,8 +35,9 @@ export function slaCat(s) {
  * issues:  baris shipment_issues { client_id, awb, opened_at, resolved_at }
  * factors: baris client_quote_factor { client_id, vendor, service, factor }
  * ym:      'YYYY-MM'
+ * idx:     tabel publish ID Express { I, T } (opsional) untuk pembanding kurir lain
  */
-export function raporData(ships, issues, factors, ym) {
+export function raporData(ships, issues, factors, ym, idx = null) {
   const S = ships.filter((s) => String(s.ship_date).slice(0, 7) === ym)
   const sla = { ok: 0, late: 0, on: 0, na: 0 }, per = new Map()
   let leadSum = 0, leadN = 0, retur = 0
@@ -67,6 +70,10 @@ export function raporData(ships, issues, factors, ym) {
   for (const h of hm.values()) { const k = `${h.vendor}|${svcKey(h.vendor, h.svc)}`; const g = hg.get(k); if (g) { g.n += h.n; g.cp += h.cp; g.pub += h.pub } else hg.set(k, { ...h, svc: h.svc[0].toUpperCase() + h.svc.slice(1).toLowerCase() }) }
   const hemat = [...hg.values()].sort((a, b) => b.pub - b.cp - (a.pub - a.cp))
   const hc = hemat.reduce((a, h) => a + h.cp, 0), hp = hemat.reduce((a, h) => a + h.pub, 0)
+  // Pembanding kurir lain untuk layanan sejenis (perintah Bos 2026-12-15): rata-rata pasar + per vendor.
+  const cmp = pembanding(S.map((s) => ({ ...s, kelas: kelasOf(s.vendor, svcKey(s.vendor, s.service)) })), idx)
+  const pasarHemat = cmp.pasar.pub - cmp.pasar.cp
+  const vend = cmp.vendor.filter((v) => v.pub > v.cp).sort((a, b) => (a.kelas + a.vendor).localeCompare(b.kelas + b.vendor))
   return {
     ym, n: S.length,
     berat: S.reduce((a, s) => a + (Number(s.weight_kg) || 0), 0),
@@ -77,6 +84,7 @@ export function raporData(ships, issues, factors, ym) {
     tujuan: [...tuj].sort((a, b) => b[1].n - a[1].n).slice(0, 5).map(([k, t]) => ({ kota: k, ...t })),
     kendala: { dibuka: I.length, selesai: done.length, rata: done.length ? done.reduce((a, i) => a + Math.max(0, dayN(jktYmd(i.resolved_at)) - dayN(jktYmd(i.opened_at))), 0) / done.length : null },
     hemat, hematTotal: hp - hc, hematPct: pct(hp - hc, hp), hematResi: hemat.reduce((a, h) => a + h.n, 0),
+    pasar: { ...cmp.pasar, hemat: pasarHemat, pct: pct(pasarHemat, cmp.pasar.pub) }, banding: vend,
   }
 }
 
@@ -92,7 +100,7 @@ export function raporHtml(r, nama, portal = 'https://tanlogsid.pages.dev') {
   let h = `<div style="font-family:Arial,Helvetica,sans-serif;color:#222;max-width:760px;line-height:1.45">`
   h += `<div style="border-bottom:3px solid ${M};padding-bottom:8px;margin-bottom:12px"><div style="font-size:12px;color:#777;letter-spacing:.5px">TANLOGSID · RAPOR PENGIRIMAN BULANAN</div><div style="font-size:22px;font-weight:700;color:${M}">${esc(nama)}</div><div style="color:#555">Periode ${bulanLabel(r.ym)}</div></div>`
   if (!r.n) return h + `<p>Tidak ada kiriman pada ${bulanLabel(r.ym)}.</p></div>`
-  h += `<table style="border-collapse:separate;border-spacing:6px;width:100%;margin:0 -6px"><tr>${kpi('Total kiriman', r.n + ' resi', num1(r.berat) + ' kg')}${kpi('Tepat waktu (SLA)', r.slaPct, `${r.sla.ok} dari ${r.sla.ok + r.sla.late} paket selesai`, '#1b7f3b')}${kpi('Rata-rata lama kirim', hari(r.lead), 'tanggal kirim s/d diterima')}${r.hematTotal > 0 ? kpi('Anda hemat', rp(r.hematTotal), r.hematPct + ' di bawah tarif publish', '#1b7f3b') : kpi('Biaya kirim', rp(r.ongkir), 'tanpa asuransi')}</tr></table>`
+  h += `<table style="border-collapse:separate;border-spacing:6px;width:100%;margin:0 -6px"><tr>${kpi('Total kiriman', r.n + ' resi', num1(r.berat) + ' kg')}${kpi('Tepat waktu (SLA)', r.slaPct, `${r.sla.ok} dari ${r.sla.ok + r.sla.late} paket selesai`, '#1b7f3b')}${kpi('Rata-rata lama kirim', hari(r.lead), 'tanggal kirim s/d diterima')}${r.pasar.hemat > 0 ? kpi('Anda hemat', rp(r.pasar.hemat), r.pasar.pct + ' di bawah rata-rata tarif publish kurir sejenis', '#1b7f3b') : r.hematTotal > 0 ? kpi('Anda hemat', rp(r.hematTotal), r.hematPct + ' di bawah tarif publish', '#1b7f3b') : kpi('Biaya kirim', rp(r.ongkir), 'tanpa asuransi')}</tr></table>`
 
   h += h3('1. Performa SLA per vendor')
   h += `<p style="margin:2px 0 4px;color:#666;font-size:12px">SLA = janji waktu kirim vendor untuk layanan di resi tersebut. Paket retur dihitung terlambat.</p>`
@@ -110,7 +118,12 @@ export function raporHtml(r, nama, portal = 'https://tanlogsid.pages.dev') {
   h += h3('3. Tujuan terbanyak')
   h += table(['Kota tujuan', 'Resi', 'Biaya kirim'], r.tujuan.map((t) => [esc(t.kota), t.n, rp(t.b)]))
 
-  if (r.hematTotal > 0) {
+  if (r.pasar.hemat > 0 || r.banding.length) {
+    h += h3(r.pasar.hemat > 0 ? `4. Hemat ${rp(r.pasar.hemat)} dibanding kurir lain` : '4. Dibanding kurir lain')
+    if (r.pasar.hemat > 0) h += `<p style="margin:4px 0;font-size:13px">Untuk <b>${r.pasar.n} resi</b>, harga Anda <b>${rp(r.pasar.cp)}</b>, sedangkan rata-rata tarif publish Lion Parcel, ID Express, dan Sicepat untuk layanan sejenis ke kota dan berat yang sama adalah <b>${rp(r.pasar.pub)}</b>. Anda hemat <b style="color:#1b7f3b">${rp(r.pasar.hemat)} (${r.pasar.pct})</b>.</p>`
+    if (r.banding.length) h += `<p style="margin:8px 0 2px;color:#666;font-size:12px">Jika resi yang sama dikirim dengan tarif publish tiap kurir:</p>` + table(['Kelas', 'Kurir', 'Layanan', 'Resi', 'Tarif publish', 'Harga Anda', 'Hemat'], r.banding.map((x) => [KELAS_LABEL[x.kelas], esc(x.vendor), esc(x.svc), x.n, rp(x.pub), rp(x.cp), `<b style="color:#1b7f3b">${rp(x.pub - x.cp)} (${pct(x.pub - x.cp, x.pub)})</b>`]))
+    h += `<p style="margin:2px 0;color:#999;font-size:11px">Kelas sejenis: Reguler (Lion Regpack, ID Express Reguler, Sicepat Reguler), Cepat (Lion Bosspack, Sicepat Best), Kargo (Lion Bigpack, ID Express iDtruck, Sicepat Gokil). Tarif publish resmi asal Jakarta per kota tujuan; perkiraan, asuransi tidak dihitung.</p>`
+  } else if (r.hematTotal > 0) {
     h += h3(`4. Hemat ${rp(r.hematTotal)} dibanding tarif publish`)
     h += `<p style="margin:2px 0 4px;color:#666;font-size:12px">Perbandingan harga Anda dengan tarif publish resmi vendor untuk ${r.hematResi} resi pada layanan berikut. Tarif publish adalah perkiraan dari tarif resmi vendor; asuransi tidak dihitung.</p>`
     h += table(['Vendor', 'Layanan', 'Resi', 'Tarif publish', 'Harga Anda', 'Hemat'], [
@@ -122,11 +135,12 @@ export function raporHtml(r, nama, portal = 'https://tanlogsid.pages.dev') {
   return h
 }
 
-export const raporSubject = (r, nama) => `Rapor pengiriman ${bulanLabel(r.ym)} · ${nama}: ${r.n} resi, ${r.slaPct} tepat waktu${r.hematTotal > 0 ? `, hemat ${rp(r.hematTotal)}` : ''}`
+const hematOf = (r) => (r.pasar.hemat > 0 ? r.pasar.hemat : r.hematTotal > 0 ? r.hematTotal : 0)
+export const raporSubject = (r, nama) => `Rapor pengiriman ${bulanLabel(r.ym)} · ${nama}: ${r.n} resi, ${r.slaPct} tepat waktu${hematOf(r) ? `, hemat ${rp(hematOf(r))}` : ''}`
 export const raporText = (r, nama) => [
   raporSubject(r, nama),
   `Total kiriman: ${r.n} resi (${num1(r.berat)} kg)`,
   `Tepat waktu (SLA): ${r.slaPct} (${r.sla.ok} dari ${r.sla.ok + r.sla.late} paket selesai)`,
   `Kendala: ${r.kendala.dibuka} tercatat, ${r.kendala.selesai} selesai; retur ${r.retur}`,
-  ...(r.hematTotal > 0 ? [`Hemat dibanding tarif publish: ${rp(r.hematTotal)} (${r.hematPct})`] : []),
+  ...(r.pasar.hemat > 0 ? [`Hemat dibanding rata-rata tarif publish kurir sejenis: ${rp(r.pasar.hemat)} (${r.pasar.pct})`] : r.hematTotal > 0 ? [`Hemat dibanding tarif publish: ${rp(r.hematTotal)} (${r.hematPct})`] : []),
 ].join('\n')

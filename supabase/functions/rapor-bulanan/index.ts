@@ -9,9 +9,14 @@
 // Klien tidak pernah melihat biaya vendor, titipan, cashback, atau keuntungan. Akun demo (KTDEMO*) dilewati.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { raporData, raporHtml, raporSubject, raporText } from '../_shared/rapor.js'
+import { setTariffTables } from '../_shared/tarif-publik.js'
+import LION_T from '../_shared/rates-lion-cgk.json' with { type: 'json' }
+import SC_T from '../_shared/rates-sicepat-cgk.json' with { type: 'json' }
+setTariffTables(LION_T, SC_T)
 
 const env = (k: string) => (Deno.env.get(k) ?? '').trim()
 const sb = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } })
+const PORTAL = 'https://tanlogsid.pages.dev'
 const demo = (id: string) => /^KTDEMO/i.test(id ?? '')
 
 async function all<T>(q: () => any): Promise<T[]> {
@@ -54,6 +59,16 @@ Deno.serve(async (req) => {
       if (data.users.length < 1000) break
     }
 
+    // Tarif publish ID Express (file publik portal) untuk pembanding kurir lain; asal = pengaturan admin, bawaan Jakarta Barat.
+    let idx: any = null
+    try {
+      const { data: st } = await sb.from('app_settings').select('value').eq('key', 'idx_origin_city').maybeSingle()
+      const I = await (await fetch(`${PORTAL}/rates/idx/idx.json`)).json()
+      const asal = String(st?.value || 'JAKARTA BARAT').toUpperCase().trim()
+      const oi = Math.max(0, I.o.findIndex((x: string[]) => x[0] === asal))
+      idx = { I, T: await (await fetch(`${PORTAL}/rates/idx/o/${oi}.json`)).json() }
+    } catch (e) { console.error('Tarif ID Express tidak terbaca, pembanding tanpa ID Express', e) }
+
     const reports = []
     for (const c of cl ?? []) {
       if (demo(c.id) || (only && c.id !== only)) continue
@@ -62,7 +77,7 @@ Deno.serve(async (req) => {
       const to = new Set<string>()
       for (const e of String(c.pic_email ?? '').split(/[,;\s]+/)) if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) to.add(e.toLowerCase())
       for (const p of profs) if ((p.role === 'client' && p.client_id === c.id) || (p.role === 'group' && c.group_id && p.group_id === c.group_id)) { const e = mail.get(p.id); if (e) to.add(e.toLowerCase()) }
-      const r = raporData(S, issues.filter((i) => i.client_id === c.id), factors.filter((f) => f.client_id === c.id), ym)
+      const r = raporData(S, issues.filter((i) => i.client_id === c.id), factors.filter((f) => f.client_id === c.id), ym, idx)
       reports.push({ client_id: c.id, name: c.name, to: [...to], subject: raporSubject(r, c.name), html: raporHtml(r, c.name), text: raporText(r, c.name), resi: r.n })
     }
     return new Response(JSON.stringify({ bulan: ym, reports }), { headers: { 'Content-Type': 'application/json' } })
