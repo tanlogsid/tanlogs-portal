@@ -124,7 +124,7 @@ export { VM }
 
 // ---------- navigasi --------------------------------------------------------------------
 // Tab Peta Pelacakan dihapus (perintah Bos 2026-12-15): peta yang sama sudah ada di Cek Resi dan detail resi.
-const tabs = [['rs', 'Ringkasan'], ['rb', 'Rapor Bulanan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['tp', 'Top Kiriman'], ['kd', 'Kendala & Tiket'], ['ok', 'Cek Ongkir'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
+const tabs = [['rs', 'Ringkasan'], ['rb', 'Rapor Bulanan'], ['pg', 'Pengiriman'], ['cr', 'Cek Resi'], ['tp', 'Top Kiriman'], ['an', 'Analitik'], ['kd', 'Kendala & Tiket'], ['ok', 'Cek Ongkir'], ['up', 'Upload Booking'], ['tg', 'Tagihan'], ['iv', 'Invoice & Pembayaran']]
 let cur = 'rs'
 export const V = {}, I = {}
 const mn = () => {
@@ -368,6 +368,52 @@ V.tp = () => withD(tpD(), () => {
   S.D.forEach((d) => (sp[d.dst] = (sp[d.dst] || 0) + d.cost))
   return `<div class="c" style="margin-bottom:14px"><div class="tools"><label class="mu">Periode <select id="tpm"><option value="">Semua periode</option>${months().map((m) => `<option value="${m}"${m === TPM ? ' selected' : ''}>${MN[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}</option>`).join('')}</select></label><span class="mu">${S.D.length} resi</span><button class="btn s" id="tpx">⬇ Unduh laporan Top Kiriman (Excel)</button></div></div><div class="g k2"><div class="c"><h3>Top destinasi</h3>${bars(cnt('dst'))}</div><div class="c"><h3>Top layanan</h3>${bars(cnt('svc'))}</div><div class="c"><h3>Top vendor</h3>${bars(cnt('vendor'))}</div><div class="c"><h3>Top biaya per destinasi (Rp juta)</h3>${bars(Object.entries(sp).map((x) => [x[0], +(x[1] / 1e6).toFixed(2)]).sort((a, b) => b[1] - a[1]))}</div><div class="c"><h3>Top penerima</h3>${bars(cnt('rcv'), 5)}</div><div class="c"><h3>Top jenis kendala</h3>${bars(cnt('x', (d) => d.issue || 'zz').filter((x) => x[0] !== 'zz'), 4)}</div>${S.U.role === 'm' ? X.tp() : ''}</div>`
 })
+// ---------- Analitik pengiriman (perintah Bos 2026-12-15): tren volume & biaya, biaya dan kecepatan per kota ----------
+// Hanya data akun sendiri (harga klien, berat, tanggal, status). Tanpa biaya vendor/margin.
+let ANP = 6, ANS = 'n'
+const anData = () => {
+  const now = today().slice(0, 7), [y, m] = now.split('-').map(Number)
+  const yms = [...Array(ANP)].map((_, i) => { const d = new Date(y, m - 1 - (ANP - 1 - i), 1); return ymOf(d) })
+  const L = S.D.filter((d) => d.ymd.slice(0, 7) >= yms[0])
+  const mon = yms.map((ym) => { const l = L.filter((d) => d.ymd.slice(0, 7) === ym); const b = l.reduce((a, d) => a + d.cost, 0), w = l.reduce((a, d) => a + (d.w || 0), 0); return { ym, n: l.length, b, w, pr: l.length ? b / l.length : 0, pk: w ? b / w : 0 } })
+  const city = {}
+  for (const d of L) {
+    const k = String(d.dst || '–').trim().toUpperCase() || '–', c = (city[k] ||= { k, n: 0, b: 0, w: 0, ok: 0, late: 0, ls: 0, ln: 0 })
+    c.n++; c.b += d.cost; c.w += d.w || 0
+    const sc = slaCat(d); if (sc === 'ok') c.ok++; else if (sc === 'late') c.late++
+    if (d.st === 5 && d.dlv) { c.ls += Math.max(0, dayN(jkt(d.dlv)) - dayN(d.ymd)); c.ln++ }
+  }
+  const dow = [0, 0, 0, 0, 0, 0, 0]; L.forEach((d) => dow[d.date.getDay()]++)
+  return { yms, L, mon, city: Object.values(city), dow }
+}
+const anSortKey = { n: (c) => c.n, b: (c) => c.b, pr: (c) => c.b / c.n, pk: (c) => (c.w ? c.b / c.w : 0), ot: (c) => (c.ok + c.late ? c.ok / (c.ok + c.late) : -1), ld: (c) => (c.ln ? c.ls / c.ln : -1) }
+V.an = () => {
+  const A = anData(), mx = Math.max(...A.mon.map((x) => x.n), 1), mb = Math.max(...A.mon.map((x) => x.b), 1)
+  const tot = A.L.reduce((a, d) => a + d.cost, 0), wt = A.L.reduce((a, d) => a + (d.w || 0), 0)
+  const C = [...A.city].sort((a, b) => anSortKey[ANS](b) - anSortKey[ANS](a)).slice(0, 30)
+  const thS = (k, t) => `<th><a href="#" data-ans="${k}" style="color:inherit${ANS === k ? ';text-decoration:underline' : ''}">${t}${ANS === k ? ' ▼' : ''}</a></th>`
+  const HR = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'], md = Math.max(...A.dow, 1)
+  const mLab = (ym) => `${MN[Number(ym.slice(5)) - 1]} ${ym.slice(2, 4)}`
+  return `<div class="note">Analitik kiriman akun Anda untuk bahan keputusan bisnis: tren volume dan biaya, serta biaya dan kecepatan kirim per kota tujuan.</div>
+<div class="c" style="margin-bottom:14px"><div class="tools"><label class="mu">Periode <select id="anp">${[3, 6, 12].map((n) => `<option value="${n}"${n === ANP ? ' selected' : ''}>${n} bulan terakhir</option>`).join('')}</select></label><span class="mu">${A.L.length} resi</span><button class="btn s" id="anx">⬇ Unduh analitik (Excel)</button></div></div>
+<div class="g k4"><div class="c kpi"><small>Total resi</small><div>${A.L.length}</div></div><div class="c kpi"><small>Total biaya kirim</small><div>${rp(tot)}</div></div><div class="c kpi"><small>Rata-rata per resi</small><div>${rp(A.L.length ? tot / A.L.length : 0)}</div></div><div class="c kpi"><small>Rata-rata per kg</small><div>${rp(wt ? tot / wt : 0)}</div></div></div>
+<div class="g k2" style="margin-top:14px"><div class="c"><h3>Tren jumlah resi per bulan</h3><div class="trend" style="gap:10px">${A.mon.map((x) => `<div style="background:none;opacity:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-height:0;height:100%" title="${mLab(x.ym)}: ${x.n} resi"><b style="font-size:12px">${x.n}</b><div style="width:100%;flex:none;height:${Math.max((x.n / mx) * 100 - 18, 2)}%;background:var(--pr);border-radius:4px 4px 0 0;opacity:.85"></div></div>`).join('')}</div><div style="display:flex;gap:10px;color:var(--mu);font-size:11px;margin-top:4px">${A.mon.map((x) => `<span style="flex:1;text-align:center">${mLab(x.ym)}</span>`).join('')}</div></div>
+<div class="c"><h3>Tren biaya kirim per bulan</h3><div class="trend" style="gap:10px">${A.mon.map((x) => `<div style="background:none;opacity:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-height:0;height:100%" title="${mLab(x.ym)}: ${rp(x.b)}"><b style="font-size:11px">${x.b >= 1e6 ? (x.b / 1e6).toFixed(1).replace('.', ',') + ' jt' : Math.round(x.b / 1e3) + ' rb'}</b><div style="width:100%;flex:none;height:${Math.max((x.b / mb) * 100 - 18, 2)}%;background:var(--ok);border-radius:4px 4px 0 0;opacity:.85"></div></div>`).join('')}</div><div style="display:flex;gap:10px;color:var(--mu);font-size:11px;margin-top:4px">${A.mon.map((x) => `<span style="flex:1;text-align:center">${mLab(x.ym)}</span>`).join('')}</div></div></div>
+<div class="c" style="margin-top:14px"><h3>Per bulan</h3><div class="tw"><table><tr><th>Bulan</th><th>Resi</th><th>Berat</th><th>Biaya kirim</th><th>Rata-rata/resi</th><th>Rata-rata/kg</th></tr>${[...A.mon].reverse().map((x) => `<tr><td><b>${mLab(x.ym)}</b></td><td>${x.n}</td><td>${kgf(x.w)} kg</td><td>${rp(x.b)}</td><td>${x.n ? rp(x.pr) : '–'}</td><td>${x.w ? rp(x.pk) : '–'}</td></tr>`).join('')}</table></div></div>
+<div class="c" style="margin-top:14px"><h3>Biaya dan kecepatan per kota tujuan</h3><p class="mu" style="margin-top:0">Klik judul kolom untuk mengurutkan. Tepat waktu dihitung dari paket yang sudah selesai (retur dihitung terlambat). Menampilkan 30 kota teratas; unduhan Excel berisi semua.</p><div class="tw"><table><tr><th>Kota tujuan</th>${thS('n', 'Resi')}${thS('b', 'Biaya kirim')}${thS('pr', 'Rata-rata/resi')}${thS('pk', 'Rata-rata/kg')}${thS('ld', 'Rata-rata lama kirim')}${thS('ot', '% tepat waktu')}</tr>${C.map((c) => `<tr><td><b>${e(c.k)}</b></td><td>${c.n}</td><td>${rp(c.b)}</td><td>${rp(c.b / c.n)}</td><td>${c.w ? rp(c.b / c.w) : '–'}</td><td>${c.ln ? (c.ls / c.ln).toFixed(1).replace('.', ',') + ' hari' : '–'}</td><td>${c.ok + c.late ? Math.round((c.ok / (c.ok + c.late)) * 100) + '%' : '–'}</td></tr>`).join('') || '<tr><td colspan="7" class="mu">Belum ada kiriman pada periode ini.</td></tr>'}</table></div></div>
+<div class="c" style="margin-top:14px"><h3>Hari kirim tersibuk</h3>${HR.map((h, i) => `<div class="bar"><span>${h}</span><span><i style="width:${(A.dow[i] / md) * 100}%"></i></span><span>${A.dow[i]}</span></div>`).join('')}</div>`
+}
+I.an = () => {
+  $('#anp').onchange = (ev) => { ANP = Number(ev.target.value); again() }
+  $('#m').querySelectorAll('[data-ans]').forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); ANS = a.dataset.ans; again() }))
+  $('#anx').onclick = async () => {
+    const A = anData(), b = (v) => ({ value: v, fontWeight: 'bold' }), v = (x) => ({ value: x === '' ? null : x })
+    const s1 = [['Bulan', 'Resi', 'Berat (kg)', 'Biaya kirim', 'Rata-rata per resi', 'Rata-rata per kg'].map(b), ...A.mon.map((x) => [x.ym, x.n, Math.round(x.w * 10) / 10, x.b, Math.round(x.pr), Math.round(x.pk)].map(v))]
+    const s2 = [['Kota tujuan', 'Resi', 'Biaya kirim', 'Rata-rata per resi', 'Rata-rata per kg', 'Rata-rata lama kirim (hari)', 'Tepat waktu', 'Terlambat', '% tepat waktu'].map(b), ...[...A.city].sort((p, q) => q.n - p.n).map((c) => [c.k, c.n, c.b, Math.round(c.b / c.n), c.w ? Math.round(c.b / c.w) : '', c.ln ? Math.round((c.ls / c.ln) * 10) / 10 : '', c.ok, c.late, c.ok + c.late ? Math.round((c.ok / (c.ok + c.late)) * 100) : ''].map(v))]
+    const nm = `analitik-kiriman-${S.U.cl || 'semua'}-${ANP}bulan.xlsx`
+    try { await writeExcelFile([{ sheet: 'Per bulan', data: s1 }, { sheet: 'Per kota', data: s2 }]).toFile(nm); logEv('export.analitik', nm, { resi: A.L.length }); tst('Excel disimpan: ' + nm) } catch (err) { tst('Unduhan gagal (' + (err?.message || err) + ')') }
+  }
+}
 const tpRows = (label, list, val = 'Jumlah resi') => [['No', label, val], ...list.map(([k, v], i) => [i + 1, k === 'undefined' || k === '' ? '–' : k, v])]
 I.tp = () => {
   $('#tpm').onchange = () => { TPM = $('#tpm').value; again() }
