@@ -175,7 +175,7 @@ async function toShipments(list, account) {
     new MutationObserver(add).observe($('#cx'), { childList: true })
   }
   // Cek Ongkir admin: tarif langsung dari API Lion (khusus master).
-  V.ok = () => vOk() + (on() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><select id="ln-fac"><option value="b2b">Akun B2B</option><option value="b2c">Akun B2C</option></select><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
+  V.ok = () => vOk() + (on() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun B2C dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><span class="mu">Akun B2C</span><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
   I.ok = () => {
     iOk()
     if (!on() || !$('#ln-fee')) return
@@ -188,7 +188,7 @@ async function toShipments(list, account) {
       if (!$('#ln-dst').value || !(kg > 0)) return ($('#ln-fr').innerHTML = '<p class="err">Isi kota, kecamatan tujuan, dan berat</p>')
       $('#ln-fr').innerHTML = '<p class="mu">Menghubungi Lion Parcel…</p>'
       try {
-        const r = await fn({ action: 'tariff', account: $('#ln-fac').value, destination: $('#ln-dst').value, weight: kg, length: n('af-p'), width: n('af-l'), height: n('af-t'), price: n('af-nv') })
+        const r = await fn({ action: 'tariff', account: 'b2c', destination: $('#ln-dst').value, weight: kg, length: n('af-p'), width: n('af-l'), height: n('af-t'), price: n('af-nv') })
         $('#ln-fr').innerHTML = `<p class="mu">${e(r.origin || '')} → ${e(r.destination || '')}${r.forward_area ? ' · area forward' : ''}</p><div class="tw"><table><tr><th>Produk</th><th>Berat kena biaya</th><th>Publish rate</th><th>Forward</th><th>Asuransi</th><th>Total</th><th>Estimasi SLA</th><th>Status</th></tr>${r.result.map((x) => `<tr><td><b>${e(x.product)}</b></td><td>${x.chargeable_weight ?? '–'}</td><td>${rp(x.publish_rate || 0)}</td><td>${rp(x.forward_rate || 0)}</td><td>${rp(x.insurance_rate || 0)}</td><td><b>${rp(x.total_tariff || 0)}</b></td><td>${e(x.estimasi_sla || '')}</td><td>${x.is_embargo ? '<span class="b er">Embargo</span>' : e(x.status || '')}</td></tr>`).join('')}</table></div>`
       } catch (err) { $('#ln-fr').innerHTML = `<p class="err">${e(err.message)}</p>` }
     }
