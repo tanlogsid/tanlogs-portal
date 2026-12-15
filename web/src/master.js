@@ -562,11 +562,22 @@ async function lionPks(P, raw) {
     return { rk, fw }
   }
 }
+// Tarif Lion langsung dari API (akun B2C) untuk Cek Ongkir admin, khusus master saat lion_api_on aktif. Aturan Master Klien tidak berubah:
+// publish_rate API dipakai sebagai rate (pengganti tarif file PKS) dan forward_rate sebagai forward.
+async function lionApiRates(P, a) {
+  const oa = P.lion?.oa, da = P.lion?.da
+  if (!oa || !da || S.me?.role !== 'master' || String(M.settings.lion_api_on) !== 'true') return null
+  const n = (v) => Number(v) || undefined
+  const { data, error } = await S.sb.functions.invoke('lion-order', { body: { action: 'tariff', account: 'b2c', origin: `${oa.kec}, ${oa.kota}`, destination: `${da.kec}, ${da.kota}`, weight: Number(a.kg) || 0, length: n(a.p), width: n(a.l), height: n(a.t), price: n(a.nv) } })
+  if (error || !data?.ok) return null
+  const m = new Map((data.result || []).filter((x) => !x.is_embargo && Number(x.publish_rate) > 0).map((x) => [String(x.product).toUpperCase(), x]))
+  return (r) => { const x = m.get(String(r.svc).toUpperCase()); return x ? { rk: Math.round(Number(x.publish_rate)), fw: Math.round(Number(x.forward_rate) || 0), how: `tarif API Lion B2C${x.chargeable_weight && Number(x.chargeable_weight) !== Number(r.kg) ? ` (berat Lion ${x.chargeable_weight} kg)` : ''}` } : null }
+}
 const quoteRow = (cl, r, pk) => {
-  const pr = pk ? { r: null, how: 'harga PKS Lion (rate lock)' } : pksRatio(r.vendor, r.svc), rk = pk ? pk.rk : Math.round(r.base * pr.r), fwd = pk ? pk.fw : r.fwd || 0, vc = rk + fwd
+  const pr = pk ? { r: null, how: pk.how || 'harga PKS Lion (rate lock)' } : pksRatio(r.vendor, r.svc), rk = pk ? pk.rk : Math.round(r.base * pr.r), fwd = pk ? pk.fw : r.fwd || 0, vc = rk + fwd
   const q = priceFor(cl, { vendor: r.vendor, svc: r.svc, dst: r.area, w: r.kg, vc, rk, fw: fwd, pubT: r.pub, ...(r.vendor === 'ID Express' ? { std: r.pub, oth: 0 } : {}) })
   const ours = q.ours ?? q.price, ko = Math.round((q.profit_cut_rate || 0) * Math.max((ours || 0) - vc, 0))
-  return { vc, price: q.price, ours, titipan: q.titipan || 0, ko, how: q.how, vhow: pr.how + (pk ? (fwd ? `; forward PKS ${rp(fwd)}` : '') : r.fwd ? '; forward dibayar penuh ke vendor' : '') }
+  return { vc, price: q.price, ours, titipan: q.titipan || 0, ko, how: q.how, vhow: pr.how + (pk ? (fwd ? `; forward ${pk.how ? 'Lion' : 'PKS'} ${rp(fwd)}` : '') : r.fwd ? '; forward dibayar penuh ke vendor' : '') }
 }
 X.estBook = (cl, vendor, svc, city, kg) => { const q = vendor && quote(cl, vendor, svc, city, kg); return q?.price ? { price: q.price, how: q.how + ' (sistem)' } : null }
 // Faktor Cek Ongkir: harga klien ÷ tarif publish, median dari contoh tujuan, per klien per vendor+layanan.
@@ -713,10 +724,15 @@ export async function backfillSla(opt = {}) {
   if (n) logEv('import.sla_backfill', 'otomatis', { resi: n })
   return { n }
 }
-V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div>`
+V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div><div id="vinbox"></div>`
 let VRX = null
 I.vd = () => {
-  const sh = () => { const v = $('#vs').value; $('#vr').innerHTML = `<table><tr><th>Kolom vendor (${v})</th><th>→ Kolom standar TANLOGS</th></tr>${VM[v].map((c, i) => `<tr><td>${c}</td><td>${STD[i]}</td></tr>`).join('')}</table>` }
+  // Riwayat laporan dari email (report_inbox), 10 terakhir.
+  S.sb.from('report_inbox').select('received_at, file_name, status, note').order('received_at', { ascending: false }).limit(10).then(({ data, error }) => {
+    if (error || !data?.length || !$('#vinbox')) return
+    $('#vinbox').innerHTML = `<div class="c" style="margin-top:14px"><h3>📧 Laporan dari email (impor otomatis)</h3><div class="tw"><table><tr><th>Diterima</th><th>File</th><th>Status</th><th>Keterangan</th></tr>${data.map((r) => `<tr><td>${fd(r.received_at)} ${e(new Date(r.received_at).toTimeString().slice(0, 5))}</td><td>${e(r.file_name)}</td><td><span class="b ${r.status === 'diimpor' ? 'ok' : r.status === 'baru' ? 'wa' : 'er'}">${e(r.status)}</span></td><td style="white-space:normal">${e(r.note || '')}</td></tr>`).join('')}</table></div></div>`
+  })
+  const sh = () => { const v = $('#vs').value; $('#vr').innerHTML = `<table><tr><th>Kolom vendor (${v})</th><th>→ Kolom standar TANLOGSID</th></tr>${VM[v].map((c, i) => `<tr><td>${c}</td><td>${STD[i]}</td></tr>`).join('')}</table>` }
   $('#vs').onchange = sh
   sh()
   const drop = $('#vdrop')
@@ -791,7 +807,49 @@ I.vd = () => {
       }
     }
     draw('')
+    if (INBOX?.auto) inboxAuto()
   }
+  X.vdHandle = handle
+}
+// Impor otomatis laporan dari email (perintah Bos 2026-12-14): n8n menitipkan lampiran "Daily operasional report" Lion ke
+// report_inbox (Edge Function report-inbox). Saat admin master dibuka, file baru dibaca dengan alur Laporan Vendor yang sama,
+// lalu disimpan otomatis bila semua resi baru yang kliennya dikenali sudah punya harga. Resi tanpa klien tidak disimpan
+// (laporan Lion berisi data sebulan berjalan, jadi muncul lagi besok); bila ada resi berklien tanpa harga, admin melengkapi lalu simpan.
+let INBOX = null
+export async function inboxImport() {
+  if (S.me?.role !== 'master' || INBOX) return
+  const { data, error } = await S.sb.from('report_inbox').select('id, file_name, file_path').eq('status', 'baru').order('received_at').limit(10)
+  if (error || !data?.length) return
+  const files = [], bad = []
+  for (const r of data) {
+    const dl = await S.sb.storage.from('vendor-reports').download(r.file_path)
+    if (dl.error) bad.push(r.id); else files.push(new File([dl.data], r.file_name.replace(/\.xlsx$/i, '') + '.xlsx'))
+  }
+  if (bad.length) await S.sb.from('report_inbox').update({ status: 'gagal', note: 'File tidak bisa diunduh dari penyimpanan', processed_at: new Date().toISOString() }).in('id', bad)
+  if (!files.length) return
+  INBOX = { ids: data.filter((r) => !bad.includes(r.id)).map((r) => r.id), auto: true, n: files.length }
+  go('vd')
+  tst(`${files.length} laporan dari email sedang diimpor otomatis`)
+  await new Promise((r) => setTimeout(r, 50))
+  if (X.vdHandle) await X.vdHandle(files)
+}
+function inboxAuto() {
+  INBOX.auto = false
+  const add = VRX?.add || [], noPrice = add.filter((a) => a.client_id && !(a.price > 0)), noCl = add.filter((a) => !a.client_id)
+  const box = document.createElement('div'); box.className = 'note'; box.style.marginTop = '10px'
+  if (noPrice.length) {
+    box.innerHTML = `📧 Laporan dari email: <b>${noPrice.length} resi baru belum punya harga klien</b>. Lengkapi harga di tabel di bawah lalu klik Simpan ke database.${noCl.length ? ` ${noCl.length} resi belum dikenali kliennya (kuning): pilih kliennya bila ingin ikut disimpan.` : ''}`
+    $('#vimp')?.prepend(box); return
+  }
+  INBOX.skipped = noCl.map((a) => a.awb)
+  saveVendor()
+}
+async function inboxDone(add, upd) {
+  if (!INBOX) return
+  const skip = (VRX?.add || []).filter((a) => !a.client_id).map((a) => a.awb)
+  await S.sb.from('report_inbox').update({ status: 'diimpor', processed_at: new Date().toISOString(), note: `${add} resi baru, ${upd} diperbarui${skip.length ? `, ${skip.length} belum dikenali kliennya (tidak disimpan): ${skip.slice(0, 40).join(', ')}` : ''}` }).in('id', INBOX.ids)
+  logEv('import.email_report', INBOX.n + ' file', { resi_baru: add, resi_diperbarui: upd, tanpa_klien: skip.length })
+  INBOX = null
 }
 // Kolom asuransi / packing kayu di laporan vendor (bila ada) ikut tersimpan ke kiriman.
 const INSCOL = (k) => /asuransi|insurance/.test(k) && !/value|nilai|harga barang/.test(k)
@@ -1012,16 +1070,18 @@ async function saveVendor() {
     btn.disabled = false; btn.textContent = 'Simpan ke database'
     return
   }
+  const viaEmail = !!INBOX, skipN = (VRX?.add || []).filter((a) => !a.client_id).length
+  await inboxDone(add.length, upd.length)
   await M.reload()
   go('vd')
-  tst(`Tersimpan: ${add.length} resi baru, ${upd.length} resi diperbarui.`)
+  tst(`${viaEmail ? 'Laporan email diimpor otomatis. ' : ''}Tersimpan: ${add.length} resi baru, ${upd.length} resi diperbarui.${viaEmail && skipN ? ` ${skipN} resi belum dikenali kliennya, lihat riwayat di Laporan Vendor.` : ''}`)
 }
 
 // ---------- Master Klien ------------------------------------------------------------------
 const profit = () => {
   const ALL = S.ALL, Sm = (f, l = ALL) => l.reduce((s, d) => s + f(d), 0)
   const blk = (t, l) => { const b = Sm((d) => d.cost, l), tt = Sm((d) => d.tt, l), vc = Sm((d) => d.vc, l), ko = Sm((d) => d.ko, l), f = Sm((d) => d.pf, l), px = Sm((d) => d.px, l), pn = Sm((d) => d.pn, l), o = b - tt, base = MB === 'HARGA KLIEN' ? o : vc; return `<tr><td><b>${e(t)}</b></td><td>${l.length}</td><td>${rp(b)}</td><td>${rp(tt)}</td><td>${rp(o)}</td><td>${rp(vc)}</td><td>${rp(o - vc)}</td><td>${ko ? '−' + rp(ko) : '–'}</td><td><b>${rp(f)}</b></td><td>${base ? ((f / base) * 100).toFixed(1) : 0}%</td><td>${rp(px)}</td><td><b>${rp(pn)}</b></td><td><b>${base ? ((pn / base) * 100).toFixed(1) : 0}%</b></td></tr>` }
-  return `<div class="c" style="margin-bottom:14px"><h3>Keuntungan sebenarnya TANLOGS</h3><p style="margin-top:0;color:var(--mu)">Total ditagih − titipan cashback (diteruskan ke klien) = pendapatan ongkir. Pendapatan ongkir − biaya vendor = keuntungan kotor. Keuntungan kotor − cashback yang diambil dari keuntungan = keuntungan sebenarnya. Dikurangi pajak vendor 1,1% = keuntungan bersih. Persentase dihitung terhadap pendapatan ongkir (sesuai pilihan margin).</p><div class="tw"><table><tr><th>Kelompok</th><th>Kiriman</th><th>Total ditagih</th><th>Titipan cashback</th><th>Pendapatan ongkir</th><th>Biaya vendor</th><th>Keuntungan kotor</th><th>Cashback (pengurang keuntungan)</th><th>Keuntungan sebenarnya</th><th>Margin %</th><th>Pajak vendor 1,1%</th><th>Keuntungan bersih setelah pajak</th><th>Margin bersih %</th></tr>${blk('SEMUA', ALL)}${VN.map((v) => (ALL.some((d) => d.vendor === v) ? blk(v, ALL.filter((d) => d.vendor === v)) : '')).join('')}</table></div></div>`
+  return `<div class="c" style="margin-bottom:14px"><h3>Keuntungan sebenarnya TANLOGSID</h3><p style="margin-top:0;color:var(--mu)">Total ditagih − titipan cashback (diteruskan ke klien) = pendapatan ongkir. Pendapatan ongkir − biaya vendor = keuntungan kotor. Keuntungan kotor − cashback yang diambil dari keuntungan = keuntungan sebenarnya. Dikurangi pajak vendor 1,1% = keuntungan bersih. Persentase dihitung terhadap pendapatan ongkir (sesuai pilihan margin).</p><div class="tw"><table><tr><th>Kelompok</th><th>Kiriman</th><th>Total ditagih</th><th>Titipan cashback</th><th>Pendapatan ongkir</th><th>Biaya vendor</th><th>Keuntungan kotor</th><th>Cashback (pengurang keuntungan)</th><th>Keuntungan sebenarnya</th><th>Margin %</th><th>Pajak vendor 1,1%</th><th>Keuntungan bersih setelah pajak</th><th>Margin bersih %</th></tr>${blk('SEMUA', ALL)}${VN.map((v) => (ALL.some((d) => d.vendor === v) ? blk(v, ALL.filter((d) => d.vendor === v)) : '')).join('')}</table></div></div>`
 }
 const VR = [['Semua vendor', 'Dasar tarif per klien', 'Diatur di Master Klien kolom W (dasar tarif) dan X sampai Z (markup per vendor: X Lion Parcel, Y ID Express, Z Sicepat): (a) harga PKS / setelah diskon + markup, atau (b) harga publish rate (website). ID Express HKM Grup dan Lintas: Reguler 15%, iDtruck 10%.'], ['Semua vendor', 'Cashback per klien', 'Master Klien kolom U dan V. TITIPAN = diteruskan ke klien, bukan keuntungan. POTONG angka (mis. 5% Jannah, 40% Famed/Damn Inc/Mido) = dikeluarkan dari keuntungan. POTONG "x% dari Harga Jual" = total ditagih harga saya / (1 - x%), selisih = titipan. TIDAK ADA = tanpa cashback. Untuk SEMUA klien, asuransi (dan packing kayu) tidak pernah dihitung dalam cashback/titipan: cashback hanya dari rate.'], ['Semua vendor', 'Service charge 1,1%', 'Toggle per klien (Master Klien kolom Q).'], ['Semua vendor', 'Keuntungan sebenarnya', 'Harga saya - biaya vendor - cashback dari keuntungan. Titipan tidak dihitung karena hanya diteruskan.'], ['Semua vendor', 'Format tanggal dan kode klien', 'Tanggal dd/mm/yyyy tanpa jam dan tanpa +0000. Kode klien KT100101 sampai KT100114 mengikuti Master Klien.'], ['Lion Parcel', 'Biaya vendor (PKS)', 'Rate kirim + forward (kolom rate + FWD laporan Desember; Publish Rate + Forward Rate laporan November).'], ['Lion Parcel', 'Harga website (publish rate)', 'Tarif All Indonesia 1 Oktober 2026 menurut produk, kota asal-tujuan dan berat kena biaya, ditambah forward yang sama.'], ['Lion Parcel', 'Tanggal kirim', 'Tanggal Booking.'], ['Lion Parcel', 'Status', 'BKD dan KONDISPATCH = Di gudang asal. STI, transit, cargo, trucking = Dalam perjalanan. STI-DEST = Di hub tujuan. DEL, DEX, HND = Kurir mengantar. POD = Delivered.'], ['Lion Parcel', 'Aturan khusus HKM Grup (HKM, EPJ, KSP)', 'Harga saya = [rate kirim PKS x 1,1 dibulatkan ke atas Rp100] + [forward PKS x 1,1 dibulatkan ke atas Rp100]. Titipan cashback 20% = [20% x komponen rate kirim, dibulatkan Rp100] + [20% x komponen forward, dibulatkan Rp100]. Total ditagih = harga saya + titipan. Berlaku hanya untuk Lion Parcel; vendor lain mengikuti aturan klien di Master Klien.'], ['ID Express', 'Biaya vendor (PKS)', 'Biaya Pengiriman Standar setelah diskon, ditambah biaya penanganan dan biaya lainnya. Asuransi dicatat terpisah.'], ['ID Express', 'Diskon PKS', 'iDtruck 15%, Reguler 30%.'], ['ID Express', 'Aturan khusus Jannah Firdaus', 'Harga = publish rate / website (Biaya Pengiriman Standar) + asuransi persis seperti di file ID Express (kolom Asuransi, baris terpisah di invoice). Cashback 5% dihitung dari keuntungan rate saja, asuransi tidak ikut dihitung.'], ['Semua vendor', 'Asuransi', 'Biaya asuransi vendor: Lion Parcel 0,27%, ID Express 0,2%, Sicepat 0,25% dari nilai barang (diambil dari file vendor). Dijual ke klien 0,3% dari nilai barang untuk semua vendor, kecuali Jannah Firdaus = asuransi asli vendor. Selisihnya keuntungan. Ditagih sebagai baris Asuransi terpisah di invoice dan tidak pernah dihitung dalam cashback/titipan.'], ['Semua vendor', 'e-Meterai', 'Invoice ≥ Rp5.000.000: klien membayar Rp10.000 (baris BIAYA E-METERAI), biaya sebenarnya Rp12.000.'], ['ID Express', 'Tanggal kirim', 'Tanggal Order Dibuat = tanggal resi dibuat = tanggal pickup.'], ['ID Express', 'Bukti POD', 'Link glink di kolom Bukti Pengiriman tampil sebagai "Lihat POD". Resi yang punya bukti berstatus Delivered. Tidak ada forward.'], ['Sicepat', 'Tarif publish (website)', 'Ratecard Sicepat "Special Rate Reg, BEST & Gokil publish rate": Reguler dan Best = harga per kg per rute kota asal ke kota tujuan (minimal 1 kg). Gokil (kargo) = harga kg pertama + kg berikutnya per kecamatan tujuan, minimal 10 kg.'], ['Sicepat', 'Diskon PKS', 'Reguler 35%, Best 20%, Gokil (kargo) 15% dari publish rate. Harga PKS = publish rate x (1 - diskon).'], ['Sicepat', 'Markup klien', 'Master Klien kolom Z: Reguler 15%, Kargo (Gokil) 10%, Best 10% (HKM Grup dan Lintas). Klien dasar publish memakai harga publish rate.'], ['Sicepat', 'Status data', 'Tarif sudah ada, tetapi belum ada laporan pengiriman Sicepat. Resi Sicepat masuk setelah contoh laporan diterima.']]
 const vrules = () => `<div class="c" style="margin-bottom:14px"><h3>Aturan umum setiap vendor</h3><div class="tw"><table><tr><th>Vendor</th><th>Aturan</th><th>Isi</th></tr>${VR.map((a) => `<tr><td><b>${a[0]}</b></td><td>${a[1]}</td><td style="white-space:normal;min-width:420px">${a[2]}</td></tr>`).join('')}</table></div></div>`
@@ -1078,7 +1138,7 @@ const ruleCard = () => `<details class="c" style="margin-top:14px" id="rl-box"><
   <h4 style="margin:14px 0 6px">Hitung ulang harga resi dengan aturan saat ini</h4>
   <p style="color:var(--mu);margin-top:0">Untuk resi yang sudah diunggah sebelum aturan diubah. Resi yang sudah masuk invoice terbit TIDAK diubah (ditampilkan di pratinjau). Semua perubahan tercatat di Audit Log.</p>
   <div class="tools"><select id="rp-cl"><option value="">– pilih –</option>${M.groups.map((g) => `<option value="g:${e(g.id)}">Grup ${e(g.id)} · ${e(g.name)}</option>`).join('')}${S.CL.map((c) => `<option value="${e(c.id)}">${e(c.id)} · ${e(c.nama)}</option>`).join('')}</select><select id="rp-v"><option>Lion Parcel</option><option>ID Express</option><option>Sicepat</option></select><label class="mu">Resi sejak <input type="date" id="rp-d" value="${today().slice(0, 8)}01"></label><button class="btn s" id="rp-go">Pratinjau</button></div><div id="rp-r"></div></details>`
-V.mk = () => `<div class="note">Area internal TANLOGS: seluruh klien dan laporan dapat dibaca di sini. Kunci klien = KODE KLIEN; laporan vendor dipetakan lewat alias shipper. Saklar Service charge 1,1% tersimpan di database dan berlaku untuk tagihan dan invoice yang diterbitkan setelahnya; invoice yang sudah terbit tidak berubah. Grup klien = PIC dan No HP sama.</div>${profit()}${vrules()}<div class="c" style="margin-bottom:14px"><h3>Aturan harga dan keuntungan (toggle)</h3><p style="margin-top:0;color:var(--mu)">Keuntungan sebenarnya = harga saya − biaya vendor − cashback dari keuntungan. Titipan cashback ditagihkan ke klien tetapi diteruskan, jadi tidak dihitung sebagai keuntungan. Centang Ambil markup / Ambil cashback per klien untuk simulasi di layar ini; harga di database dan di portal klien tidak berubah.</p><label>Dasar % margin: <select data-mb><option${MB === 'HARGA KLIEN' ? ' selected' : ''}>HARGA KLIEN</option><option${MB === 'BIAYA VENDOR' ? ' selected' : ''}>BIAYA VENDOR</option></select></label></div>
+V.mk = () => `<div class="note">Area internal TANLOGSID: seluruh klien dan laporan dapat dibaca di sini. Kunci klien = KODE KLIEN; laporan vendor dipetakan lewat alias shipper. Saklar Service charge 1,1% tersimpan di database dan berlaku untuk tagihan dan invoice yang diterbitkan setelahnya; invoice yang sudah terbit tidak berubah. Grup klien = PIC dan No HP sama.</div>${profit()}${vrules()}<div class="c" style="margin-bottom:14px"><h3>Aturan harga dan keuntungan (toggle)</h3><p style="margin-top:0;color:var(--mu)">Keuntungan sebenarnya = harga saya − biaya vendor − cashback dari keuntungan. Titipan cashback ditagihkan ke klien tetapi diteruskan, jadi tidak dihitung sebagai keuntungan. Centang Ambil markup / Ambil cashback per klien untuk simulasi di layar ini; harga di database dan di portal klien tidak berubah.</p><label>Dasar % margin: <select data-mb><option${MB === 'HARGA KLIEN' ? ' selected' : ''}>HARGA KLIEN</option><option${MB === 'BIAYA VENDOR' ? ' selected' : ''}>BIAYA VENDOR</option></select></label></div>
 <div class="c"><h3>Master Klien (${S.CL.length})</h3><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>Akun login (email)</th><th>Grup (login grup)</th><th>Status</th><th>Cut off</th><th>TOP</th><th>NPWP</th><th>Aturan harga</th><th>Kiriman</th><th>Biaya vendor</th><th>Total ditagih</th><th>Titipan</th><th>Cashback (pengurang)</th><th>Keuntungan sebenarnya</th><th>Service charge 1,1%</th><th>Ambil markup</th><th>Ambil cashback</th></tr>${S.CL.map((c) => {
   const x = S.ALL.filter((d) => d.cl === c.id), p = M.pricing[c.id] || {}, g = TG[c.id] || { M: 1, K: 1 }, acc = accOf(c.id)
   const a = x.reduce((s, d) => s + d.vc, 0), b = x.reduce((s, d) => s + d.cost, 0), t = x.reduce((s, d) => s + d.tt, 0), f = x.reduce((s, d) => s + d.pf, 0), kk = x.reduce((s, d) => s + d.ko, 0), o = b - t, base = MB === 'HARGA KLIEN' ? o : a
@@ -1236,7 +1296,7 @@ const genPw = () => { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxy
 const showCreds = (email, password, title, admin) => {
   $('#dr').innerHTML = `<button class="x">×</button><h3>${e(title)}</h3><p>Berikan data login ini lewat jalur pribadi. Password tidak disimpan di layar ini; setelah laci ditutup, password tidak bisa dilihat lagi (hanya bisa diganti).</p><div class="c" style="font-family:monospace">Alamat: ${e(location.origin)}/${admin ? 'admin.html' : ''}<br>Email: ${e(email)}<br>Password: ${e(password)}</div><p><button class="btn s" id="cr-copy">📋 Salin</button></p><div class="note">Sarankan pemilik akun menekan "Ganti password" setelah masuk pertama kali.</div>`
   $('#dr').classList.add('o')
-  $('#cr-copy').onclick = () => navigator.clipboard.writeText(`Portal TANLOGS\nAlamat: ${location.origin}/${admin ? 'admin.html' : ''}\nEmail: ${email}\nPassword: ${password}`).then(() => tst('Disalin'), () => tst('Gagal menyalin'))
+  $('#cr-copy').onclick = () => navigator.clipboard.writeText(`Portal TANLOGSID\nAlamat: ${location.origin}/${admin ? 'admin.html' : ''}\nEmail: ${email}\nPassword: ${password}`).then(() => tst('Disalin'), () => tst('Gagal menyalin'))
 }
 const emDrawer = (p) => {
   $('#dr').innerHTML = `<button class="x">×</button><h3>Ganti email login</h3><p>Email sekarang: <b>${e(p.email || '–')}</b></p><input id="em-new" type="email" placeholder="Email baru" autocomplete="off" style="width:100%"><p style="color:var(--mu)">Email baru langsung bisa dipakai login (tanpa email konfirmasi). Password baru dibuat otomatis dan password lama tidak berlaku lagi. Tercatat di Audit Log.</p><p><button class="btn" id="em-save">Simpan</button></p><p class="err" id="em-err"></p>`
@@ -1292,7 +1352,9 @@ I.kl = () => {
     if (!a.dk || !(Number(a.kg) > 0)) return ($('#kr').innerHTML = '<p class="mu">Isi kota tujuan, kecamatan, dan berat.</p>')
     $('#kr').innerHTML = '<p class="mu">Menghitung…</p>'
     const { w, P, out } = await areaRowsFor(cl, a), IV = { 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }
-    const LP = await lionPks(P, w.raw).catch(() => null)
+    const LP0 = await lionPks(P, w.raw).catch(() => null), LA = await lionApiRates(P, a).catch(() => null)
+    // Tarif Lion: API akun B2C (keputusan Bos 2026-12-14; sama dengan file PKS, tapi selalu terbaru), cadangan file PKS.
+    const LP = LA || LP0 ? (r) => (LA && LA(r)) || (LP0 ? LP0(r) : null) : null
     const rows = P.rows.map((r) => { const q = quoteRow(cl, r, r.vendor === 'Lion Parcel' && LP ? LP(r) : null), insS = out.find((o) => o.vendor === r.vendor && o.svc === r.svc)?.ins || 0, insC = nv > 0 ? Math.round(nv * IV[r.vendor]) : 0, cv = out.find((o) => o.vendor === r.vendor && o.svc === r.svc)?.price; return { ...r, ...q, insS, insC, cv, tot: Math.round(((q.price || 0) + insS) * (sc ? 1.011 : 1)), mg: (q.ours || 0) - q.vc - q.ko + insS - insC } })
     if (!rows.some((r) => r.vendor === 'ID Express')) for (const sv of ['Reguler', 'iDtruck']) { const q = quote(cl, 'ID Express', sv, a.dk, sv === 'iDtruck' ? w.idx4 : w.idx); if (q) rows.push({ vendor: 'ID Express', svc: sv, label: sv, kg: q.kg, pub: q.pub, fwd: 0, sla: '', slaParts: '', notes: [], ...q, insS: nv > 0 ? Math.round(nv * (/jannah/i.test(cn(cl)) ? 0.002 : 0.003)) : 0, insC: nv > 0 ? Math.round(nv * 0.002) : 0, cv: null }) }
     rows.forEach((r) => { if (r.vendor === 'ID Express') { r.tot = Math.round(((r.price || 0) + r.insS) * (sc ? 1.011 : 1)); r.mg = (r.ours || 0) - r.vc - r.ko + r.insS - r.insC } })
@@ -1303,6 +1365,33 @@ I.kl = () => {
   $('#kc').onchange = () => lastA && run(lastA); $('#ksc').onchange = () => lastA && run(lastA)
   go_()
   $('#kqf').onclick = async () => { $('#kqf').disabled = true; $('#kqm').textContent = 'Menghitung…'; await new Promise((r) => setTimeout(r, 30)); const r = await rebuildQuoteFactors(); $('#kqf').disabled = false; $('#kqm').textContent = r.error ? (/client_quote_factor/.test(r.error.message) ? 'Jalankan SQL 0021 dulu.' : r.error.message) : `${r.n} faktor tersimpan.`; if (!r.error && lastA) run(lastA) }
+}
+
+// Tab Tagihan (admin): tagihan vendor ke TANLOGSID berdampingan dengan tagihan ke klien, per vendor (perintah Bos 2026-12-14).
+// Tagihan vendor = biaya kirim (vendor_cost) + asuransi vendor (insurance_cost, bila kosong asuransi resi) + pajak 1,1% dari biaya
+// kirim, sama dengan hitungan Hutang Vendor di Keuangan. Khusus admin; portal klien tidak memuat bagian ini.
+{
+  const iTg = I.tg
+  I.tg = () => {
+    iTg()
+    const add = () => {
+      const m = $('#pr')?.value; if (!m || !$('#tgr') || $('#tgv')) return
+      const l = S.D.filter((d) => d.ymd?.slice(0, 7) === m)
+      const vs = ['Lion Parcel', 'ID Express', 'Sicepat'].concat([...new Set(l.map((d) => d.vendor))].filter((v) => !['Lion Parcel', 'ID Express', 'Sicepat'].includes(v)))
+      const R = vs.map((v) => {
+        const x = l.filter((d) => d.vendor === v), vc = x.reduce((a, d) => a + (d.vc || 0), 0), vi = x.reduce((a, d) => a + (d.insc != null ? d.insc : d.insf || 0), 0), tax = Math.round(vc * 0.011)
+        const kl = x.reduce((a, d) => a + d.cp + (d.insf || 0) + (d.pkf || 0), 0), nv = x.filter((d) => !d.vc).length
+        return { v, n: x.length, kl, vc, vi, tax, vt: vc + vi + tax, nv }
+      }).filter((r) => r.n)
+      const T = R.reduce((a, r) => ({ n: a.n + r.n, kl: a.kl + r.kl, vc: a.vc + r.vc, vi: a.vi + r.vi, tax: a.tax + r.tax, vt: a.vt + r.vt, nv: a.nv + r.nv }), { n: 0, kl: 0, vc: 0, vi: 0, tax: 0, vt: 0, nv: 0 })
+      const row = (r, b) => `<tr${b ? ' style="font-weight:700;background:var(--pl)"' : ''}><td>${e(r.v)}</td><td>${r.n}</td><td>${rp(r.kl)}</td><td>${rp(r.vc)}</td><td>${rp(r.vi)}</td><td>${rp(r.tax)}</td><td><b>${rp(r.vt)}</b></td><td style="color:${r.kl - r.vt < 0 ? 'var(--er)' : 'inherit'}">${rp(r.kl - r.vt)}</td></tr>`
+      const box = document.createElement('div'); box.id = 'tgv'; box.className = 'c'; box.style.marginTop = '14px'
+      box.innerHTML = `<h3>🔒 Tagihan vendor vs tagihan ke klien</h3><p class="mu">Khusus admin, tidak tampil di portal klien. Tagihan ke klien = ongkos kirim + asuransi + packing kayu (tanpa service charge 1,1%). Tagihan vendor = biaya kirim + asuransi vendor + pajak 1,1%, sama dengan Hutang Vendor di Keuangan.${T.nv ? ` <span class="err">${T.nv} resi belum punya biaya vendor.</span>` : ''}</p><div class="tw"><table><tr><th>Vendor</th><th>Resi</th><th>Tagihan ke klien</th><th>Biaya kirim vendor</th><th>Asuransi vendor</th><th>Pajak 1,1%</th><th>Tagihan vendor</th><th>Selisih</th></tr>${R.map((r) => row(r)).join('')}${R.length > 1 ? row({ ...T, v: 'Total' }, 1) : ''}</table></div>`
+      $('#tgr').appendChild(box)
+    }
+    add()
+    new MutationObserver(add).observe($('#tgr'), { childList: true })
+  }
 }
 
 // ---------- Booking masuk ------------------------------------------------------------------
@@ -1473,7 +1562,7 @@ I.au = async () => {
   load(false)
 }
 
-export { mapShip, mapInv, again }
+export { mapShip, mapInv, again, costRow, insSell }
 
 // ---------- Ubah klien pemilik resi (laci resi, khusus master) -------------------------------------
 X.shipAdmin = async (d, dr) => {

@@ -1,9 +1,12 @@
 // TANLOGS Admin (area master)
+// Alamat lama dipindah ke alamat baru (perintah Bos 2026-12-14).
+if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://tanlogsid.pages.dev' + location.pathname + location.search + location.hash)
 // Akses data master hanya untuk akun berperan master yang aktif, dijaga oleh RLS.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
 import { S as UI, logEv, startUI, stopUI, mapShip, mapInv, scope, X, tst, again } from './ui.js'
-import { M, rebuildQuoteFactors, backfillSla } from './master.js'
+import { M, rebuildQuoteFactors, backfillSla, inboxImport } from './master.js'
+import './lion-api.js'
 
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
@@ -80,9 +83,14 @@ sb.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') setTimeout(runGate, 0)
 })
 
+// Aktivitas dibagi antar tab/halaman (admin, Keuangan, CRM memakai login yang sama): tab yang lama tidak disentuh tidak lagi
+// mengeluarkan tab lain yang sedang dipakai. Keluar hanya di browser ini (scope local), bukan di semua perangkat. Perbaikan 2026-12-14.
+const ACT = 'tanlogs-admin-active'
 let lastActive = Date.now()
-;['click', 'keydown', 'scroll'].forEach((ev) => addEventListener(ev, () => (lastActive = Date.now()), { passive: true }))
-setInterval(() => { if (UI.me && Date.now() - lastActive > IDLE_LIMIT_MS) sb.auth.signOut() }, 60_000)
+const touch = () => { const n = Date.now(); if (n - lastActive < 30_000) return; lastActive = n; try { localStorage.setItem(ACT, String(n)) } catch { /* abaikan */ } }
+;['click', 'keydown', 'scroll', 'mousemove', 'touchstart'].forEach((ev) => addEventListener(ev, touch, { passive: true }))
+try { localStorage.setItem(ACT, String(lastActive)) } catch { /* abaikan */ }
+setInterval(() => { const last = Math.max(lastActive, Number(localStorage.getItem(ACT)) || 0); if (UI.me && Date.now() - last > IDLE_LIMIT_MS) sb.auth.signOut({ scope: 'local' }) }, 60_000)
 
 function stop() {
   UI.me = null
@@ -107,9 +115,10 @@ async function gate(current) {
   if (!current()) return
   if (!session) return stop()
   const { data: prof, error: pErr } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
+  // Gangguan jaringan sesaat saat membaca profil tidak membuat keluar: sesi tetap disimpan, cukup muat ulang halaman.
   if (pErr || !prof || prof.role !== 'master' || !prof.active) {
-    await sb.auth.signOut({ scope: 'local' })
-    $('#lg-err').textContent = pErr ? `Profil tidak bisa dibaca: ${pErr.message}` : !prof ? 'Profil master belum dibuat untuk akun ini.'
+    if (!pErr) await sb.auth.signOut({ scope: 'local' })
+    $('#lg-err').textContent = pErr ? `Profil tidak bisa dibaca (${pErr.message}). Muat ulang halaman; Anda tidak perlu masuk lagi.` : !prof ? 'Profil master belum dibuat untuk akun ini.'
       : !prof.active ? 'Akun master dinonaktifkan.' : 'Akun ini bukan akun master.'
     return
   }
@@ -121,9 +130,11 @@ async function gate(current) {
 async function start() {
   await loadAll()
   show($('#lg'), false)
-  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGS Master (Internal)')
+  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGSID Master (Internal)')
   if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
-  autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {})
+  // Tombol Finance hanya terlihat oleh pemilik (keputusan Bos 2026-12-14).
+  sb.rpc('is_owner').then(({ data }) => { $('#fin-link').hidden = data !== true }, () => {})
+  autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {}).then(() => inboxImport()).catch(() => {})
 }
 // Faktor harga Cek Ongkir diperbarui otomatis (tanpa menekan tombol) bila ada klien yang belum punya
 // faktor atau faktornya lebih tua dari 12 jam. Aturan harga tetap dari Master Klien.

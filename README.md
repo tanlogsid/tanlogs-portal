@@ -82,6 +82,13 @@ Simpan `BACKUP_PASSPHRASE` juga di tempat aman lain; tanpa itu backup tidak bisa
 Memulihkan backup: unduh artifact, lalu
 `gpg -d tanlogs-YYYYMMDD.dump.gpg > db.dump` dan `pg_restore -d <DB_URL> db.dump`.
 
+## Dashboard Finance (`web/finance.html`)
+
+Dibuka di `/finance.html` (tombol **Finance** di Dashboard Master). Login sama dengan Dashboard Master,
+khusus pemilik (akun master pertama); admin tim dan klien ditolak (SQL 0034). Datanya dari Supabase portal yang sama (satu sumber data):
+arus kas, piutang klien per umur, hutang vendor per bulan, laba per bulan/klien (hitungan Keuntungan Bersih
+dikurangi biaya operasional), biaya operasional, dan kas masuk di luar portal. Butuh SQL `0029_finance.sql`.
+
 ## Area master (`web/admin.html`)
 
 Dibuka di `/admin.html`. Login email + password akun berperan master
@@ -102,6 +109,20 @@ nama `invite-user`, tempel isi `index.ts`.
 Batasan saat ini: harga resi baru dari laporan vendor dihitung otomatis hanya
 untuk aturan "Harga vendor + markup"; aturan publish rate, cashback, dan aturan
 khusus HKM perlu diisi manual sampai contoh laporan vendor lengkap tersedia.
+
+## CRM prospek (`web/crm.html`)
+
+Dibuka di `/crm.html` atau tombol "CRM" di header Dashboard Master. Login sama dengan
+Dashboard Master; hanya akun admin (role master aktif, termasuk akun tim). Butuh SQL
+`0030_crm.sql`. Fitur: pipeline (Baru, Dihubungi, Follow up, Negosiasi, Won, Lost),
+jadwal follow up, tanda prospek lewat 60 hari, arsip otomatis Won/Lost, riwayat kontak,
+import dan download Excel. SQL `0031_crm_tambah.sql` menambah tahap pipeline dan daftar
+pilihan (sumber, industri, jenis aktivitas) yang bisa ditambah sendiri di tab "Tahap & Pilihan",
+serta tombol Tambah di setiap tab.
+
+n8n memakai fungsi `crm_api_*` lewat `POST /rest/v1/rpc/<nama>` dengan anon key dan
+kunci CRM (`p_key`) yang dibuat di tab "Kunci n8n". Kunci disimpan sebagai hash dan
+hanya membuka fungsi CRM; n8n tidak perlu service_role key.
 
 ## Uji hak akses
 

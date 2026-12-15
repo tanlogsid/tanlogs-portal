@@ -1,0 +1,29 @@
+# Pasang integrasi API Lion Parcel: Edge Function lion-webhook, lion-sync, lion-order (SQL 0028 dijalankan terpisah).
+# Hanya MANUAL (workflow_dispatch), setelah pemilik memberi perintah dan token Lion sudah disimpan di Supabase Secrets.
+# Butuh secret GitHub: SUPABASE_ACCESS_TOKEN (personal access token Supabase).
+name: deploy-lion-api
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PROJECT_REF: wtamitqdxuucvjjsfdqn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Pasang Edge Functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Webhook Lion tidak membawa token Supabase; fungsi memeriksa token Lion sendiri.
+          # lion-sync memeriksa LION_SYNC_TOKEN; lion-order memeriksa sendiri bahwa pemanggil master aktif.
+          for f in lion-webhook lion-sync lion-order; do
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt
+          done

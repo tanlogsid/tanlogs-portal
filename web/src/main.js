@@ -1,4 +1,6 @@
 // TANLOGS Portal Klien
+// Alamat lama dipindah ke alamat baru (perintah Bos 2026-12-14).
+if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://tanlogsid.pages.dev' + location.pathname + location.search + location.hash)
 // Semua data diambil dari Supabase SETELAH login. Database (RLS) yang
 // memastikan setiap akun hanya menerima datanya sendiri; kode ini tidak
 // memuat data, password, atau kolom internal apa pun.
@@ -100,9 +102,14 @@ sb.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') setTimeout(start, 0)
 })
 
+// Aktivitas dibagi antar tab/halaman (admin, Keuangan, CRM memakai login yang sama): tab yang lama tidak disentuh tidak lagi
+// mengeluarkan tab lain yang sedang dipakai. Keluar hanya di browser ini (scope local), bukan di semua perangkat. Perbaikan 2026-12-14.
+const ACT = 'tanlogs-portal-active'
 let lastActive = Date.now()
-;['click', 'keydown', 'scroll'].forEach((ev) => addEventListener(ev, () => (lastActive = Date.now()), { passive: true }))
-setInterval(() => { if (UI.me && Date.now() - lastActive > IDLE_LIMIT_MS) sb.auth.signOut() }, 60_000)
+const touch = () => { const n = Date.now(); if (n - lastActive < 30_000) return; lastActive = n; try { localStorage.setItem(ACT, String(n)) } catch { /* abaikan */ } }
+;['click', 'keydown', 'scroll', 'mousemove', 'touchstart'].forEach((ev) => addEventListener(ev, touch, { passive: true }))
+try { localStorage.setItem(ACT, String(lastActive)) } catch { /* abaikan */ }
+setInterval(() => { const last = Math.max(lastActive, Number(localStorage.getItem(ACT)) || 0); if (UI.me && Date.now() - last > IDLE_LIMIT_MS) sb.auth.signOut({ scope: 'local' }) }, 60_000)
 
 function stop() {
   UI.me = null
@@ -121,7 +128,7 @@ async function start() {
     const { data: prof, error } = await sb.from('profiles').select('*').eq('id', user?.id).maybeSingle()
     if (error || !prof || !prof.active) {
       await sb.auth.signOut({ scope: 'local' })
-      $('#le').textContent = 'Akun belum aktif. Hubungi TANLOGS.'
+      $('#le').textContent = 'Akun belum aktif. Hubungi TANLOGSID.'
       return
     }
     if (prof.role === 'master') {
