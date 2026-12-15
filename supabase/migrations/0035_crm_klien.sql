@@ -7,6 +7,13 @@
 -- Aman dijalankan ulang.
 begin;
 
+-- Butuh tabel CRM dari 0030 dan tahap pipeline dari 0031.
+do $$
+begin
+  if to_regclass('public.crm_prospects') is null then raise exception 'Jalankan 0030_crm.sql dulu, lalu 0031_crm_tambah.sql, baru file ini.'; end if;
+  if to_regclass('public.crm_stages') is null then raise exception 'Jalankan 0031_crm_tambah.sql dulu, baru file ini.'; end if;
+end $$;
+
 -- Satu klien hanya dihitung untuk satu prospek (supaya pencapaian sales tidak dobel).
 do $$
 begin
