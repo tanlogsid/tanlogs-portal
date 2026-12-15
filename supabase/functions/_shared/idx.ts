@@ -21,7 +21,13 @@ export async function idxGetTracking(nos: string[]) {
   const u = new URL(BASE + '/open/v1/waybill/get-tracking')
   u.searchParams.set('data', data); u.searchParams.set('appId', APP_ID); u.searchParams.set('sign', await sign(data))
   const r = await fetch(u, { method: 'GET' })
-  return await r.json()
+  const t = await r.text()
+  try { return JSON.parse(t) } catch { /* lanjut ke cadangan */ }
+  // Cadangan: sebagian server ID Express hanya menerima form (seperti koleksi Postman resmi).
+  const body = new URLSearchParams({ data, appId: APP_ID, sign: await sign(data) })
+  const r2 = await fetch(BASE + '/open/v1/waybill/get-tracking', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
+  const t2 = await r2.text()
+  try { return JSON.parse(t2) } catch { return { code: -1, desc: `HTTP ${r.status}/${r2.status}: ${t.slice(0, 120).replace(/\s+/g, ' ')}` } }
 }
 
 // Kode operasi webhook 4.1 → status dashboard (0 Pickup … 5 POD) + kendala.
