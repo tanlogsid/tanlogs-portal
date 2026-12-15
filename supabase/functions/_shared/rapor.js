@@ -77,10 +77,10 @@ export function raporData(ships, issues, factors, ym, P = null) {
   K.filter((s) => !s.kelas).forEach((s) => add('tanpa', s.awb))
   const pasarHemat = cmp.pasar.pub - cmp.pasar.cp
   L.pasar = cmp.pasar.awbs
-  const vend = cmp.vendor.filter((v) => v.pub > v.cp).sort((a, b) => (a.kelas + a.vendor).localeCompare(b.kelas + b.vendor))
+  const vend = cmp.vendor.sort((a, b) => (a.kelas + a.vendor).localeCompare(b.kelas + b.vendor))
   vend.forEach((v) => (L[`b|${v.vendor}|${v.svc}|${v.kelas}`] = v.awbs))
   cmp.saran.forEach((x) => (L[`s|${x.kota}|${x.kelas}`] = x.awbs))
-  const compared = new Set(cmp.vendor.flatMap((v) => v.awbs))
+  const compared = new Set(cmp.pasar.awbs)
   L.tidak = S.filter((s) => !compared.has(s.awb)).map((s) => s.awb)
   return {
     ym, n: S.length,
@@ -130,11 +130,11 @@ export function raporHtml(r, nama, portal = 'https://tanlogsid.pages.dev') {
   h += h3('3. Tujuan terbanyak')
   h += table(['Kota tujuan', 'Resi', 'Biaya kirim'], r.tujuan.map((t) => [esc(t.kota), lk('kota|' + t.kota, t.n), rp(t.b)]))
 
-  if (r.pasar.hemat > 0 || r.banding.length) {
+  if (r.pasar.hemat > 0) {
     h += h3(r.pasar.hemat > 0 ? `4. Hemat ${rp(r.pasar.hemat)} dibanding kurir lain` : '4. Dibanding kurir lain')
     if (r.pasar.hemat > 0) h += `<p style="margin:4px 0;font-size:13px">Untuk <b>${lk('pasar', r.pasar.n + ' resi')}</b>, harga Anda <b>${rp(r.pasar.cp)}</b>, sedangkan rata-rata tarif publish Lion Parcel, ID Express, dan Sicepat untuk layanan sejenis ke kota dan berat yang sama adalah <b>${rp(r.pasar.pub)}</b>. Anda hemat <b style="color:#1b7f3b">${rp(r.pasar.hemat)} (${r.pasar.pct})</b>.</p>`
-    if (r.banding.length) h += `<p style="margin:8px 0 2px;color:#666;font-size:12px">Jika resi yang sama dikirim dengan tarif publish tiap kurir:</p>` + table(['Kelas', 'Kurir', 'Layanan', 'Resi', 'Tarif publish', 'Harga Anda', 'Hemat', 'Estimasi SLA', 'SLA aktual Anda'], r.banding.map((x) => { const a = r.vendors.find((v) => v.vendor === x.vendor); return [KELAS_LABEL[x.kelas], esc(x.vendor), esc(x.svc), lk(`b|${x.vendor}|${x.svc}|${x.kelas}`, x.n), rp(x.pub), rp(x.cp), `<b style="color:#1b7f3b">${rp(x.pub - x.cp)} (${pct(x.pub - x.cp, x.pub)})</b>`, slaTxt(x.sla), a && a.ok + a.late ? `${a.pct} tepat waktu` : '–'] }))
-    h += `<p style="margin:2px 0;color:#999;font-size:11px">Kelas sejenis: Reguler (Lion Regpack, ID Express Reguler, Sicepat Reguler), Cepat (Lion Bosspack, Sicepat Best), Kargo (Lion Bigpack, ID Express iDtruck, Sicepat Gokil). Tarif dan estimasi SLA publish resmi asal Jakarta per kota tujuan (antar kota); perkiraan, asuransi tidak dihitung. SLA aktual = % paket Anda bulan ini yang sampai tepat waktu dengan kurir tersebut.${r.tidak ? ` ${lk('tidak', r.tidak + ' resi')} tidak bisa dibandingkan (layanan kosong di data vendor atau kota tujuan tidak ada di tarif publish).` : ''}</p>`
+    if (r.banding.length) h += `<p style="margin:8px 0 2px;color:#666;font-size:12px">Jika ${r.pasar.n} resi yang sama dikirim dengan tarif publish tiap kurir:</p>` + table(['Kelas', 'Kurir', 'Layanan', 'Resi', 'Tarif publish', 'Harga Anda', 'Hemat', 'Estimasi SLA', 'SLA aktual Anda'], r.banding.map((x) => { const a = r.vendors.find((v) => v.vendor === x.vendor); return [KELAS_LABEL[x.kelas], esc(x.vendor), esc(x.svc), lk(`b|${x.vendor}|${x.svc}|${x.kelas}`, x.n), rp(x.pub), rp(x.cp), (x.pub >= x.cp ? `<b style="color:#1b7f3b">${rp(x.pub - x.cp)} (${pct(x.pub - x.cp, x.pub)})</b>` : `<span style="color:#b00020">−${rp(x.cp - x.pub)}</span>`), slaTxt(x.sla), a && a.ok + a.late ? `${a.pct} tepat waktu` : '–'] }))
+    h += `<p style="margin:2px 0;color:#999;font-size:11px">Kelas sejenis: Reguler (Lion Regpack, ID Express Reguler, Sicepat Reguler), Cepat (Lion Bosspack, Sicepat Best), Kargo (Lion Bigpack, ID Express iDtruck, Sicepat Gokil). Tarif dan estimasi SLA publish resmi asal Jakarta per kota tujuan (antar kota); perkiraan, asuransi tidak dihitung. SLA aktual = % paket Anda bulan ini yang sampai tepat waktu dengan kurir tersebut.${r.tidak ? ` ${lk('tidak', r.tidak + ' resi')} tidak ikut dibandingkan karena layanannya kosong di data vendor atau kota tujuannya tidak dilayani semua kurir sejenis.` : ''} Semua angka di bagian ini dan bagian saran memakai kumpulan resi yang sama.</p>`
   } else if (r.hematTotal > 0) {
     h += h3(`4. Hemat ${rp(r.hematTotal)} dibanding tarif publish`)
     h += `<p style="margin:2px 0 4px;color:#666;font-size:12px">Perbandingan harga Anda dengan tarif publish resmi vendor untuk ${lk('own', r.hematResi + ' resi')} pada layanan berikut. Tarif publish adalah perkiraan dari tarif resmi vendor; asuransi tidak dihitung.</p>`

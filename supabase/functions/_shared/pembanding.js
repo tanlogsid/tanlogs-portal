@@ -102,7 +102,8 @@ export const slaTxt = (s) => (s ? (s[0] === s[1] ? s[0] : s[0] + '–' + s[1]) +
  * ships:   { awb, client_id, vendor, service, client_price, destination, weight_kg, kelas }
  * factors: client_quote_factor milik klien (harga akun ÷ tarif publish, dari aturan Master Klien)
  * Hasil:
- *  pasar  = harga klien vs rata-rata publish semua kurir sejenis (resi yang punya ≥ 2 pembanding)
+ *  Semua bagian memakai kumpulan resi yang sama: resi yang tarifnya ada di semua kurir sejenis.
+ *  pasar  = harga klien vs rata-rata publish semua kurir sejenis
  *  vendor = per kurir pembanding: resi, total publish, total harga klien, estimasi SLA, daftar resi
  *  saran  = per kota tujuan + kelas: kurir lain yang lebih hemat / lebih cepat dengan harga akun klien
  */
@@ -113,26 +114,27 @@ export function pembanding(ships, P, factors = []) {
     const cp = Number(s.client_price) || 0, w = Number(s.weight_kg) || 0
     if (!cp || !w || !s.kelas || !s.destination) continue
     const c = resolveCity(s.destination, P); if (!c) continue
-    const got = [], rk = `${c.name}|${s.kelas}`
+    // Satu kumpulan resi untuk semua bagian (pilihan Bos 2026-12-15 "Samakan semua"):
+    // resi hanya dihitung bila SEMUA kurir sejenis punya tarif publish ke kota & berat itu.
+    const qs = REP[s.kelas].map(([v, svc, fkey, label]) => ({ v, fkey, label, q: quote(v, svc, c, w, P) }))
+    if (qs.some((x) => !x.q.price)) continue
+    const rk = `${c.name}|${s.kelas}`
     const R = rute.get(rk) ?? { kota: c.name, kelas: s.kelas, n: 0, cp: 0, awbs: [], used: new Map(), alt: new Map() }
     R.n++; R.cp += cp; R.awbs.push(s.awb); R.used.set(s.vendor, (R.used.get(s.vendor) || 0) + 1)
-    for (const [v, svc, fkey, label] of REP[s.kelas]) {
-      const q = quote(v, svc, c, w, P)
+    for (const { v, fkey, label, q } of qs) {
       const k = `${v}|${label}|${s.kelas}`
-      const a = R.alt.get(k) ?? { vendor: v, svc: label, n: 0, price: 0, smin: 0, smax: 0, sn: 0, ok: true }
-      if (!q.price) { a.ok = false; R.alt.set(k, a); continue }
-      got.push(q.price)
       const g = per.get(k) ?? { vendor: v, svc: label, kelas: s.kelas, n: 0, pub: 0, cp: 0, smin: 0, smax: 0, sn: 0, awbs: [] }
       g.n++; g.pub += q.price; g.cp += cp; g.awbs.push(s.awb)
       if (q.sla) { g.smin += q.sla[0]; g.smax += q.sla[1]; g.sn++ }
       per.set(k, g)
       // Harga akun klien di kurir ini (aturan Master Klien lewat faktor Cek Ongkir).
+      const a = R.alt.get(k) ?? { vendor: v, svc: label, n: 0, price: 0, smin: 0, smax: 0, sn: 0, ok: true }
       const f = fx.get(`${s.client_id}|${v}|${fkey}`)
       if (f) { a.n++; a.price += Math.max(100, r100(q.price * f)); if (q.sla) { a.smin += q.sla[0]; a.smax += q.sla[1]; a.sn++ } } else a.ok = false
       R.alt.set(k, a)
     }
     rute.set(rk, R)
-    if (got.length >= 2) { pasar.n++; pasar.pub += got.reduce((a, b) => a + b, 0) / got.length; pasar.cp += cp; pasar.awbs.push(s.awb) }
+    pasar.n++; pasar.pub += qs.reduce((t, x) => t + x.q.price, 0) / qs.length; pasar.cp += cp; pasar.awbs.push(s.awb)
   }
   pasar.pub = Math.round(pasar.pub)
   for (const g of per.values()) g.sla = avgSla(g)
