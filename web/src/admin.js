@@ -130,10 +130,13 @@ async function gate(current) {
 async function start() {
   await loadAll()
   show($('#lg'), false)
-  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGSID Master (Internal)')
+  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, (UI.me.display_name || UI.me.email || 'TANLOGSID Master (Internal)') + (UI.me.staff ? ' · Staf' : ''))
   if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
   // Tombol Finance hanya terlihat oleh pemilik (keputusan Bos 2026-12-14).
   sb.rpc('is_owner').then(({ data }) => { $('#fin-link').hidden = data !== true }, () => {})
+  // Akun STAF (SQL 0037, perintah Bos 2026-12-16): operasional saja. Tanpa CRM, dan tidak menjalankan
+  // hitungan harga otomatis (butuh aturan harga dan biaya vendor yang memang ditolak database untuk staf).
+  if (UI.me.staff) { $('#crm-link').hidden = true; return }
   autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {}).then(() => inboxImport()).catch(() => {})
 }
 // Faktor harga Cek Ongkir diperbarui otomatis (tanpa menekan tombol) bila ada klien yang belum punya
@@ -147,16 +150,6 @@ async function autoQuoteFactors() {
   } catch { /* tombol manual di Kalkulator tetap ada */ }
 }
 
-// Akun demo (kode klien KTDEMO...) berdiri sendiri: disembunyikan dari semua tampilan admin,
-// kecuali "Mode demo" dinyalakan, lalu admin HANYA melihat data demo (untuk presentasi).
-const isDemo = (id) => /^KTDEMO/i.test(String(id || ''))
-const demoOn = () => sessionStorage.getItem('tanlogs_demo') === '1'
-M.demo = demoOn
-const keep = (id) => isDemo(id) === demoOn()
-const dmoBtn = () => { const b = $('#dmo'); if (!b) return; b.textContent = 'Mode demo: ' + (demoOn() ? 'NYALA' : 'mati'); b.style.background = demoOn() ? '#f5a623' : ''; b.style.color = demoOn() ? '#000' : '' }
-dmoBtn()
-X.banner = () => (demoOn() ? '<div class="note" style="background:#fff3b0;color:#5c4a00"><b>Mode demo NYALA.</b> Yang tampil hanya akun demo (data contoh). Data klien asli disembunyikan. Matikan lewat tombol "Mode demo" di kanan atas sebelum bekerja dengan data asli.</div>' : '')
-if ($('#dmo')) $('#dmo').onclick = async () => { sessionStorage.setItem('tanlogs_demo', demoOn() ? '0' : '1'); location.reload() }
 async function loadAll() {
   const q = await Promise.all([
     sb.from('clients').select('*').order('id'),
@@ -173,25 +166,23 @@ async function loadAll() {
   ])
   const err = q.find((r) => r.error)
   if (err) setTimeout(() => $('#m').insertAdjacentHTML('afterbegin', `<div class="note" style="color:var(--er)">Sebagian data gagal dimuat: ${String(err.error.message).replace(/[<>&]/g, '')}</div>`), 50)
-  let [clients, groups, pricing, aliases, ships, profiles, invoices, payments, bookings, tickets, settings] = q.map((r) => r.data ?? [])
+  const [clients, groups, pricing, aliases, ships, profiles, invoices, payments, bookings, tickets, settings] = q.map((r) => r.data ?? [])
   M.settings = Object.fromEntries(settings.map((r) => [r.key, r.value || '']))
   M.groups = groups
   M.pricing = Object.fromEntries(pricing.map((p) => [p.client_id, p]))
   M.aliases = Object.fromEntries(aliases.map((a) => [a.alias, a.client_id]))
-  // Akun login demo ikut dipisah; akun master (tanpa client) selalu tampil.
-  M.profiles = profiles.filter((p) => p.role === 'master' || (p.client_id ? keep(p.client_id) : !demoOn()))
-  clients = clients.filter((c) => keep(c.id))
+  M.profiles = profiles
   UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, pe: c.pic_email, addr: c.address, logo: c.logo_url }))
   UI.SC = Object.fromEntries(pricing.map((p) => [p.client_id, !!p.service_charge]))
-  UI.ALL = ships.filter((r) => keep(r.client_id)).map(mapShip)
-  UI.INV = invoices.filter((r) => keep(r.client_id)).map(mapInv)
-  UI.PAY = payments.filter((r) => keep(r.client_id))
-  UI.BK = bookings.filter((r) => keep(r.client_id))
-  UI.TK = tickets.filter((r) => keep(r.client_id))
+  UI.ALL = ships.map(mapShip)
+  UI.INV = invoices.map(mapInv)
+  UI.PAY = payments
+  UI.BK = bookings
+  UI.TK = tickets
   // Riwayat kendala (tabel dari 0012; bila belum dijalankan, dibiarkan kosong tanpa pesan error).
   const iss = await fetchAll(() => sb.from('shipment_issues').select('*').order('opened_at', { ascending: false }).order('id'))
-  UI.ISS = iss.error ? [] : iss.data.filter((r) => keep(r.client_id))
+  UI.ISS = iss.error ? [] : iss.data
   const qf = await sb.from('client_quote_factor').select('*')
-  UI.QF = qf.error ? [] : qf.data.filter((r) => keep(r.client_id))
+  UI.QF = qf.error ? [] : qf.data
 }
 M.reload = async () => { await loadAll(); scope(UI.U?.cl || '') }

@@ -48,14 +48,18 @@ X.enrich = (d, r) => {
     d.mg = d.ours ? d.pf / d.ours : 0; d.px = Math.round(d.vc * 0.011); d.pn = d.pf - d.px
   }
 }
-X.th = () => '<th>Titipan</th><th>Biaya vendor</th><th>Keuntungan kotor</th><th>Cashback (pengurang)</th><th>Keuntungan setelah cashback</th><th>Pajak vendor 1,1%</th><th>Keuntungan bersih</th><th>Margin bersih</th>'
-X.row = (d) => `<td>${rp(d.tt)}</td><td>${rp(d.vc)}</td><td>${rp(d.pf + d.ko)}</td><td>${d.ko ? '−' + rp(d.ko) : '–'}</td><td>${rp(d.pf)}</td><td>${rp(d.px)}</td><td><b>${rp(d.pn)}</b></td><td>${d.ours ? ((d.pn / d.ours) * 100).toFixed(1) : 0}%</td>`
-X.xr = (d) => ({ 'Titipan cashback': d.tt, 'Biaya vendor': d.vc, 'Keuntungan kotor': d.pf + d.ko, 'Cashback (pengurang)': d.ko, 'Keuntungan setelah cashback': d.pf, 'Pajak vendor 1,1%': d.px, 'Keuntungan bersih': d.pn, 'Margin bersih %': d.ours ? +((d.pn / d.ours) * 100).toFixed(2) : 0 })
+// Akun STAF (SQL 0037): tidak melihat kolom biaya/keuntungan. Datanya pun ditolak database (shipment_costs).
+export const isStaff = () => !!S.me?.staff
+X.th = () => isStaff() ? '' : '<th>Titipan</th><th>Biaya vendor</th><th>Keuntungan kotor</th><th>Cashback (pengurang)</th><th>Keuntungan setelah cashback</th><th>Pajak vendor 1,1%</th><th>Keuntungan bersih</th><th>Margin bersih</th>'
+X.row = (d) => isStaff() ? '' : `<td>${rp(d.tt)}</td><td>${rp(d.vc)}</td><td>${rp(d.pf + d.ko)}</td><td>${d.ko ? '−' + rp(d.ko) : '–'}</td><td>${rp(d.pf)}</td><td>${rp(d.px)}</td><td><b>${rp(d.pn)}</b></td><td>${d.ours ? ((d.pn / d.ours) * 100).toFixed(1) : 0}%</td>`
+X.xr = (d) => isStaff() ? {} : ({ 'Titipan cashback': d.tt, 'Biaya vendor': d.vc, 'Keuntungan kotor': d.pf + d.ko, 'Cashback (pengurang)': d.ko, 'Keuntungan setelah cashback': d.pf, 'Pajak vendor 1,1%': d.px, 'Keuntungan bersih': d.pn, 'Margin bersih %': d.ours ? +((d.pn / d.ours) * 100).toFixed(2) : 0 })
 const BASE_TABS = [['vd', 'Laporan Vendor'], ['mk', 'Master Klien'], ['bk', 'Booking Masuk'], ['au', 'Audit Log']]
 // Tab "Keuntungan Bersih" hanya untuk PEMILIK (akun master pertama). Datanya dari fungsi server owner_profit_summary yang menolak akun lain.
-Object.defineProperty(X, 'tabs', { get: () => BASE_TABS.concat(isOwner() ? [['np', '🔒 Keuntungan Bersih']] : []) })
+// Staf hanya mendapat Booking Masuk (Laporan Vendor, Master Klien, Audit Log ditolak; daftar disetujui Bos).
+Object.defineProperty(X, 'tabs', { get: () => (isStaff() ? [['bk', 'Booking Masuk']] : BASE_TABS.concat(isOwner() ? [['np', '🔒 Keuntungan Bersih']] : [])) })
 
 X.tp = () => {
+  if (isStaff()) return ''
   const rv = ag((d) => d.cost), mg = ag((d) => d.cost * d.mg), vc = ag((d) => d.cost * (1 - d.mg)), dl = ag((d) => (d.st === 5 ? 1 : 0)), n = ag(() => 1), is = ag((d) => (d.issue ? 1 : 0)), K = Object.keys(n)
   const jt = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, +(v / 1e6).toFixed(2)]))
   const mk = Object.fromEntries(K.map((k) => [k, vc[k] ? +((mg[k] / vc[k]) * 100).toFixed(1) : 0])), pf = Object.fromEntries(K.map((k) => [k, Math.round((dl[k] / n[k]) * 100)]))
@@ -64,6 +68,7 @@ X.tp = () => {
 
 // Lembar khusus master untuk unduhan Top Kiriman (S.D sudah difilter periode oleh pemanggil).
 X.tpx = () => {
+  if (isStaff()) return []
   const rv = ag((d) => d.cost), mg = ag((d) => d.cost * d.mg), vc = ag((d) => d.cost * (1 - d.mg)), dl = ag((d) => (d.st === 5 ? 1 : 0)), n = ag(() => 1), is = ag((d) => (d.issue ? 1 : 0))
   const K = Object.keys(n).sort((a, b) => n[b] - n[a])
   return [{ sheet: 'Top klien (internal)', data: [['No', 'Klien', 'Jumlah resi', 'Omzet (Rp)', 'Margin (Rp)', 'Markup (%)', 'Terkirim (%)', 'Kendala'], ...K.map((k, i) => [i + 1, k, n[k], Math.round(rv[k]), Math.round(mg[k]), vc[k] ? +((mg[k] / vc[k]) * 100).toFixed(1) : 0, Math.round((dl[k] / n[k]) * 100), is[k]])] }]
@@ -101,7 +106,7 @@ X.ivTop = () => {
   return (rv.length ? `<div class="c" style="margin-top:14px;border-color:var(--er)"><h3>Permintaan revisi dari klien (${rv.length})</h3><div class="tw"><table><tr><th>No Invoice</th><th>Klien</th><th>Total</th><th>Diminta</th><th>Catatan klien</th></tr>${rv.map((x) => `<tr class="r" data-i="${e(x.id)}"><td><b>${e(x.no)}</b></td><td>${e(cn(x.cl))}</td><td>${rp(x.tot)}</td><td>${fd(x.rat)}</td><td style="white-space:normal">${e(x.rnote)}</td></tr>`).join('')}</table></div><p style="color:var(--mu);margin-bottom:0">Klik baris untuk membuat draft revisi atau menolak permintaan.</p></div>` : '') +
     `<div class="c" style="margin-top:14px"><h3>Buat draft invoice</h3><p style="color:var(--mu);margin-top:0">Draft dibuat dari data kiriman periode itu dan <b>belum terlihat klien</b>. Di draft Anda bisa mengubah harga tagih per resi (di layar atau lewat Excel), lalu klik Terbitkan ke klien.</p><div class="tools"><select id="mc">${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === c0?.id ? ' selected' : ''}>${e(c.nama)}</option>`).join('')}</select><select id="mp">${months().map((m) => `<option value="${m}">${ml(m)}</option>`).join('')}</select><label style="color:var(--mu)">Termin ${termSel('mt', c0?.top || 14)}</label><button class="btn" id="mi">Buat draft</button></div><p id="mir" style="color:var(--mu);margin:0"></p></div>` +
     (dr.length ? `<div class="c" style="margin-top:14px"><h3>Draft invoice (${dr.length}) · belum terlihat klien</h3><div class="tw"><table><tr><th>No Invoice</th><th>Klien</th><th>Periode</th><th>Total</th><th>Termin</th><th>e-Meterai</th><th></th></tr>${dr.map((x) => `<tr><td><b>${e(x.no)}</b>${x.replaces ? ' <small style="color:var(--mu)">revisi</small>' : ''}</td><td>${e(cn(x.cl))}</td><td>${e(x.ym)}</td><td>${rp(x.tot)}</td><td>${x.term || '–'} hari</td><td>${x.tot >= 5000000 ? '<span class="b wa">Wajib</span>' : '–'}</td><td><button class="btn s" data-od="${e(x.id)}">Buka draft</button></td></tr>`).join('')}</table></div></div>` : '') +
-    `<div class="c" style="margin-top:14px"><h3>Bukti bayar menunggu verifikasi (${waiting.length})</h3><div class="tw"><table><tr><th>Tanggal</th><th>Klien</th><th>Invoice</th><th>Jumlah</th><th>Bukti</th><th></th></tr>${waiting.map((p) => `<tr><td>${fd(p.submitted_at)}</td><td>${e(cn(p.client_id))}</td><td>${e(S.INV.find((i) => i.id === p.invoice_id)?.no ?? '')}</td><td>${rp(p.amount)}</td><td><button class="btn s" data-proof="${e(p.id)}">Lihat</button></td><td><button class="btn" data-acc="${e(p.id)}">Terima</button> <button class="btn s" data-rej="${e(p.id)}">Tolak</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--mu)">Tidak ada.</td></tr>'}</table></div></div>` + settingsCard()
+    `<div class="c" style="margin-top:14px"><h3>Bukti bayar menunggu verifikasi (${waiting.length})</h3><div class="tw"><table><tr><th>Tanggal</th><th>Klien</th><th>Invoice</th><th>Jumlah</th><th>Bukti</th><th></th></tr>${waiting.map((p) => `<tr><td>${fd(p.submitted_at)}</td><td>${e(cn(p.client_id))}</td><td>${e(S.INV.find((i) => i.id === p.invoice_id)?.no ?? '')}</td><td>${rp(p.amount)}</td><td><button class="btn s" data-proof="${e(p.id)}">Lihat</button></td><td><button class="btn" data-acc="${e(p.id)}">Terima</button> <button class="btn s" data-rej="${e(p.id)}">Tolak</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--mu)">Tidak ada.</td></tr>'}</table></div></div>` + (isStaff() ? '' : settingsCard())
 }
 const SET_FIELDS = [['company_name', 'Nama perusahaan'], ['company_address', 'Alamat (boleh beberapa baris)', 1], ['company_email', 'Email'], ['company_npwp', 'NPWP'], ['invoice_bank', 'Rekening bank (beberapa baris)', 1], ['invoice_signer', 'Nama penandatangan'], ['invoice_tax_note', 'Keterangan pajak (beberapa baris)', 1], ['invoice_last_number', 'Nomor invoice terakhir yang sudah dipakai (mis. 14)']]
 const settingsCard = () => `<details class="c" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Pengaturan kop dan isi invoice</summary><div class="g k2" style="margin-top:10px">${SET_FIELDS.map(([k, l, ml]) => `<label style="font-size:12px;color:var(--mu)">${l}<br>${ml ? `<textarea data-set="${k}" rows="3">${e(M.settings[k] || '')}</textarea>` : `<input data-set="${k}" value="${e(M.settings[k] || '')}" style="width:100%">`}</label>`).join('')}<div><span style="font-size:12px;color:var(--mu)">Tanda tangan (PNG transparan, maks 200 KB)</span><br>${M.settings.invoice_signature_img ? `<img src="${e(M.settings.invoice_signature_img)}" alt="" style="height:60px;display:block;margin:4px 0">` : '<small style="color:var(--mu)">Belum ada.</small><br>'}<input type="file" id="set-sign" accept="image/png,image/jpeg"></div></div><p><button class="btn" id="set-save">Simpan pengaturan</button></p></details>`
@@ -1160,17 +1165,17 @@ V.mk = () => `<div class="note">Area internal TANLOGSID: seluruh klien dan lapor
 }).join('')}</table></div></div>
 ${newClientCard()}${ruleCard()}<div class="c" style="margin-top:14px"><h3>Data tagihan klien (BILL TO), termin, dan alias shipper</h3><p style="margin-top:0;color:var(--mu)">Dipakai di cetakan invoice. Alias shipper = nama pengirim/inisial di laporan vendor yang otomatis dicocokkan ke klien ini saat impor. CORP. CODE = kode klien di Master Klien. Termin menjadi default saat membuat draft invoice (bisa diubah per invoice). HKM Group dicetak tanpa kolom QTY.</p><div class="tw"><table><tr><th>Kode</th><th>Klien</th><th>PIC (mis. Bp. Stephen)</th><th>Email PIC (rapor bulanan, pisahkan koma)</th><th>Alamat</th><th>Termin</th><th>Alias shipper (pisahkan koma)</th><th>Format</th><th></th></tr>${S.CL.map((c) => `<tr data-bill="${e(c.id)}"><td>${e(c.id)}</td><td><b>${e(c.nama)}</b></td><td><input data-bf="pic_name" value="${e(c.pic || '')}" style="width:150px"></td><td><input data-bf="pic_email" type="text" value="${e(c.pe || '')}" placeholder="pic@klien.com" style="width:200px"></td><td><textarea data-bf="address" rows="2" style="min-width:260px;min-height:0">${e(c.addr || '')}</textarea></td><td><select data-bf="payment_terms_days">${[7, 14, 30].map((t) => `<option value="${t}"${t === c.top ? ' selected' : ''}>${t} hari</option>`).join('')}</select></td><td><textarea data-bf="aliases" rows="2" style="min-width:220px;min-height:0">${e(Object.keys(M.aliases).filter((k) => M.aliases[k] === c.id).sort().join(', '))}</textarea></td><td>${noQty(c.id) ? 'Tanpa QTY' : 'Dengan QTY'}</td><td><button class="btn s" data-billsave="${e(c.id)}">Simpan</button></td></tr>`).join('')}</table></div></div>
 <div class="c" style="margin-top:14px"><h3>Akun admin tim, klien, dan grup</h3><p style="margin-top:0;color:var(--mu)">Pilih "Buat akun dengan password" untuk membuat akun langsung, lalu berikan email dan password ke PIC klien lewat jalur pribadi (WhatsApp/telepon), jangan di grup. Klien bisa mengganti password sendiri setelah masuk (tombol Ganti password di pojok kanan atas). "Kirim undangan email" baru berfungsi setelah SMTP dipasang.</p>
-<form id="inv-f" class="tools"><select id="inv-mode"><option value="create">Buat akun dengan password</option><option value="invite">Kirim undangan email</option></select><input id="inv-email" type="email" placeholder="Email PIC" required autocomplete="off"><select id="inv-role"><option value="client">Akun klien</option><option value="group">Akun grup</option>${isOwner() ? '<option value="master">Admin tim (akses penuh)</option>' : ''}</select><select id="inv-target"></select><input id="inv-name" placeholder="Nama tampilan (opsional)"><input id="inv-pass" type="text" placeholder="Password (min 10 karakter)" minlength="10" autocomplete="off" style="font-family:monospace"><button type="button" class="btn s" id="inv-gen">Buat acak</button><button class="btn" id="inv-go">Buat akun</button></form><p class="err" id="inv-err"></p>
-<div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? (p.id === owner()?.id ? 'Pemilik' : 'Admin tim') : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? 'Semua klien, margin, dan biaya vendor' : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id ? '<span style="color:var(--mu)">Akun Anda' + (isOwner() ? ' (pemilik)' : '') + '</span>' : p.role === 'master' && !isOwner() ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="btn s" data-pw="${e(p.id)}">Ganti password</button> <button class="btn s" data-em="${e(p.id)}">Ganti email</button>`}</td></tr>`).join('')}</table></div></div>`
+<form id="inv-f" class="tools"><select id="inv-mode"><option value="create">Buat akun dengan password</option><option value="invite">Kirim undangan email</option></select><input id="inv-email" type="email" placeholder="Email PIC" required autocomplete="off"><select id="inv-role"><option value="client">Akun klien</option><option value="group">Akun grup</option>${isOwner() ? '<option value="staff">Staf tim (operasional, tanpa angka keuntungan)</option><option value="master">Admin tim (akses penuh)</option>' : ''}</select><select id="inv-target"></select><input id="inv-name" placeholder="Nama tampilan (opsional)"><input id="inv-pass" type="text" placeholder="Password (min 10 karakter)" minlength="10" autocomplete="off" style="font-family:monospace"><button type="button" class="btn s" id="inv-gen">Buat acak</button><button class="btn" id="inv-go">Buat akun</button></form><p class="err" id="inv-err"></p>
+<div class="tw"><table><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Cakupan</th><th>Status</th><th></th></tr>${M.profiles.map((p) => `<tr><td><b>${e(p.email || '–')}</b></td><td>${e(p.display_name || '–')}</td><td>${p.role === 'master' ? (p.id === owner()?.id ? 'Pemilik' : p.staff ? 'Staf tim' : 'Admin tim') : p.role === 'group' ? 'Grup' : 'Klien'}</td><td>${p.role === 'master' ? (p.staff ? 'Semua klien, operasional saja (tanpa biaya vendor, margin, titipan/cashback, Laporan Vendor, Master Klien, Audit Log, Keuntungan Bersih, Finance, CRM)' : 'Semua klien, margin, dan biaya vendor') : p.client_id ? e(cn(p.client_id)) : e(gname(p.group_id)) + ' (' + S.CL.filter((c) => c.grp === p.group_id).map((c) => e(c.nama.replace(/^(PT|CV)\.? /, ''))).join(', ') + ')'}</td><td>${p.active ? '<span class="b ok">Aktif</span>' : '<span class="b er">Nonaktif</span>'}</td><td>${p.id === S.me.id ? '<span style="color:var(--mu)">Akun Anda' + (isOwner() ? ' (pemilik)' : '') + '</span>' : p.role === 'master' && !isOwner() ? '' : `<button class="btn s" data-act="${e(p.id)}">${p.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="btn s" data-pw="${e(p.id)}">Ganti password</button> <button class="btn s" data-em="${e(p.id)}">Ganti email</button>${p.role === 'master' && isOwner() ? ` <button class="btn s" data-stf="${e(p.id)}">${p.staff ? 'Jadikan admin penuh' : 'Jadikan staf'}</button>` : ''}`}</td></tr>`).join('')}</table></div></div>`
 I.mk = () => {
   const fill = () => {
-    const g = $('#inv-role').value === 'group'
-    $('#inv-target').hidden = $('#inv-role').value === 'master'
-    if ($('#inv-role').value === 'master') { $('#inv-mode').value = 'create'; mode() }
+    const g = $('#inv-role').value === 'group', adm = ['master', 'staff'].includes($('#inv-role').value)
+    $('#inv-target').hidden = adm
+    if (adm) { $('#inv-mode').value = 'create'; mode() }
     $('#inv-target').innerHTML = (g ? M.groups.map((x) => [x.id, x.name]) : S.CL.map((x) => [x.id, `${x.id} · ${x.nama}`])).map(([v, n]) => `<option value="${e(v)}">${e(n)}</option>`).join('')
   }
   $('#inv-role').onchange = fill
-  function mode() { const c = $('#inv-mode').value === 'create'; $('#inv-pass').hidden = $('#inv-gen').hidden = !c; $('#inv-pass').required = c; $('#inv-go').textContent = c ? 'Buat akun' : 'Kirim undangan'; if (!c && $('#inv-role').value === 'master') { $('#inv-role').value = 'client'; fill() } }
+  function mode() { const c = $('#inv-mode').value === 'create'; $('#inv-pass').hidden = $('#inv-gen').hidden = !c; $('#inv-pass').required = c; $('#inv-go').textContent = c ? 'Buat akun' : 'Kirim undangan'; if (!c && ['master', 'staff'].includes($('#inv-role').value)) { $('#inv-role').value = 'client'; fill() } }
   $('#inv-mode').onchange = mode
   fill()
   mode()
@@ -1180,7 +1185,7 @@ I.mk = () => {
     $('#inv-err').textContent = ''
     const role = $('#inv-role').value, btn = $('#inv-go'), action = $('#inv-mode').value, password = $('#inv-pass').value
     if (action === 'create' && password.length < 10) return ($('#inv-err').textContent = 'Password minimal 10 karakter.')
-    const body = { action, email: $('#inv-email').value.trim(), role, display_name: $('#inv-name').value.trim(), ...(role === 'master' ? {} : { [role === 'group' ? 'group_id' : 'client_id']: $('#inv-target').value }), ...(action === 'create' ? { password } : {}) }
+    const body = { action, email: $('#inv-email').value.trim(), role, display_name: $('#inv-name').value.trim(), ...(role === 'master' || role === 'staff' ? {} : { [role === 'group' ? 'group_id' : 'client_id']: $('#inv-target').value }), ...(action === 'create' ? { password } : {}) }
     btn.disabled = true
     const { data, error } = await S.sb.functions.invoke('invite-user', { body })
     btn.disabled = false
@@ -1191,7 +1196,7 @@ I.mk = () => {
     }
     await M.reload()
     go('mk')
-    if (action === 'create') showCreds(body.email, password, 'Akun dibuat', role === 'master')
+    if (action === 'create') showCreds(body.email, password, 'Akun dibuat', role === 'master' || role === 'staff')
     else tst(`Undangan terkirim ke ${body.email}.`)
   }
   const rlRead = (tr) => { const f = (k) => tr.querySelector(`[data-rf="${k}"]`).value.trim(), ct = f('cashback_type'); return { price_basis: f('price_basis'), markup_note: f('markup_note') || null, cashback_type: ct, cashback_value: ct === 'TIDAK ADA' ? null : f('cashback_value') || null } }
@@ -1297,6 +1302,17 @@ I.mk = () => {
     if (em) return emDrawer(M.profiles.find((x) => x.id === em.dataset.em))
     const pw = ev.target.closest('[data-pw]')
     if (pw) return pwDrawer(M.profiles.find((x) => x.id === pw.dataset.pw))
+    // Pemilik mengubah admin tim <-> staf (SQL 0037; database menolak akun lain). Tercatat di Audit Log.
+    const sf = ev.target.closest('[data-stf]')
+    if (sf) {
+      const p = M.profiles.find((x) => x.id === sf.dataset.stf), to = !p.staff
+      if (!confirm(to ? `Jadikan ${p.email} STAF?\nAkun ini tidak lagi bisa melihat biaya vendor, margin, titipan/cashback, Laporan Vendor, Master Klien, Audit Log, Keuntungan Bersih, Finance, dan CRM.\nBerlaku saat akun itu memuat ulang halaman.` : `Jadikan ${p.email} ADMIN PENUH?\nAkun ini akan melihat semua angka keuntungan dan biaya vendor.`)) return
+      const { error } = await S.sb.from('profiles').update({ staff: to }).eq('id', p.id).select().single()
+      if (error) return tst('Gagal: ' + (/staff/.test(error.message) && /column/.test(error.message) ? 'jalankan SQL 0037_staff_role.sql dulu' : error.message))
+      p.staff = to
+      tst(to ? `${p.email} sekarang staf` : `${p.email} sekarang admin penuh`)
+      return go('mk')
+    }
     const b = ev.target.closest('[data-act]')
     if (!b) return
     const p = M.profiles.find((x) => x.id === b.dataset.act)
@@ -1391,7 +1407,7 @@ I.kl = () => {
   I.tg = () => {
     iTg()
     const add = () => {
-      const m = $('#pr')?.value; if (!m || !$('#tgr') || $('#tgv')) return
+      const m = $('#pr')?.value; if (isStaff() || !m || !$('#tgr') || $('#tgv')) return
       const l = S.D.filter((d) => d.ymd?.slice(0, 7) === m)
       const vs = ['Lion Parcel', 'ID Express', 'Sicepat'].concat([...new Set(l.map((d) => d.vendor))].filter((v) => !['Lion Parcel', 'ID Express', 'Sicepat'].includes(v)))
       const R = vs.map((v) => {
@@ -1582,6 +1598,8 @@ export { mapShip, mapInv, again, costRow, insSell }
 
 // ---------- Ubah klien pemilik resi (laci resi, khusus master) -------------------------------------
 X.shipAdmin = async (d, dr) => {
+  // Pindah pemilik menghitung ulang biaya internal: khusus admin penuh.
+  if (isStaff()) return
   const box = document.createElement('div')
   box.className = 'c'
   box.style.margin = '14px 0'
@@ -1639,7 +1657,7 @@ const MNS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt
 async function npLoad() {
   const { data, error } = await S.sb.rpc('owner_profit_summary', { p_from: NP.from, p_to: NP.to })
   NP.err = error ? (/owner_profit_summary|function/i.test(error.message) && !/Khusus/.test(error.message) ? 'Jalankan SQL 0016, 0017, lalu 0018 dulu.' : error.message) : ''
-  NP.rows = error ? [] : (data || []).filter((r) => /^KTDEMO/i.test(r.client_id || '') === !!M.demo?.())
+  NP.rows = error ? [] : data || []
   if (!error) logEv('view.owner_profit', `${NP.from}..${NP.to}`, { baris: NP.rows.length })
   again()
 }
@@ -1659,5 +1677,5 @@ I.np = () => {
 
 // Cek Ongkir dan Kalkulator Internal disatukan di admin (user 2026-12-12): tab "Cek Ongkir" memakai versi kalkulator.
 // Portal klien tidak memuat file ini, jadi Cek Ongkir klien tetap seperti sebelumnya.
-V.ok = V.kl
-I.ok = I.kl
+// Staf memakai Cek Ongkir versi klien (harga jual akun klien saja, tanpa biaya vendor/margin).
+{ const vOk = V.ok, iOk = I.ok; V.ok = () => (isStaff() ? vOk() : V.kl()); I.ok = () => (isStaff() ? iOk() : I.kl()) }

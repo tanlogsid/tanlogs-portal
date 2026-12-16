@@ -634,7 +634,7 @@ export async function areaRowsFor(cl, a) {
 }
 // Biaya vendor untuk master/admin tim di Cek Ongkir. Data PKS hanya bisa dibaca akun master (RLS 0022/0023);
 // untuk akun klien query mengembalikan kosong, jadi kolom ini tidak pernah muncul.
-const isMaster = () => S.me?.role === 'master'
+const isMaster = () => S.me?.role === 'master' && !S.me?.staff // staf (SQL 0037): ditolak database juga
 let PKR = null, OKTX = false
 const quoteNet = async (cl) => { const r = await S.sb.from('client_quote_net').select('vendor,service,ours_factor,ko_factor').eq('client_id', cl); return r.error ? [] : r.data }
 async function vendorCostFn(P, raw) {

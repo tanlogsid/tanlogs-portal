@@ -29,9 +29,11 @@ Deno.serve(async (req) => {
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
   const { data: u } = await admin.auth.getUser(token)
   if (!u?.user) return json(401, { error: 'Belum login' })
-  const { data: me, error: meErr } = await admin.from('profiles').select('role, active').eq('id', u.user.id).maybeSingle()
-  if (meErr) return json(500, { error: 'Fungsi tidak bisa membaca profil (' + meErr.message + '). Jalankan SQL 0008_service_role_grants.sql.' })
+  const { data: me, error: meErr } = await admin.from('profiles').select('role, active, staff').eq('id', u.user.id).maybeSingle()
+  if (meErr) return json(500, { error: 'Fungsi tidak bisa membaca profil (' + meErr.message + '). Jalankan SQL 0008_service_role_grants.sql dan 0037_staff_role.sql.' })
   if (!me || me.role !== 'master' || !me.active) return json(403, { error: 'Khusus akun master' })
+  // Akun staf (SQL 0037) tidak mengelola akun (Master Klien khusus admin penuh).
+  if (me.staff) return json(403, { error: 'Akun staf tidak bisa mengelola akun' })
   // Pemilik = akun master pertama. Hanya pemilik yang boleh membuat / mengubah akun admin lain.
   const { data: owner } = await admin.from('profiles').select('id').eq('role', 'master')
     .order('created_at').order('id').limit(1).maybeSingle()
@@ -72,7 +74,9 @@ Deno.serve(async (req) => {
   }
 
   const email = String(b.email ?? '').trim().toLowerCase()
-  const role = b.role === 'group' ? 'group' : b.role === 'master' ? 'master' : 'client'
+  // 'staff' = admin tim operasional (peran master + staff = true), hanya pemilik yang boleh membuat.
+  const staff = b.role === 'staff'
+  const role = b.role === 'group' ? 'group' : b.role === 'master' || staff ? 'master' : 'client'
   if (role === 'master' && !isOwner) return json(403, { error: 'Hanya pemilik yang boleh membuat akun admin tim' })
   if (role === 'master' && action !== 'create') return json(400, { error: 'Akun admin tim dibuat dengan password, bukan undangan email' })
   const client_id = role === 'client' ? String(b.client_id ?? '') : null
@@ -97,13 +101,13 @@ Deno.serve(async (req) => {
   }
 
   const { error: pe } = await admin.from('profiles')
-    .insert({ id: inv.user.id, role, client_id, group_id, display_name, email, active: true })
+    .insert({ id: inv.user.id, role, client_id, group_id, display_name, email, active: true, ...(staff ? { staff: true } : {}) })
   if (pe) {
     await admin.auth.admin.deleteUser(inv.user.id)
     return json(400, { error: 'Gagal membuat profil: ' + pe.message })
   }
   await admin.from('audit_log').insert({
-    actor: u.user.id, action: action === 'create' ? 'account.create' : 'account.invite', target: email, detail: { role, client_id, group_id },
+    actor: u.user.id, action: action === 'create' ? 'account.create' : 'account.invite', target: email, detail: { role: staff ? 'staff' : role, client_id, group_id },
   })
   return json(200, { ok: true })
 })
