@@ -174,6 +174,8 @@ async function loadAll() {
   M.profiles = profiles
   UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, pe: c.pic_email, addr: c.address, logo: c.logo_url }))
   UI.SC = Object.fromEntries(pricing.map((p) => [p.client_id, !!p.service_charge]))
+  // Staf tidak bisa membaca aturan harga; saklar service charge (untuk invoice) diambil lewat fungsi server.
+  if (UI.me?.staff) { const r = await sb.rpc('client_service_charges'); if (!r.error) UI.SC = Object.fromEntries(r.data.map((p) => [p.client_id, !!p.service_charge])) }
   UI.ALL = ships.map(mapShip)
   UI.INV = invoices.map(mapInv)
   UI.PAY = payments

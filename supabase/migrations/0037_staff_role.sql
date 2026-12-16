@@ -156,5 +156,17 @@ end $$;
 revoke all on function public.resolve_issue(text, text) from public, anon;
 grant execute on function public.resolve_issue(text, text) to authenticated;
 
+-- 6) Saklar service charge 1,1% per klien untuk invoice yang dibuat staf (hanya kolom ini dari client_pricing;
+--    markup, cashback, dan dasar harga tetap tertutup).
+create or replace function public.client_service_charges()
+returns table (client_id text, service_charge boolean)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_internal() then raise exception 'Khusus admin'; end if;
+  return query select p.client_id, coalesce(p.service_charge, false) from public.client_pricing p;
+end $$;
+revoke all on function public.client_service_charges() from public, anon;
+grant execute on function public.client_service_charges() to authenticated;
+
 -- Selesai. Cek cepat (hasilnya: semua akun admin lama staff = false):
 select email, display_name, staff, active from public.profiles where role = 'master' order by created_at, id;

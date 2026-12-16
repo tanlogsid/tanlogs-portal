@@ -1500,6 +1500,7 @@ I.bk = () => {
   const ioUpd = () => { const pv = IDXA[$('#io-pv').value] || {}; $('#io-ctl').innerHTML = Object.keys(pv).map((c) => `<option value="${e(c)}">`).join(''); $('#io-arl').innerHTML = (pv[$('#io-ct').value] || []).map((d) => `<option value="${e(d)}">`).join('') }
   $('#io-pv').oninput = ioUpd; $('#io-ct').oninput = ioUpd; ioUpd()
   $('#io-sv').onclick = async () => {
+    if (isStaff()) return ($('#io-err').textContent = 'Data asal hanya bisa diubah admin penuh.')
     const v = { lion_commodity: $('#io-km').value.trim().toUpperCase(), idx_sender_phone: $('#io-ph').value.trim(), idx_sender_address: $('#io-ad').value.trim(), idx_origin_province: $('#io-pv').value.trim(), idx_origin_city: $('#io-ct').value.trim(), idx_origin_area: $('#io-ar').value.trim() }
     if (!(IDXA[v.idx_origin_province]?.[v.idx_origin_city] || []).includes(v.idx_origin_area)) return ($('#io-err').textContent = 'Province / City / Area tidak cocok dengan daftar ID Express. Pilih dari saran yang muncul.')
     const { error } = await S.sb.from('app_settings').upsert(Object.entries(v).map(([key, value]) => ({ key, value })))
