@@ -25,5 +25,5 @@ jobs:
           # Webhook Lion tidak membawa token Supabase; fungsi memeriksa token Lion sendiri.
           # lion-sync memeriksa LION_SYNC_TOKEN; lion-order memeriksa sendiri bahwa pemanggil master aktif.
           for f in lion-webhook lion-sync lion-order; do
-            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --yes
           done
