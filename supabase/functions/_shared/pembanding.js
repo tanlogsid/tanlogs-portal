@@ -14,13 +14,14 @@ export const kelasOf = (vendor, key) => {
   if (vendor === 'Lion Parcel') return key === 'REGPACK' ? 'REG' : key === 'BOSSPACK' || key === 'VIPPACK' ? 'CEPAT' : key === 'BIGPACK' || key === 'JAGOPACK' ? 'KARGO' : null
   if (vendor === 'ID Express') return key === 'REGULER' || key === 'LITE' ? 'REG' : key === 'IDTRUCK' ? 'KARGO' : null
   if (vendor === 'Sicepat') return key === 'REG' ? 'REG' : key === 'BEST' ? 'CEPAT' : key === 'GOKIL' ? 'KARGO' : null
+  if (vendor === 'Indah Cargo') return 'KARGO' // Cargo Darat & Cargo Laut (Bos 2026-12-16: sekelas Bigpack/iDtruck/Gokil)
   return null
 }
 // Layanan pembanding tiap vendor per kelas: [vendor, kode tarif, kunci faktor harga akun (client_quote_factor.service), label]
 const REP = {
   REG: [['Lion Parcel', 'REGPACK', 'REGPACK', 'Regpack'], ['ID Express', 'r', 'REGULER', 'Reguler'], ['Sicepat', 'Reguler', 'REG', 'Reguler']],
   CEPAT: [['Lion Parcel', 'BOSSPACK', 'BOSSPACK', 'Bosspack'], ['Sicepat', 'Best', 'BEST', 'Best']],
-  KARGO: [['Lion Parcel', 'BIGPACK', 'BIGPACK', 'Bigpack'], ['ID Express', 'c', 'IDTRUCK', 'iDtruck'], ['Sicepat', 'Gokil', 'GOKIL', 'Gokil']],
+  KARGO: [['Lion Parcel', 'BIGPACK', 'BIGPACK', 'Bigpack'], ['ID Express', 'c', 'IDTRUCK', 'iDtruck'], ['Sicepat', 'Gokil', 'GOKIL', 'Gokil'], ['Indah Cargo', 'I', 'CARGODARAT', 'Cargo']],
 }
 
 const U = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
@@ -58,11 +59,11 @@ export function resolveCity(dst, P) {
 // Muat tabel publik asal Jakarta Barat dari folder /rates portal. get(path) -> json atau Promise<json|null>.
 export async function loadPublik(get, asal = 'JAKARTA BARAT') {
   const ok = (p) => new Promise((res) => res(get(p))).catch(() => null)
-  const [I, LI, SI] = await Promise.all([ok('idx/idx.json'), ok('lion/idx.json'), ok('sc/idx.json')])
+  const [I, LI, SI, IC] = await Promise.all([ok('idx/idx.json'), ok('lion/idx.json'), ok('sc/idx.json'), ok('indah/rates.json')])
   const oi = I ? Math.max(0, I.o.findIndex((x) => x[0] === asal)) : 0
   const lc = LI?.k?.[asal]?.[0], si = Array.isArray(SI) ? SI.findIndex((x) => base(x) === base(asal)) : -1
   const [T, LO, SR, SG] = await Promise.all([I ? ok(`idx/o/${oi}.json`) : null, lc ? ok(`lion/o/${lc}.json`) : null, si >= 0 ? ok(`sc/r/${si}.json`) : null, si >= 0 ? ok(`sc/g/${si}.json`) : null])
-  return { I, T, lion: LI && LO ? { I: LI, O: LO } : null, sc: SR ? { R: SR, G: SG } : null }
+  return { I, T, lion: LI && LO ? { I: LI, O: LO } : null, sc: SR ? { R: SR, G: SG } : null, indah: IC || null }
 }
 
 const rng = (a, b) => { const x = Number(a), y = Number(b); return x || y ? [x || y, y || x] : null }
@@ -90,6 +91,14 @@ function quote(vendor, svc, c, w, P) {
     if (per) price = per * (svc === 'c' ? Math.max(10, tolKg(w)) : tolKg(w))
     const cnt = new Map(); rows.forEach((i) => { const s = P.I.sla[P.T['s' + svc]?.[i]]; if (s) cnt.set(s, (cnt.get(s) || 0) + 1) })
     const top = [...cnt].sort((p, q) => q[1] - p[1])[0]; if (top) { const m = String(top[0]).match(/(\d+)(?:\D+(\d+))?/); if (m) sla = rng(m[1], m[2] || m[1]) }
+  } else if (vendor === 'Indah Cargo' && P?.indah) {
+    // Tarif kota (baris cabang) Cargo Darat, bila tidak ada median kecamatan; bila tidak ada Darat, Cargo Laut. Asal cabang Tangerang.
+    const key = Object.keys(P.indah.k).find((k) => base(k) === c.name), m = key && P.indah.k[key]
+    const slot = m && (m.D || m.L)
+    if (slot) {
+      const ids = slot._ != null ? [slot._] : Object.values(slot), us = ids.map((i) => P.indah.u[i]).sort((a, b) => a[3] - b[3]), u = us[Math.floor((us.length - 1) / 2)]
+      price = u[3] * Math.max(u[0], tolKg(w)); sla = rng(u[1], u[2])
+    }
   }
   const out = { price, sla }
   qCache.set(ck, out)
@@ -129,7 +138,8 @@ export function pembanding(ships, P, factors = []) {
       per.set(k, g)
       // Harga akun klien di kurir ini (aturan Master Klien lewat faktor Cek Ongkir).
       const a = R.alt.get(k) ?? { vendor: v, svc: label, n: 0, price: 0, smin: 0, smax: 0, sn: 0, ok: true }
-      const f = fx.get(`${s.client_id}|${v}|${fkey}`)
+      // Indah Cargo belum punya faktor harga akun: semua klien = harga publish (Bos 2026-12-16).
+      const f = fx.get(`${s.client_id}|${v}|${fkey}`) ?? (v === 'Indah Cargo' ? 1 : undefined)
       if (f) { a.n++; a.price += Math.max(100, r100(q.price * f)); if (q.sla) { a.smin += q.sla[0]; a.smax += q.sla[1]; a.sn++ } } else a.ok = false
       R.alt.set(k, a)
     }

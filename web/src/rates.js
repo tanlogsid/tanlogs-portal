@@ -114,15 +114,44 @@ export async function idxSla(oKota, dKota, dKec, svc) {
   const m = String(row?.sla || '').match(/(\d+)\D*(\d+)?/)
   return m ? Number(m[2] || m[1]) : null
 }
+// Indah Cargo (vendor baru, perintah Bos 2026-12-16): Cargo Darat & Cargo Laut, tarif publish per kg dari cabang Tangerang
+// (file Quotation Indah Cargo, hanya kolom Harga; biaya vendor after diskon tidak pernah ada di file publik).
+// S&K Indah: berat volume P × L × T ÷ 5.000 (dipilih Bos, bukan ÷4.000), toleransi 0,3 kg, minimal berat per tujuan
+// (kolom Varian, mis. ">10" = minimal 10 kg), packing kayu wajib di atas 30 kg = (P + L + T) ÷ 3 × Rp3.500.
+export const INDAH = 'Indah Cargo'
+export const INDAH_SVC = { D: 'Cargo Darat', L: 'Cargo Laut' }
+// Asal yang dilayani: barang dibawa/di-pickup ke cabang Indah Tangerang, jadi hanya asal Jabodetabek.
+const INDAH_ASAL = /^(JAKARTA|TANGERANG|BEKASI|DEPOK|BOGOR)/
+export const indahPacking = (p, l, t) => (p > 0 && l > 0 && t > 0 ? Math.round(((p + l + t) / 3) * 3500) : 0)
+async function indahQuotes(o, d, kg0) {
+  if (o.kota && !INDAH_ASAL.test(base(o.kota))) return { rows: [] }
+  const T = await getJ('indah/rates.json'); if (!T) return { rows: [] }
+  const k = U(d.kota), b = base(d.kota), key = T.k[k] ? k : Object.keys(T.k).find((x) => base(x) === b)
+  const slot = key && T.k[key]; if (!slot) return { rows: [] }
+  const kc = U(d.kec).replace(/^(KECAMATAN|KEC) /, '')
+  const raw = kg0 && typeof kg0 === 'object' ? (kg0.i ?? kg0.c) : kg0, act = kg0 && typeof kg0 === 'object' ? Number(kg0.act) || 0 : Number(kg0) || 0
+  const dim = (kg0 && kg0.dim) || [], pk = act > 30 ? indahPacking(...dim) : 0
+  const rows = []
+  for (const via of ['D', 'L']) {
+    const m = slot[via]; if (!m) continue
+    const i = kc && m[kc] != null ? m[kc] : m._; if (i == null) continue
+    const [mn, s1, s2, per] = T.u[i], tk = tolKg(raw), kk = Math.max(mn, tk), base0 = per * kk
+    const terms = [`Kargo per kg, minimal ${mn} kg`, 'Berat volume P × L × T ÷ 5.000; pembulatan toleransi 0,3 kg', 'Dikirim dari cabang Indah Cargo Tangerang']
+    if (act > 30) terms.push(pk ? `Wajib packing kayu (di atas 30 kg): (P + L + T) ÷ 3 × Rp3.500 = ${rp(pk)}, sudah termasuk` : 'Wajib packing kayu (di atas 30 kg): isi P × L × T agar biayanya ikut dihitung')
+    terms.push('Belum termasuk biaya karantina, biaya terusan, dan handling surcharge')
+    rows.push({ vendor: INDAH, svc: INDAH_SVC[via], label: INDAH_SVC[via], kg: kk, raw, base: base0, fwd: 0, pk, pub: base0 + pk, sla: slaTxt([s1, s2]), slaParts: '', notes: [`Tarif ${rp(per)}/kg, minimal ${mn} kg${m[kc] == null ? ' (tarif kota)' : ''}`], terms, area: `${kc && m[kc] != null ? d.kec + ', ' : ''}${key}` })
+  }
+  return { rows }
+}
 export async function publishQuotes(o, d, kg) {
-  const [L, Sc, Ix] = await Promise.all([lionQuotes(o, d, kg), scQuotes(o, d, kg), idxQuotes(o, d, kg)])
-  return { rows: [...L.rows, ...Sc.rows, ...Ix.rows], errs: [L.err, Sc.err, Ix.err].filter(Boolean), lion: L }
+  const [L, Sc, Ix, Ic] = await Promise.all([lionQuotes(o, d, kg), scQuotes(o, d, kg), idxQuotes(o, d, kg), indahQuotes(o, d, kg).catch(() => ({ rows: [] }))])
+  return { rows: [...L.rows, ...Sc.rows, ...Ix.rows, ...Ic.rows], errs: [L.err, Sc.err, Ix.err].filter(Boolean), lion: L }
 }
 // Pembulatan berat ID Express (S&K resmi): toleransi 0,30 kg, 0–1,30 = 1 kg, 1,31–2,30 = 2 kg, dst.
 export const idxKg = (w) => tolKg(w)
 // Syarat & ketentuan yang ditampilkan di Cek Ongkir / Kalkulator.
 export const TERMS = {
-  umum: ['Berat ditagih = yang lebih besar antara berat aktual dan berat volume. Berat volume = P × L × T ÷ 6.000, kecuali layanan kargo (ID Express iDtruck, Lion Bigpack & Jagopack, Sicepat Gokil) ÷ 4.000. Dibulatkan per layanan.', 'Harga di sini adalah perkiraan sesuai harga akun Anda; tagihan final mengikuti berat dan data di resi serta invoice.', 'Asuransi opsional: 0,3% dari nilai barang (ditagih terpisah, tidak dihitung dalam cashback).', 'SLA adalah estimasi hari kerja sejak paket diproses vendor, belum termasuk hari libur, force majeure, dan kendala alamat.', 'Paket wajib dikemas dengan baik; isi dan nilai barang wajib diisi dengan benar.'],
+  umum: ['Berat ditagih = yang lebih besar antara berat aktual dan berat volume. Berat volume = P × L × T ÷ 6.000, kecuali layanan kargo (ID Express iDtruck, Lion Bigpack & Jagopack, Sicepat Gokil) ÷ 4.000 dan Indah Cargo (Cargo Darat & Cargo Laut) ÷ 5.000. Dibulatkan per layanan.', 'Harga di sini adalah perkiraan sesuai harga akun Anda; tagihan final mengikuti berat dan data di resi serta invoice.', 'Asuransi opsional: 0,3% dari nilai barang (ditagih terpisah, tidak dihitung dalam cashback).', 'SLA adalah estimasi hari kerja sejak paket diproses vendor, belum termasuk hari libur, force majeure, dan kendala alamat.', 'Paket wajib dikemas dengan baik; isi dan nilai barang wajib diisi dengan benar.'],
   'Lion Parcel': [
     'Berat ditagih = yang lebih besar antara berat aktual dan berat volume (P × L × T ÷ 6.000; Bigpack dan Jagopack ÷ 4.000).',
     'Pembulatan berat untuk semua layanan Lion (toleransi 0,30 kg): 1,30 kg dibulatkan ke 1 kg, mulai 1,31 kg dibulatkan ke 2 kg, dan seterusnya.',
@@ -143,6 +172,14 @@ export const TERMS = {
       'Klaim barang rusak atau hilang pada REGPACK diajukan maksimal 7 hari setelah paket diterima.',
       'INTERPACK: wajib melampirkan foto paket; identitas penerima dapat diminta untuk verifikasi; proses customs clearance dapat memengaruhi waktu tempuh dan meminta dokumen tambahan.',
     ] },
+  ],
+  'Indah Cargo': [
+    'Cargo Darat (Sumatra, Jawa, Bali, NTB) dan Cargo Laut (Kalimantan, Sulawesi, Maluku, Nusa Tenggara, Papua, kepulauan): tarif per kg dari cabang Indah Cargo Tangerang, minimal berat sesuai tujuan (umumnya 10 kg).',
+    'Berat volume untuk paket kemasan besar: P × L × T (cm) ÷ 5.000. Pembulatan berat: kelebihan di atas 0,3 kg dibulatkan ke atas.',
+    'Harga belum termasuk biaya karantina, biaya terusan, dan handling surcharge.',
+    'Berat di atas 30 kg dan/atau barang mudah pecah wajib packing kayu: (P + L + T) ÷ 3 × Rp3.500.',
+    'Ganti rugi barang hilang tanpa asuransi: 10× ongkos kirim, maksimal Rp1.000.000. Dengan asuransi (premi dari nilai barang), penggantian sesuai harga barang, maksimal Rp1.000.000.000.',
+    'Estimasi waktu (lead time) sesuai tujuan; Cargo Laut umumnya 1–4 minggu.',
   ],
   Sicepat: ['Reguler dan Best: tarif per kg dengan minimal berat sesuai tujuan. Gokil (kargo): harga kg pertama sesuai minimal berat (umumnya 10 kg), lalu per kg.', 'Packing kayu: (P+5) + (L+5) + (T+5) × Rp1.300, minimum Rp14.672 (ketentuan Sicepat).', 'Ganti rugi tanpa asuransi maksimal 10× ongkir atau harga barang (diambil yang terendah), maksimal Rp1.000.000; dokumen maksimal Rp50.000. Dengan asuransi maksimal Rp50.000.000.', 'Klaim: kehilangan total maksimal 14 hari kalender, kehilangan sebagian 2 hari kalender, kerusakan 2 hari kerja.', 'Barang berbahaya dan barang terlarang (narkotika, senjata, emas/logam mulia, uang tunai, makanan mudah busuk, hewan, dll.) tidak diterima.'],
   'ID Express': [
