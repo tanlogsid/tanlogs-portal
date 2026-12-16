@@ -1679,4 +1679,5 @@ I.np = () => {
 // Cek Ongkir dan Kalkulator Internal disatukan di admin (user 2026-12-12): tab "Cek Ongkir" memakai versi kalkulator.
 // Portal klien tidak memuat file ini, jadi Cek Ongkir klien tetap seperti sebelumnya.
 // Staf memakai Cek Ongkir versi klien (harga jual akun klien saja, tanpa biaya vendor/margin).
-{ const vOk = V.ok, iOk = I.ok; V.ok = () => (isStaff() ? vOk() : V.kl()); I.ok = () => (isStaff() ? iOk() : I.kl()) }
+// Mode demo (presentasi ke calon klien) juga memakai versi klien: harga publish, tanpa kolom internal.
+{ const cv = () => isStaff() || !!M.demo?.(), vOk = V.ok, iOk = I.ok; V.ok = () => (cv() ? vOk() : V.kl()); I.ok = () => (cv() ? iOk() : I.kl()) }

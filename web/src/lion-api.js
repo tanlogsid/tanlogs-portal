@@ -180,10 +180,10 @@ async function toShipments(list, account) {
     new MutationObserver(add).observe($('#cx'), { childList: true })
   }
   // Cek Ongkir admin: tarif langsung dari API Lion (khusus master).
-  V.ok = () => vOk() + (on() && !staff() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun B2C dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><span class="mu">Akun B2C</span><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
+  V.ok = () => vOk() + (on() && !staff() && !M.demo?.() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun B2C dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><span class="mu">Akun B2C</span><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
   I.ok = () => {
     iOk()
-    if (!on() || staff() || !$('#ln-fee')) return
+    if (!on() || staff() || M.demo?.() || !$('#ln-fee')) return
     const fill = () => { if (!$('#ln-dst').dataset.edit) $('#ln-dst').value = [$('#af-dkc').value, $('#af-dk').value].map(AN).filter(Boolean).join(', ') }
     $('#ln-dst').oninput = () => ($('#ln-dst').dataset.edit = '1'); fill()
     for (const id of ['af-dk', 'af-dkc']) $('#' + id)?.addEventListener('change', fill)
