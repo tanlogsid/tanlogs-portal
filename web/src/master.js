@@ -771,7 +771,7 @@ export async function backfillRcv(opt = {}) {
       const h = dupH((raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()))
       const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null; if (!kind) continue
       for (const r0 of raw.slice(1)) {
-        const r = Object.fromEntries(h.map((k, i) => [k, r0[i] ?? undefined])), x = { ...ROWS[kind](r), ...RCV[kind](r) }
+        const r = Object.fromEntries(h.map((k, i) => [k, r0[i] ?? undefined])), x = { ...ROWS[kind](r), ...rcvOf(kind, r) }
         if (!x.awb || !byAwb.has(x.awb)) continue
         const o = found.get(x.awb) || {}
         for (const k of ['rcv', 'rcvPod', 'addr', 'ext']) if (!o[k] && x[k]) o[k] = x[k]
@@ -832,7 +832,7 @@ I.vd = () => {
       const miss = NEED[kind].filter((n) => !h.includes(n))
       if (miss.length) { info.push({ f, label, n: j.length, note: 'Kolom tidak ditemukan: ' + miss.join(', '), bad: 1 }); continue }
       const prio = label.endsWith('biaya') ? 0 : label.endsWith('detail') ? 1 : kind === 'ID Express' ? 2 : 3
-      parsed.push({ kind, prio, f, rows: j.map((r) => ({ ...ROWS[kind](r), ...RCV[kind](r), kind })) })
+      parsed.push({ kind, prio, f, rows: j.map((r) => ({ ...ROWS[kind](r), ...rcvOf(kind, r), kind })) })
       if (kind === 'Lion Parcel') daily = (daily || []).concat(j)
       info.push({ f, label, n: j.length, note: 'OK' })
     }
@@ -965,6 +965,10 @@ const RCV = {
   'Lion Parcel (portal)': (r) => ({ rcv: txt(r['nama penerima']), rcvPod: txt(r['nama penerima #2']), addr: txt(r['alamat penerima']) }),
   'ID Express': (r) => ({ rcv: txt(r['penerima']), addr: txt(r['alamat penerima']) }),
 }
+// Berlaku untuk semua vendor (Bos 2026-12-16): format vendor baru (mis. Excel Sicepat nanti) dibaca dengan nama kolom umum.
+const pick = (r, ks) => { for (const k of ks) { const v = txt(r[k]); if (v) return v } return null }
+const RCVGEN = (r) => ({ rcv: pick(r, ['nama penerima', 'penerima', 'consignee name', 'consignee', 'recipient name', 'receiver name']), addr: pick(r, ['alamat penerima', 'consignee address', 'recipient address', 'alamat tujuan', 'alamat']), ext: pick(r, ['no referensi', 'nomor referensi', 'no ref', 'external number', 'nomor order', 'no order', 'reference']) })
+const rcvOf = (kind, r) => (RCV[kind] || RCVGEN)(r)
 const NEED = {
   'Lion Parcel': ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status', 'shipper name'],
   'Lion Parcel (portal)': ['nomor stt', 'tanggal booking', 'kota tujuan', 'berat kena biaya', 'status terakhir'],
