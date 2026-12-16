@@ -30,7 +30,10 @@ export async function idxGetTracking(nos: string[]) {
   try { return JSON.parse(t2) } catch {
     const title = (t2.match(/<title>([^<]*)<\/title>/i) || t.match(/<title>([^<]*)<\/title>/i) || [])[1] || ''
     const cf = /cloudflare/i.test(t + t2) ? ' (diblokir Cloudflare/firewall ID Express)' : ''
-    return { code: -1, desc: `HTTP ${r.status}/${r2.status}: ${title.trim() || t2.slice(0, 120).replace(/\s+/g, ' ')}${cf}` }
+    // Data diagnosis untuk tim IT ID Express (tidak memuat kunci): Ray ID Cloudflare dan jenis penolakan.
+    const ray = [r.headers.get('cf-ray'), r2.headers.get('cf-ray')].filter(Boolean).join(', ') || (t2.match(/Ray ID:\s*(?:<[^>]*>)*\s*([0-9a-f]+)/i) || [])[1] || ''
+    const mit = r2.headers.get('cf-mitigated') || r.headers.get('cf-mitigated') || ''
+    return { code: -1, desc: `HTTP ${r.status}/${r2.status}: ${title.trim() || t2.slice(0, 120).replace(/\s+/g, ' ')}${cf}`, cf_ray: ray, cf_mitigated: mit, waktu_utc: new Date().toISOString() }
   }
 }
 
