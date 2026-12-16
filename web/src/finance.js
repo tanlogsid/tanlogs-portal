@@ -27,7 +27,7 @@ const ymEnd = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-
 const isDemo = (id) => /^KTDEMO/i.test(id || '')
 // Daftar bawaan dipakai bila SQL 0032 (tabel fin_categories) belum dijalankan.
 const DEF_CAT = [...['Gaji', 'Sewa', 'Listrik & Internet', 'Bensin & Transport', 'e-Meterai', 'Packing', 'Marketing', 'Pajak', 'Bank & Admin', 'Lain-lain'].map((nama) => ({ jenis: 'biaya', nama })),
-  ...['Lion Parcel', 'ID Express', 'Sicepat'].map((nama) => ({ jenis: 'vendor', nama }))]
+  ...['Lion Parcel', 'ID Express', 'Sicepat', 'Indah Cargo'].map((nama) => ({ jenis: 'vendor', nama }))]
 const logEv = (action, target, detail) => sb.rpc('log_event', { p_action: action, p_target: target ?? null, p_detail: detail ?? null }).then(() => {}, () => {})
 let toastT
 const tst = (msg) => { let t = $('#tst'); if (!t) { t = document.createElement('div'); t.id = 'tst'; t.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1f1a1c;color:#fff;padding:10px 16px;border-radius:10px;z-index:60;font-size:13px'; document.body.append(t) } t.textContent = msg; show(t, true); clearTimeout(toastT); toastT = setTimeout(() => show(t, false), 3500) }

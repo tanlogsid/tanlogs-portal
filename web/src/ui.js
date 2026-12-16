@@ -6,7 +6,7 @@
 import writeExcelFile from 'write-excel-file/browser'
 import { readSheet } from 'read-excel-file/universal-single-thread'
 import { vendorTariff, tariffDests, LION_SVC } from './tariff.js'
-import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg, tolKg, isCargoSvc } from './rates.js'
+import { publishQuotes, kotaList, kecList, kelList, TERMS, idxKg, tolKg, isCargoSvc, INDAH } from './rates.js'
 import { raporData, raporHtml, bulanLabel } from '../../supabase/functions/_shared/rapor.js'
 import { loadPublik, KELAS_LABEL } from '../../supabase/functions/_shared/pembanding.js'
 
@@ -561,12 +561,12 @@ const BF = [
   { k: 'kec', h: 'Kecamatan', syn: ['kecamatan', 'kec', 'district', 'subdistrict'], ex: ['Sumur Bandung', 'Tembalang'], note: 'Opsional, membantu kurir.' },
   { k: 'city', h: 'Kota/Kabupaten Tujuan', req: 1, syn: ['kota kabupaten tujuan', 'kota tujuan', 'kota', 'kabupaten', 'kota kabupaten', 'tujuan', 'destinasi', 'city', 'destination'], ex: ['Bandung', 'Semarang'], note: 'Nama kota atau kabupaten tujuan.' },
   { k: 'zip', h: 'Kode Pos', syn: ['kode pos', 'kodepos', 'zip', 'postal code'], ex: ['40111', '50275'], note: 'Opsional.' },
-  { k: 'p', h: 'Panjang (cm)', syn: ['panjang cm', 'panjang', 'p', 'length'], ex: [30, 40], note: 'Opsional. Untuk berat volume (P × L × T ÷ 6.000; layanan kargo ÷ 4.000).' },
+  { k: 'p', h: 'Panjang (cm)', syn: ['panjang cm', 'panjang', 'p', 'length'], ex: [30, 40], note: 'Opsional. Untuk berat volume (P × L × T ÷ 6.000; layanan kargo ÷ 4.000; Indah Cargo ÷ 5.000).' },
   { k: 'l', h: 'Lebar (cm)', syn: ['lebar cm', 'lebar', 'l', 'width'], ex: [20, 30], note: 'Opsional.' },
   { k: 't', h: 'Tinggi (cm)', syn: ['tinggi cm', 'tinggi', 't', 'height'], ex: [10, 25], note: 'Opsional.' },
   { k: 'kg', h: 'Berat (kg)', req: 1, syn: ['berat kg', 'berat', 'weight', 'berat kg aktual', 'kg'], ex: [1, 2.5], note: 'Berat aktual dalam kilogram, mis. 1 atau 2,5. Yang ditagih adalah yang lebih besar antara berat aktual dan berat volume, dibulatkan ke atas.' },
   { k: 'svc', h: 'Layanan', req: 1, syn: ['layanan', 'service', 'produk', 'jenis layanan', 'servis'], ex: ['REGPACK', 'REG'], note: 'Contoh Lion Parcel: REGPACK / BOSSPACK / JAGOPACK / BIGPACK. ID Express: Reguler / iDtruck. Sicepat: REG / BEST / GOKIL.' },
-  { k: 'vend', h: 'Vendor', syn: ['vendor', 'ekspedisi', 'kurir', 'courier', 'jasa kirim'], ex: ['Lion Parcel', 'Sicepat'], note: 'Opsional: Lion Parcel / ID Express / Sicepat. Bila kosong ditebak dari Layanan.' },
+  { k: 'vend', h: 'Vendor', syn: ['vendor', 'ekspedisi', 'kurir', 'courier', 'jasa kirim'], ex: ['Lion Parcel', 'Sicepat'], note: 'Opsional: Lion Parcel / ID Express / Sicepat / Indah Cargo. Bila kosong ditebak dari Layanan.' },
   { k: 'isi', h: 'Isi Barang', req: 1, syn: ['isi barang', 'isi', 'isi paket', 'barang', 'deskripsi', 'deskripsi barang', 'nama barang', 'contents', 'item'], ex: ['Pakaian', 'Sparepart motor'], note: 'Jenis barang di dalam paket.' },
   { k: 'nv', h: 'Nilai Barang (Rp)', syn: ['nilai barang rp', 'nilai barang', 'harga barang', 'nilai', 'goods value'], ex: [150000, 2000000], note: 'Opsional. Isi bila barang ingin diasuransikan.' },
   { k: 'note', h: 'Catatan', syn: ['catatan', 'keterangan', 'note', 'notes', 'instruksi'], ex: ['', 'Mohon diasuransikan'], note: 'Opsional, catatan untuk tim TANLOGSID.' },
@@ -577,7 +577,7 @@ const bookClient = () => S.U.cl || (S.U.cls.length === 1 ? S.U.cls[0] : null)
 // Vendor dari layanan bila kolom Vendor kosong.
 const vendOf = (v, svc) => {
   const x = String(v || '').toLowerCase(), s = String(svc || '').toLowerCase().replace(/[^a-z]/g, '')
-  if (/lion/.test(x)) return 'Lion Parcel'; if (/id ?ex|idx/.test(x)) return 'ID Express'; if (/sicepat|si cepat/.test(x)) return 'Sicepat'
+  if (/lion/.test(x)) return 'Lion Parcel'; if (/id ?ex|idx/.test(x)) return 'ID Express'; if (/sicepat|si cepat/.test(x)) return 'Sicepat'; if (/indah/.test(x)) return INDAH
   if (/pack$|^(regpack|bosspack|jagopack|bigpack|onepack|interpack|dokpack)/.test(s)) return 'Lion Parcel'
   if (/^(reguler|idtruck|idlite|idday|idnextday|standard)$/.test(s)) return 'ID Express'
   if (/^(reg|best|gokil|siuntung|halu|cargo|sds)$/.test(s)) return 'Sicepat'
@@ -588,8 +588,9 @@ const dnorm = (v) => String(v ?? '').toLowerCase().replace(/kota administrasi|ka
 const snorm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z]/g, '')
 // Berat ditagih = maks(berat aktual, P×L×T/div), dibulatkan ke atas per kg. div 6000; layanan kargo 4000 (user 2026-12-11).
 // raw4/vol4/kg4/idx4 = versi ÷4000 untuk layanan kargo (iDtruck, Bigpack, Jagopack, Gokil).
-export const bkKg = (kg, p, l, t, div = 6000) => { const dm = p > 0 && l > 0 && t > 0 ? p * l * t : 0, vol = dm / div, vol4 = dm / 4000, raw = Math.max(Number(kg) || 0, vol), raw4 = Math.max(Number(kg) || 0, vol4); return { vol: Math.round(vol * 100) / 100, kg: kgUp(raw), idx: idxKg(raw), raw, vol4: Math.round(vol4 * 100) / 100, raw4, kg4: kgUp(raw4), idx4: idxKg(raw4) } }
-export const bkKgFor = (w, vendor, svc) => (isCargoSvc(vendor, svc) ? { raw: w.raw4, kg: w.kg4, idx: w.idx4 } : { raw: w.raw, kg: w.kg, idx: w.idx })
+// raw5/vol5 = versi ÷5000 untuk Indah Cargo (S&K Indah, dipilih Bos 2026-12-16). act/dim untuk packing kayu Indah.
+export const bkKg = (kg, p, l, t, div = 6000) => { const dm = p > 0 && l > 0 && t > 0 ? p * l * t : 0, vol = dm / div, vol4 = dm / 4000, vol5 = dm / 5000, raw = Math.max(Number(kg) || 0, vol), raw4 = Math.max(Number(kg) || 0, vol4), raw5 = Math.max(Number(kg) || 0, vol5); return { vol: Math.round(vol * 100) / 100, kg: kgUp(raw), idx: idxKg(raw), raw, vol4: Math.round(vol4 * 100) / 100, raw4, kg4: kgUp(raw4), idx4: idxKg(raw4), vol5: Math.round(vol5 * 100) / 100, raw5, idx5: tolKg(raw5), act: Number(kg) || 0, dim: [p, l, t] } }
+export const bkKgFor = (w, vendor, svc) => (vendor === INDAH ? { raw: w.raw5, kg: w.idx5, idx: w.idx5 } : isCargoSvc(vendor, svc) ? { raw: w.raw4, kg: w.kg4, idx: w.idx4 } : { raw: w.raw, kg: w.kg, idx: w.idx })
 // Estimasi ongkir per akun: harga/kg dari kiriman terakhir akun ini ke tujuan + layanan yang sama (harga yang memang ditagihkan ke akun ini).
 // Admin memakai X.estBook dulu (tarif publish resmi untuk klien publish rate).
 export const estBook = (cl, vendor, svc, city, kg) => {
@@ -612,7 +613,7 @@ export const quoteTariff = (cl, vendor, svc, city, kg) => {
   if (!t) return null
   return { price: Math.round((t.price * Number(f.factor)) / 100) * 100, how: 'tarif ' + vendor + ' ' + k + ' sesuai harga akun' }
 }
-const bkIns = (cl, vendor, nv) => (nv > 0 ? Math.round(nv * (cl === 'KT100102' ? ({ 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025 }[vendor] || 0.003) : 0.003)) : 0)
+const bkIns = (cl, vendor, nv) => (nv > 0 ? Math.round(nv * (cl === 'KT100102' ? ({ 'Lion Parcel': 0.0027, 'ID Express': 0.002, Sicepat: 0.0025, [INDAH]: 0.002 }[vendor] || 0.003) : 0.003)) : 0)
 const bkTpl = () => {
   const hd = (t, req) => ({ value: t + (req ? ' *' : ''), fontWeight: 'bold', color: '#FFFFFF', backgroundColor: req ? '#800020' : '#8A6D74' })
   const book = [BF.map((f) => hd(f.h, f.req)), ...[0, 1].map((i) => BF.map((f) => (f.k === 'phone' || f.k === 'zip' ? { value: String(f.ex[i]), type: String } : f.ex[i] === '' ? null : f.ex[i])))]
@@ -647,7 +648,7 @@ const parseBook = (raw, ov) => {
     const num = (v) => Number(String(v || '').toLowerCase().replace(/[a-z]/g, '').replace(',', '.').trim()) || 0
     o.pn = num(o.p); o.ln = num(o.l); o.tn = num(o.t); o.nvn = Number(String(o.nv || '').replace(/[^\d]/g, '')) || 0
     o.vendor = vendOf(o.vend, o.svc)
-    const w = bkKg(o.kgn, o.pn, o.ln, o.tn, isCargoSvc(o.vendor, o.svc) ? 4000 : 6000); o.vol = w.vol; o.ck = w.kg
+    const w = bkKg(o.kgn, o.pn, o.ln, o.tn, o.vendor === INDAH ? 5000 : isCargoSvc(o.vendor, o.svc) ? 4000 : 6000); o.vol = w.vol; o.ck = w.kg
     o.miss = BF.filter((f) => f.req && (f.k === 'kg' ? !(o.kgn > 0) : !o[f.k])).map((f) => f.h)
     if (o.phone && !/^(0|62)\d{7,14}$/.test(o.phone) && !o.miss.includes('No HP Penerima')) o.miss.push('No HP tidak valid')
   })
@@ -696,11 +697,12 @@ export const termsHtml = (vendors) => `<details style="margin-top:12px"><summary
 // Hasil untuk klien: tarif publish per area × faktor harga akun; ID Express dari riwayat akun.
 export async function areaRowsFor(cl, a) {
   const w = bkKg(Number(a.kg) || 0, Number(a.p) || 0, Number(a.l) || 0, Number(a.t) || 0), nv = Number(a.nv) || 0
-  const P = await publishQuotes({ kota: a.ok, kec: a.okc }, { kota: a.dk, kec: a.dkc, kel: a.dkl }, { n: w.raw, c: w.raw4 })
+  const P = await publishQuotes({ kota: a.ok, kec: a.okc }, { kota: a.dk, kec: a.dkc, kel: a.dkl }, { n: w.raw, c: w.raw4, i: w.raw5, act: w.act, dim: w.dim })
   const out = []
   // Akun demo (KTDEMO...): selalu harga publish / website, tanpa faktor harga akun (perintah Bos 2026-12-16).
   const demo = /^KTDEMO/i.test(String(cl || ''))
-  for (const r of P.rows) { const f = demo ? { factor: 1 } : S.QF.find((q) => q.client_id === cl && q.vendor === r.vendor && q.service === svcKey(r.vendor, r.svc)); out.push({ ...r, price: f && r.pub ? Math.round((r.pub * Number(f.factor)) / 100) * 100 : null, ins: bkIns(cl, r.vendor, nv) }) }
+  // Indah Cargo: semua akun memakai harga publish (faktor 1) sampai ada rumus harga Indah per klien (perintah Bos 2026-12-16).
+  for (const r of P.rows) { const f = demo ? { factor: 1 } : S.QF.find((q) => q.client_id === cl && q.vendor === r.vendor && q.service === svcKey(r.vendor, r.svc)) || (r.vendor === INDAH ? { factor: 1 } : null); out.push({ ...r, price: f && r.pub ? Math.round((r.pub * Number(f.factor)) / 100) * 100 : null, ins: bkIns(cl, r.vendor, nv) }) }
   if (demo) return { w, P, out }
   const seen = new Set(out.map((o) => o.vendor + '|' + svcKey(o.vendor, o.svc)))
   for (const d of S.ALL) { if (d.cl !== cl || dnorm(d.dst) !== dnorm(a.dk)) continue; const k = d.vendor + '|' + svcKey(d.vendor, d.svc); if (seen.has(k)) continue; seen.add(k); const wk = bkKgFor(w, d.vendor, d.svc), kk = d.vendor === 'ID Express' ? wk.idx : wk.kg, r = estBook(cl, d.vendor, d.svc, a.dk, kk); if (r) out.push({ vendor: d.vendor, svc: d.svc, label: d.svc, kg: kk, pub: null, price: r.price, ins: bkIns(cl, d.vendor, nv), sla: '', slaParts: '', notes: [r.how], hist: true, ...(d.vendor === 'ID Express' ? { terms: ['Perkiraan dari kiriman Anda sebelumnya ke kota ini', 'Berat dibulatkan dengan toleransi 0,30 kg (0–1,30 kg = 1 kg)'] } : {}) }) }
@@ -727,7 +729,8 @@ async function vendorCostFn(P, raw) {
       return Math.round(t.flat ? Number(t.rate) : Number(t.rate) * o.kg) + Math.round(((Number(pick(fo.data, o.svc, oa.kota)?.fwd_origin) || 0) + (Number(pick(fd.data, o.svc, da.kota)?.fwd_dest) || 0)) * (o.raw != null ? tolKg(o.raw) : tk))
     }
     const f = PKR.find((x) => x.vendor === o.vendor && x.service === svcKey(o.vendor, o.svc))
-    return f && o.pub ? Math.round(o.pub * Number(f.ratio)) : null
+    // Packing kayu (Indah) diteruskan penuh, tidak ikut diskon vendor.
+    return f && o.pub ? Math.round((o.pub - (o.pk || 0)) * Number(f.ratio)) + (o.pk || 0) : null
   }
 }
 // Rekomendasi kurir (perintah Bos 2026-12-15): termurah, tercepat, dan paling tepat waktu ke kota ini dari riwayat kiriman akun ini sendiri.
@@ -763,13 +766,14 @@ I.ok = () => {
     const { w, P, out } = await areaRowsFor(cl, a), L = out.filter((o) => o.price).sort((x, y) => x.price + x.ins - (y.price + y.ins)), nv = Number(a.nv) || 0
     const VC = /^KTDEMO/i.test(cl) ? null : await vendorCostFn(P, w.raw).catch(() => null), QN = VC ? await quoteNet(cl) : [], tx = VC && OKTX
     // Keuntungan bersih per kiriman (master/admin tim): harga kita − biaya vendor − cashback dipotong + selisih asuransi − pajak vendor 1,1% (bila dicentang).
-    L.forEach((o) => { o.vc = VC ? VC(o) : null; if (!o.vc) return; const n = QN.find((q) => q.vendor === o.vendor && q.service === svcKey(o.vendor, o.svc)), pub = o.pub || o.price
-      o.ours = n ? Math.min(o.price, Math.round(pub * Number(n.ours_factor))) : o.price; o.tit = o.price - o.ours; o.ko = n ? Math.round(pub * Number(n.ko_factor)) : 0
+    L.forEach((o) => { o.vc = VC ? VC(o) : null; if (!o.vc) return; const n = QN.find((q) => q.vendor === o.vendor && q.service === svcKey(o.vendor, o.svc)), pk = o.pk || 0, pub = (o.pub || o.price) - pk
+      // Packing kayu tidak pernah dihitung dalam cashback/titipan.
+      o.ours = n ? Math.min(o.price, Math.round(pub * Number(n.ours_factor)) + pk) : o.price; o.tit = o.price - o.ours; o.ko = n ? Math.round(pub * Number(n.ko_factor)) : 0
       const ir = PKR.find((x) => x.vendor === o.vendor && x.service === 'ASURANSI'); o.insC = nv > 0 && ir ? Math.round(nv * Number(ir.ratio)) : 0; o.tax = tx ? Math.round(o.vc * 0.011) : 0
       o.net = o.ours - o.vc - o.ko + o.ins - o.insC - o.tax })
     const SLS = L.filter((o) => slaMax(o.sla) != null), FAST = SLS.length ? SLS.reduce((x, o) => (slaMax(o.sla) < slaMax(x.sla) || (slaMax(o.sla) === slaMax(x.sla) && o.price + o.ins < x.price + x.ins) ? o : x)) : null
-    $('#ok-r').innerHTML = `<p>Berat aktual <b>${String(a.kg).replace('.', ',')} kg</b>${w.vol ? ` · volume <b>${String(w.vol).replace('.', ',')} kg</b> (÷6.000) / <b>${String(w.vol4).replace('.', ',')} kg</b> (÷4.000, layanan kargo)` : ''} · dibulatkan per layanan, lihat kolom berat${P.lion.da ? ` · tujuan <b>${e((P.lion.da.kel ? P.lion.da.kel + ', ' : '') + P.lion.da.kec + ', ' + P.lion.da.kota)}</b>` : ''}</p>${P.errs.length ? `<p class="mu">${e(P.errs.join(' · '))}</p>` : ''}` +
-      (L.length ? recoBox(L, cl, a.dk) + `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Berat ditagih</th><th>Ongkir</th>${nv ? '<th>Asuransi</th>' : ''}<th>Total</th>${VC ? '<th>🔒 Biaya vendor</th><th>🔒 Titipan</th><th>🔒 Cashback dipotong</th><th>🔒 Keuntungan bersih</th>' : ''}<th>Estimasi SLA</th><th>Ketentuan layanan</th></tr>${L.map((o, i) => `<tr><td><b>${e(o.vendor)}</b>${i === 0 ? ' <span class="b ok">Termurah</span>' : ''}${o === FAST && i !== 0 ? ' <span class="b wa">Tercepat</span>' : ''}</td><td>${e(o.label)}</td><td>${o.kg} kg</td><td>${rp(o.price)}</td>${nv ? `<td>${rp(o.ins)}</td>` : ''}<td><b>${rp(o.price + o.ins)}</b></td>${VC ? `<td>${o.vc ? rp(o.vc) : '–'}</td><td>${o.vc && o.tit ? rp(o.tit) : '–'}</td><td>${o.vc && o.ko ? '−' + rp(o.ko) : '–'}</td><td style="color:var(--${o.vc && o.net < 0 ? 'er' : 'ok'})"><b>${o.vc ? rp(o.net) + ` (${((o.net / (o.ours || 1)) * 100).toFixed(1).replace('.', ',')}%)` : '–'}</b></td>` : ''}<td>${e(o.sla || '–')}${o.slaParts ? `<br><small style="color:var(--mu)">${e(o.slaParts)}</small>` : ''}</td><td style="white-space:normal;min-width:220px"><small>${e((o.terms || (o.hist ? ['Perkiraan dari kiriman Anda sebelumnya ke kota ini'] : [])).join('; ') || '–')}</small></td></tr>`).join('')}</table></div>${VC ? `<div style="margin-top:6px"><label class="mu"><input type="checkbox" id="ok-tx"${tx ? ' checked' : ''}> Potong pajak vendor 1,1%</label></div><small style="color:var(--mu)">🔒 Kolom bertanda gembok hanya terlihat oleh master/admin tim. Keuntungan bersih per kiriman = harga kita (tanpa titipan) − biaya vendor PKS − cashback dipotong + selisih asuransi${tx ? ' − pajak vendor 1,1%' : ''}. Titipan diteruskan ke klien, bukan keuntungan. Diskon invoice dan e-Meterai dihitung per invoice, tidak per kiriman.</small>` : ''}` : '<p class="mu">Belum ada tarif untuk rute ini di akun Anda. Silakan hubungi tim TANLOGSID atau kirim booking, tim kami akan menghitungkan.</p>' + (isMaster() && P.rows.length && !S.QF.some((q) => q.client_id === cl) ? '<p class="note">Info master: tarif rute ini ada, tetapi faktor harga akun ini belum tersimpan. Buka halaman admin sekali (faktor diperbarui otomatis), lalu muat ulang halaman ini.</p>' : '')) + termsHtml(['Lion Parcel', 'Sicepat', 'ID Express'])
+    $('#ok-r').innerHTML = `<p>Berat aktual <b>${String(a.kg).replace('.', ',')} kg</b>${w.vol ? ` · volume <b>${String(w.vol).replace('.', ',')} kg</b> (÷6.000) / <b>${String(w.vol4).replace('.', ',')} kg</b> (÷4.000, layanan kargo) / <b>${String(w.vol5).replace('.', ',')} kg</b> (÷5.000, Indah Cargo)` : ''} · dibulatkan per layanan, lihat kolom berat${P.lion.da ? ` · tujuan <b>${e((P.lion.da.kel ? P.lion.da.kel + ', ' : '') + P.lion.da.kec + ', ' + P.lion.da.kota)}</b>` : ''}</p>${P.errs.length ? `<p class="mu">${e(P.errs.join(' · '))}</p>` : ''}` +
+      (L.length ? recoBox(L, cl, a.dk) + `<div class="tw"><table><tr><th>Vendor</th><th>Layanan</th><th>Berat ditagih</th><th>Ongkir</th>${nv ? '<th>Asuransi</th>' : ''}<th>Total</th>${VC ? '<th>🔒 Biaya vendor</th><th>🔒 Titipan</th><th>🔒 Cashback dipotong</th><th>🔒 Keuntungan bersih</th>' : ''}<th>Estimasi SLA</th><th>Ketentuan layanan</th></tr>${L.map((o, i) => `<tr><td><b>${e(o.vendor)}</b>${i === 0 ? ' <span class="b ok">Termurah</span>' : ''}${o === FAST && i !== 0 ? ' <span class="b wa">Tercepat</span>' : ''}</td><td>${e(o.label)}</td><td>${o.kg} kg</td><td>${rp(o.price)}</td>${nv ? `<td>${rp(o.ins)}</td>` : ''}<td><b>${rp(o.price + o.ins)}</b></td>${VC ? `<td>${o.vc ? rp(o.vc) : '–'}</td><td>${o.vc && o.tit ? rp(o.tit) : '–'}</td><td>${o.vc && o.ko ? '−' + rp(o.ko) : '–'}</td><td style="color:var(--${o.vc && o.net < 0 ? 'er' : 'ok'})"><b>${o.vc ? rp(o.net) + ` (${((o.net / (o.ours || 1)) * 100).toFixed(1).replace('.', ',')}%)` : '–'}</b></td>` : ''}<td>${e(o.sla || '–')}${o.slaParts ? `<br><small style="color:var(--mu)">${e(o.slaParts)}</small>` : ''}</td><td style="white-space:normal;min-width:220px"><small>${e((o.terms || (o.hist ? ['Perkiraan dari kiriman Anda sebelumnya ke kota ini'] : [])).join('; ') || '–')}</small></td></tr>`).join('')}</table></div>${VC ? `<div style="margin-top:6px"><label class="mu"><input type="checkbox" id="ok-tx"${tx ? ' checked' : ''}> Potong pajak vendor 1,1%</label></div><small style="color:var(--mu)">🔒 Kolom bertanda gembok hanya terlihat oleh master/admin tim. Keuntungan bersih per kiriman = harga kita (tanpa titipan) − biaya vendor PKS − cashback dipotong + selisih asuransi${tx ? ' − pajak vendor 1,1%' : ''}. Titipan diteruskan ke klien, bukan keuntungan. Diskon invoice dan e-Meterai dihitung per invoice, tidak per kiriman.</small>` : ''}` : '<p class="mu">Belum ada tarif untuk rute ini di akun Anda. Silakan hubungi tim TANLOGSID atau kirim booking, tim kami akan menghitungkan.</p>' + (isMaster() && P.rows.length && !S.QF.some((q) => q.client_id === cl) ? '<p class="note">Info master: tarif rute ini ada, tetapi faktor harga akun ini belum tersimpan. Buka halaman admin sekali (faktor diperbarui otomatis), lalu muat ulang halaman ini.</p>' : '')) + termsHtml(['Lion Parcel', 'Sicepat', 'ID Express', INDAH])
     if ($('#ok-tx')) $('#ok-tx').onchange = (ev) => { OKTX = ev.target.checked; run(a) }
     logEv('view.cek_ongkir', `${a.ok}/${a.okc} > ${a.dk}/${a.dkc}`, { kg: w.kg })
   }
