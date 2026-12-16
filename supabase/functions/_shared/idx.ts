@@ -7,6 +7,10 @@ import { encodeHex } from 'jsr:@std/encoding@1/hex'
 export const APP_ID = Deno.env.get('IDX_APP_ID') ?? ''
 const SEC = Deno.env.get('IDX_SECURITY_KEY') ?? ''
 export const BASE = (Deno.env.get('IDX_BASE_URL') ?? 'https://api-stg.idexpress.tech').replace(/\/$/, '')
+// ID Express hanya mengizinkan 1 IP: panggilan lewat perantara VPS (IP tetap) bila IDX_RELAY_TOKEN diisi.
+const RELAY = (Deno.env.get('IDX_RELAY_TOKEN') ?? '').trim()
+const RH: Record<string, string> = RELAY ? { 'X-Relay-Token': RELAY } : {}
+export const viaRelay = !!RELAY
 
 export const admin = () => createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } })
 
@@ -20,12 +24,12 @@ export async function idxGetTracking(nos: string[]) {
   const data = JSON.stringify(nos)
   const u = new URL(BASE + '/open/v1/waybill/get-tracking')
   u.searchParams.set('data', data); u.searchParams.set('appId', APP_ID); u.searchParams.set('sign', await sign(data))
-  const r = await fetch(u, { method: 'GET' })
+  const r = await fetch(u, { method: 'GET', headers: RH })
   const t = await r.text()
   try { return JSON.parse(t) } catch { /* lanjut ke cadangan */ }
   // Cadangan: sebagian server ID Express hanya menerima form (seperti koleksi Postman resmi).
   const body = new URLSearchParams({ data, appId: APP_ID, sign: await sign(data) })
-  const r2 = await fetch(BASE + '/open/v1/waybill/get-tracking', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
+  const r2 = await fetch(BASE + '/open/v1/waybill/get-tracking', { method: 'POST', headers: { ...RH, 'Content-Type': 'application/x-www-form-urlencoded' }, body })
   const t2 = await r2.text()
   try { return JSON.parse(t2) } catch {
     const title = (t2.match(/<title>([^<]*)<\/title>/i) || t.match(/<title>([^<]*)<\/title>/i) || [])[1] || ''
@@ -95,7 +99,7 @@ export async function applyEvent(sb: ReturnType<typeof admin>, ev: { waybill: st
 export async function idxCall(path: string, payload: unknown, method: 'POST' | 'PUT' = 'POST') {
   const data = JSON.stringify(payload)
   const body = new URLSearchParams({ data, appId: APP_ID, sign: await sign(data) })
-  const r = await fetch(BASE + path, { method, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
+  const r = await fetch(BASE + path, { method, headers: { ...RH, 'Content-Type': 'application/x-www-form-urlencoded' }, body })
   const t = await r.text()
   try { return JSON.parse(t) } catch { return { code: -1, desc: 'HTTP ' + r.status + ': ' + t.slice(0, 300) } }
 }
