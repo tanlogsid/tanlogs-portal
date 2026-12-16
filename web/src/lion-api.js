@@ -4,6 +4,8 @@ import { $, e, rp, S, V, I, tst, logEv, today } from './ui.js'
 import { M, priceFor, costRow, insSell } from './master.js'
 
 const on = () => S.me?.role === 'master' && String(M.settings.lion_api_on) === 'true'
+// Akun staf (SQL 0037): boleh membuat STT, lacak, dan cetak resi; tanpa tarif vendor dan tanpa mengubah pengaturan.
+const staff = () => !!S.me?.staff
 const AN = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
 // Tujuan format Lion "KECAMATAN, KOTA" (sama dengan file Upload Lion Parcel).
 export const lionDest = (b) => {
@@ -25,6 +27,8 @@ const ref = (b) => 'BK-' + String(b.id).slice(0, 8).toUpperCase()
 // rate + forward dari Cek Tarif Lion akun pembuat STT (sama seperti kolom publish/forward rate di laporan Lion).
 // Impor laporan Lion berikutnya tetap memperbarui status/asuransi seperti resi lain. Resi yang sudah ada tidak ditimpa.
 async function toShipments(list, account) {
+  // Harga butuh aturan Master Klien dan tarif vendor yang ditolak database untuk staf: resi masuk lewat impor laporan Lion.
+  if (staff()) return list.map((b) => ({ b, ok: false, why: 'akan masuk Pengiriman lewat impor laporan Lion' }))
   const out = []
   const { data: have } = await S.sb.from('shipments').select('awb').in('awb', list.map((b) => b.awb))
   const ada = new Set((have || []).map((x) => x.awb))
@@ -55,7 +59,7 @@ async function toShipments(list, account) {
   const vBk = V.bk, iBk = I.bk, vOk = V.ok, iOk = I.ok
   V.bk = () => vBk() + (on() ? `<div class="c" style="margin-top:14px" id="lion-card"><h3>API Lion Parcel</h3><p class="mu">Centang booking Lion Parcel berstatus Menunggu, pilih akun (B2B atau B2C), lalu kirim: nomor STT langsung terbit (STT Booking for Client). STT baru langsung masuk Pengiriman dengan harga aturan Master Klien. Pickup dan pembatalan STT tetap lewat tim operasional Lion / Genesis (tidak tersedia lewat API). Tujuan memakai format "KECAMATAN, KOTA" dari booking. Cetak resi ada di menu Cek Resi.</p>
   <div class="tools"><select id="ln-ac"><option value="b2b">Akun Lion B2B</option><option value="b2c">Akun Lion B2C</option></select><button class="btn s" id="ln-go">🚀 Buat STT terpilih</button><button class="btn" id="ln-tr">🔄 Sinkron status terpilih</button><label class="mu"><input type="checkbox" id="ln-all"> Pilih semua di tabel</label></div>
-  <details style="margin-top:8px"><summary style="cursor:pointer">Data asal khusus API Lion</summary><div class="tools"><input id="ln-or" placeholder="Asal Lion: KECAMATAN, KOTA (mis. KEBON JERUK, JAKARTA BARAT)" style="min-width:320px" value="${e(M.settings.lion_origin || '')}"><button class="btn s" id="ln-sv">Simpan</button></div><p class="mu">Telepon, alamat pengirim, dan kode komoditas diambil dari Data asal (pickup) di atas.</p></details>
+  ${staff() ? '' : `<details style="margin-top:8px"><summary style="cursor:pointer">Data asal khusus API Lion</summary><div class="tools"><input id="ln-or" placeholder="Asal Lion: KECAMATAN, KOTA (mis. KEBON JERUK, JAKARTA BARAT)" style="min-width:320px" value="${e(M.settings.lion_origin || '')}"><button class="btn s" id="ln-sv">Simpan</button></div><p class="mu">Telepon, alamat pengirim, dan kode komoditas diambil dari Data asal (pickup) di atas.</p></details>`}
   <div id="ln-out" style="margin-top:8px"></div></div>` : '')
   I.bk = () => {
     iBk()
@@ -74,7 +78,7 @@ async function toShipments(list, account) {
     const out = (h) => ($('#ln-out').innerHTML = h)
     const refresh = async (ids) => { const { data } = await S.sb.from('bookings').select('*').in('id', ids); (data || []).forEach((r) => Object.assign(byId(r.id) || {}, r)); $('#bf').onchange() }
     $('#ln-all').onchange = () => document.querySelectorAll('[data-lnsel]').forEach((x) => (x.checked = $('#ln-all').checked))
-    $('#ln-sv').onclick = async () => {
+    if ($('#ln-sv')) $('#ln-sv').onclick = async () => {
       const v = { lion_origin: $('#ln-or').value.split(',').map(AN).filter(Boolean).join(', ') }
       const { error } = await S.sb.from('app_settings').upsert(Object.entries(v).map(([key, value]) => ({ key, value })))
       if (error) return out(`<p class="err">${e(error.message)}</p>`)
@@ -102,6 +106,7 @@ async function toShipments(list, account) {
     }
     // Tanpa tombol (perintah Bos 2026-12-14): STT dari API yang belum ada di Pengiriman dimasukkan otomatis saat halaman ini dibuka.
     ;(async () => {
+      if (staff()) return
       const L = S.BK.filter((b) => b.awb && b.lion_state === 'terkirim' && !S.ALL.some((d) => d.awb === b.awb)); if (!L.length) return
       const sh = []
       for (const a of [...new Set(L.map((b) => b.lion_account || 'b2b'))]) sh.push(...(await toShipments(L.filter((b) => (b.lion_account || 'b2b') === a), a)))
@@ -175,10 +180,10 @@ async function toShipments(list, account) {
     new MutationObserver(add).observe($('#cx'), { childList: true })
   }
   // Cek Ongkir admin: tarif langsung dari API Lion (khusus master).
-  V.ok = () => vOk() + (on() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun B2C dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><span class="mu">Akun B2C</span><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
+  V.ok = () => vOk() + (on() && !staff() && !M.demo?.() ? `<div class="c" style="margin-top:14px"><h3>🔒 Pembanding tarif API Lion Parcel</h3><p class="mu">Tarif akun B2C dari Lion (publish rate, forward rate, asuransi, total, estimasi SLA) per produk untuk tujuan + berat di atas. Asal = Data asal khusus API Lion. Tujuan bisa dikoreksi bila nama kota Lion berbeda. Hanya master.</p><div class="tools"><input id="ln-dst" placeholder="KECAMATAN, KOTA" style="min-width:280px"><span class="mu">Akun B2C</span><button class="btn" id="ln-fee">Cek tarif Lion</button></div><div id="ln-fr" style="margin-top:8px"></div></div>` : '')
   I.ok = () => {
     iOk()
-    if (!on() || !$('#ln-fee')) return
+    if (!on() || staff() || M.demo?.() || !$('#ln-fee')) return
     const fill = () => { if (!$('#ln-dst').dataset.edit) $('#ln-dst').value = [$('#af-dkc').value, $('#af-dk').value].map(AN).filter(Boolean).join(', ') }
     $('#ln-dst').oninput = () => ($('#ln-dst').dataset.edit = '1'); fill()
     for (const id of ['af-dk', 'af-dkc']) $('#' + id)?.addEventListener('change', fill)

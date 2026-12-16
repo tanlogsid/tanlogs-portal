@@ -130,10 +130,13 @@ async function gate(current) {
 async function start() {
   await loadAll()
   show($('#lg'), false)
-  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, UI.me.display_name || UI.me.email || 'TANLOGSID Master (Internal)')
+  startUI({ role: 'm', cls: UI.CL.map((c) => c.id) }, (UI.me.display_name || UI.me.email || 'TANLOGSID Master (Internal)') + (UI.me.staff ? ' · Staf' : ''))
   if (justLoggedIn) { justLoggedIn = false; logEv('auth.login', 'admin') }
   // Tombol Finance hanya terlihat oleh pemilik (keputusan Bos 2026-12-14).
   sb.rpc('is_owner').then(({ data }) => { $('#fin-link').hidden = data !== true }, () => {})
+  // Akun STAF (SQL 0037, perintah Bos 2026-12-16): operasional saja. Tanpa CRM, dan tidak menjalankan
+  // hitungan harga otomatis (butuh aturan harga dan biaya vendor yang memang ditolak database untuk staf).
+  if (UI.me.staff) { $('#crm-link').hidden = true; return }
   autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {}).then(() => inboxImport()).catch(() => {})
 }
 // Faktor harga Cek Ongkir diperbarui otomatis (tanpa menekan tombol) bila ada klien yang belum punya
@@ -181,8 +184,10 @@ async function loadAll() {
   // Akun login demo ikut dipisah; akun master (tanpa client) selalu tampil.
   M.profiles = profiles.filter((p) => p.role === 'master' || (p.client_id ? keep(p.client_id) : !demoOn()))
   clients = clients.filter((c) => keep(c.id))
-  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, pe: c.pic_email, addr: c.address, logo: c.logo_url }))
+  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, addr: c.address }))
   UI.SC = Object.fromEntries(pricing.map((p) => [p.client_id, !!p.service_charge]))
+  // Staf tidak bisa membaca aturan harga; saklar service charge (untuk invoice) diambil lewat fungsi server.
+  if (UI.me?.staff) { const r = await sb.rpc('client_service_charges'); if (!r.error) UI.SC = Object.fromEntries(r.data.map((p) => [p.client_id, !!p.service_charge])) }
   UI.ALL = ships.filter((r) => keep(r.client_id)).map(mapShip)
   UI.INV = invoices.filter((r) => keep(r.client_id)).map(mapInv)
   UI.PAY = payments.filter((r) => keep(r.client_id))

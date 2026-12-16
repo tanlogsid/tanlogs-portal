@@ -627,14 +627,17 @@ export async function areaRowsFor(cl, a) {
   const w = bkKg(Number(a.kg) || 0, Number(a.p) || 0, Number(a.l) || 0, Number(a.t) || 0), nv = Number(a.nv) || 0
   const P = await publishQuotes({ kota: a.ok, kec: a.okc }, { kota: a.dk, kec: a.dkc, kel: a.dkl }, { n: w.raw, c: w.raw4 })
   const out = []
-  for (const r of P.rows) { const f = S.QF.find((q) => q.client_id === cl && q.vendor === r.vendor && q.service === svcKey(r.vendor, r.svc)); out.push({ ...r, price: f ? Math.round((r.pub * Number(f.factor)) / 100) * 100 : null, ins: bkIns(cl, r.vendor, nv) }) }
+  // Akun demo (KTDEMO...): selalu harga publish / website, tanpa faktor harga akun (perintah Bos 2026-12-16).
+  const demo = /^KTDEMO/i.test(String(cl || ''))
+  for (const r of P.rows) { const f = demo ? { factor: 1 } : S.QF.find((q) => q.client_id === cl && q.vendor === r.vendor && q.service === svcKey(r.vendor, r.svc)); out.push({ ...r, price: f && r.pub ? Math.round((r.pub * Number(f.factor)) / 100) * 100 : null, ins: bkIns(cl, r.vendor, nv) }) }
+  if (demo) return { w, P, out }
   const seen = new Set(out.map((o) => o.vendor + '|' + svcKey(o.vendor, o.svc)))
   for (const d of S.ALL) { if (d.cl !== cl || dnorm(d.dst) !== dnorm(a.dk)) continue; const k = d.vendor + '|' + svcKey(d.vendor, d.svc); if (seen.has(k)) continue; seen.add(k); const wk = bkKgFor(w, d.vendor, d.svc), kk = d.vendor === 'ID Express' ? wk.idx : wk.kg, r = estBook(cl, d.vendor, d.svc, a.dk, kk); if (r) out.push({ vendor: d.vendor, svc: d.svc, label: d.svc, kg: kk, pub: null, price: r.price, ins: bkIns(cl, d.vendor, nv), sla: '', slaParts: '', notes: [r.how], hist: true, ...(d.vendor === 'ID Express' ? { terms: ['Perkiraan dari kiriman Anda sebelumnya ke kota ini', 'Berat dibulatkan dengan toleransi 0,30 kg (0–1,30 kg = 1 kg)'] } : {}) }) }
   return { w, P, out }
 }
 // Biaya vendor untuk master/admin tim di Cek Ongkir. Data PKS hanya bisa dibaca akun master (RLS 0022/0023);
 // untuk akun klien query mengembalikan kosong, jadi kolom ini tidak pernah muncul.
-const isMaster = () => S.me?.role === 'master'
+const isMaster = () => S.me?.role === 'master' && !S.me?.staff // staf (SQL 0037): ditolak database juga
 let PKR = null, OKTX = false
 const quoteNet = async (cl) => { const r = await S.sb.from('client_quote_net').select('vendor,service,ours_factor,ko_factor').eq('client_id', cl); return r.error ? [] : r.data }
 async function vendorCostFn(P, raw) {
@@ -687,7 +690,7 @@ I.ok = () => {
     if (!a.dk || !(Number(a.kg) > 0)) return ($('#ok-r').innerHTML = '<p class="mu">Isi kota tujuan, kecamatan, dan berat.</p>')
     $('#ok-r').innerHTML = '<p class="mu">Menghitung…</p>'
     const { w, P, out } = await areaRowsFor(cl, a), L = out.filter((o) => o.price).sort((x, y) => x.price + x.ins - (y.price + y.ins)), nv = Number(a.nv) || 0
-    const VC = await vendorCostFn(P, w.raw).catch(() => null), QN = VC ? await quoteNet(cl) : [], tx = VC && OKTX
+    const VC = /^KTDEMO/i.test(cl) ? null : await vendorCostFn(P, w.raw).catch(() => null), QN = VC ? await quoteNet(cl) : [], tx = VC && OKTX
     // Keuntungan bersih per kiriman (master/admin tim): harga kita − biaya vendor − cashback dipotong + selisih asuransi − pajak vendor 1,1% (bila dicentang).
     L.forEach((o) => { o.vc = VC ? VC(o) : null; if (!o.vc) return; const n = QN.find((q) => q.vendor === o.vendor && q.service === svcKey(o.vendor, o.svc)), pub = o.pub || o.price
       o.ours = n ? Math.min(o.price, Math.round(pub * Number(n.ours_factor))) : o.price; o.tit = o.price - o.ours; o.ko = n ? Math.round(pub * Number(n.ko_factor)) : 0

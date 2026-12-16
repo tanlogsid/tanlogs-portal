@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
   const { data: u } = await sb.auth.getUser(token)
   if (!u?.user) return json(401, { error: 'Belum login' })
-  const { data: me } = await sb.from('profiles').select('role, active').eq('id', u.user.id).maybeSingle()
+  const { data: me } = await sb.from('profiles').select('*').eq('id', u.user.id).maybeSingle()
   if (!me || me.role !== 'master' || !me.active) return json(403, { error: 'Khusus akun master' })
   let b: Record<string, any>
   try { b = await req.json() } catch { return json(400, { error: 'Format tidak valid' }) }
@@ -131,6 +131,8 @@ Deno.serve(async (req) => {
     return json(200, { ok: true, results: out })
   }
 
+  // Tarif akun Lion = biaya vendor kita: akun staf (SQL 0037) ditolak.
+  if (b.action === 'tariff' && me.staff) return json(403, { error: 'Akun staf tidak bisa melihat tarif vendor' })
   if (b.action === 'tariff') {
     const q = { origin: b.origin || origin, destination: String(b.destination ?? ''), weight: Number(b.weight) || 0, commodity: b.commodity || S.lion_commodity || 'ABR036', length: b.length, width: b.width, height: b.height, price: b.price }
     if (!q.destination || !(q.weight > 0)) return json(400, { error: 'Isi tujuan dan berat' })
