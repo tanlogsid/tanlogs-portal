@@ -1,6 +1,6 @@
 // Membaca invoice (PDF teks / Excel / CSV) di browser, tanpa server dan tanpa biaya API (perintah Bos 2026-12-16).
 // Hasilnya hanya USULAN: Bos selalu memeriksa dan bisa mengubah setiap isian sebelum disimpan.
-// Gambar/foto dan PDF hasil scan tidak punya teks, jadi isiannya diketik manual sambil melihat pratinjau.
+// Gambar/foto dan PDF hasil scan (mis. invoice ID Express) dibaca dengan OCR tesseract.js di browser (file di /ocr, gratis).
 
 const MONTHS = {
   jan: 1, januari: 1, january: 1, feb: 2, februari: 2, february: 2, peb: 2, mar: 3, maret: 3, march: 3,
@@ -22,13 +22,13 @@ const iso = (y, m, d) => {
 export function datesIn(s) {
   const out = []
   const str = String(s)
-  const re = /(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})|(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?[\s-,]+(\d{4})|([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/g
+  const re = /(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})|(\d{1,2})[\s/-]+([A-Za-z0]{3,9})\.?[\s/,-]+(\d{4})|([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/g
   let m
   while ((m = re.exec(str))) {
     let d = null
     if (m[1]) d = iso(m[1], m[2], m[3])
     else if (m[4]) d = iso(m[6], m[5], m[4]) || iso(m[6], m[4], m[5])
-    else if (m[7]) d = MONTHS[m[8].toLowerCase()] ? iso(m[9], MONTHS[m[8].toLowerCase()], m[7]) : null
+    else if (m[7]) { const mo = MONTHS[m[8].toLowerCase().replace(/0/g, 'o')]; d = mo ? iso(m[9], mo, m[7]) : null } // OCR kadang membaca "Nov" jadi "N0v"
     else if (m[10]) d = MONTHS[m[10].toLowerCase()] ? iso(m[12], MONTHS[m[10].toLowerCase()], m[11]) : null
     if (d) out.push(d)
   }
@@ -61,7 +61,7 @@ const VENDOR_HINTS = [
 const L = {
   no: /(no(mor|\.)?\s*(invoice|inv|faktur|tagihan|bill)|invoice\s*(no|number|#)|bill\s*no|no\.?\s*dokumen)/i,
   due: /(jatuh\s*tempo|tgl\.?\s*jatuh|tanggal\s*jatuh|due\s*date|payment\s*due|batas\s*(waktu\s*)?(pembayaran|bayar)|bayar\s*sebelum|harap\s*dibayar|pay\s*before)/i,
-  date: /(tanggal\s*(invoice|faktur|tagihan|terbit|dokumen)?|tgl\.?\s*(invoice|faktur|tagihan)?|invoice\s*date|date\s*of\s*issue|issued?\s*(date|on)|^date)/i,
+  date: /(tanggal\s*(invoice|faktur|tagihan|terbit|dokumen)?|tgl\.?\s*(invoice|faktur|tagihan)?|inv(oice)?\.?\s*date|date\s*of\s*issue|issued?\s*(date|on)|^date)/i,
   total: [
     /(grand\s*total|total\s*(yang\s*)?(harus\s*)?(di\s*)?bayar|jumlah\s*(yang\s*)?(harus\s*)?(di\s*)?bayar|total\s*tagihan|amount\s*due|balance\s*due|total\s*amount\s*due|sisa\s*tagihan)/i,
     /(total\s*(invoice|amount|keseluruhan|setelah\s*pajak)|jumlah\s*total|total\s*\(?(idr|rp)\)?)/i,
@@ -74,7 +74,8 @@ const after = (line, re) => { const m = line.match(re); return m ? line.slice(m.
 
 // lines: array of text lines (urutan dari atas ke bawah). vendors: daftar nama vendor yang sudah ada di Finance.
 export function parseInvoice(lines, vendors = [], clients = []) {
-  lines = lines.map((l) => String(l).replace(/\s+/g, ' ').trim()).filter(Boolean)
+  // Spasi ganda dipertahankan (penanda kolom dari PDF/OCR); spasi lain dirapikan.
+  lines = lines.map((l) => String(l).replace(/\t/g, '  ').replace(/ {3,}/g, '  ').trim()).filter(Boolean)
   const all = lines.join('\n')
   const r = { vendor: '', client_id: '', bill_no: '', tgl_invoice: '', due_date: '', periode: '', jumlah: 0, found: [] }
 
@@ -94,7 +95,7 @@ export function parseInvoice(lines, vendors = [], clients = []) {
   }
 
   r.due_date = near(L.due, (s) => datesIn(s)[0] ?? null) || ''
-  r.tgl_invoice = near(L.date, (s) => datesIn(s)[0] ?? null, L.due) || ''
+  r.tgl_invoice = near(L.date, (s) => datesIn(s.split(L.due)[0])[0] ?? null) || '' // potong di label jatuh tempo (bisa satu baris)
   if (r.due_date) r.found.push('jatuh tempo')
   if (!r.due_date && r.tgl_invoice) {
     const t = all.match(L.term)
@@ -105,13 +106,18 @@ export function parseInvoice(lines, vendors = [], clients = []) {
     }
   }
 
+  // Nomor = potongan kolom pertama sesudah label yang berisi angka (mis. "ARINV-IL - 100121394", "INV/26-12/003490").
   r.bill_no = near(L.no, (s) => {
-    const tok = s.replace(/^[\s:#.]+/, '').split(/\s{1,}/).find((w) => /\d/.test(w) && w.length >= 4 && !datesIn(w).length)
+    const tok = s.split(/ {2,}|\|/).map((w) => w.replace(/^[\s:#.+]+/, '').trim()).find((w) => /\d/.test(w) && w.length >= 4 && !datesIn(w).length)
     return tok ? tok.replace(/[,;]+$/, '') : null
   }) || (all.match(/\b(INV[\w./-]*\d[\w./-]*)/i) || [])[1] || ''
   if (r.bill_no) r.found.push('nomor invoice')
 
-  for (const re of L.total) {
+  // Total: cari dari BAWAH dan hanya angka di baris yang sama, supaya judul kolom tabel ("Grand Total" di header IDX)
+  // tidak mengambil angka baris pertama tabel. Baru kalau tidak ada, pakai angka di baris sesudah label.
+  const sameLine = (re) => { for (let i = lines.length - 1; i >= 0; i--) { if (!re.test(lines[i])) continue; const a = amountsIn(after(lines[i], re)); if (a.length) return a[a.length - 1] } return null }
+  for (const re of L.total) { const v = sameLine(re); if (v) { r.jumlah = v; r.found.push('jumlah'); break } }
+  if (!r.jumlah) for (const re of L.total) {
     const v = near(re, (s) => { const a = amountsIn(s); return a.length ? Math.max(...a) : null })
     if (v) { r.jumlah = v; r.found.push('jumlah'); break }
   }
@@ -121,7 +127,9 @@ export function parseInvoice(lines, vendors = [], clients = []) {
     const d = datesIn(s); if (d.length) return d[d.length - 1].slice(0, 7)
     const m = s.match(/([A-Za-z]{3,9})\.?\s+(\d{4})/); return m && MONTHS[m[1].toLowerCase()] ? `${m[2]}-${pad(MONTHS[m[1].toLowerCase()])}` : null
   })
-  r.periode = pm || ''
+  // Contoh asli: Sicepat "SHIPMENT 01-30 NOVEMBER 2026", Lion "Jasa Pengiriman November 2026", IDX "Periode : 01 - 31 Oktober 2026".
+  const pm2 = pm || lines.map((l) => l.match(/(shipment|pengiriman|kiriman|shipping)\D{0,25}?(?:\d{1,2}\s*-\s*\d{1,2}\s+)?([A-Za-z]{3,9})\s+(\d{4})/i)).find((m) => m && MONTHS[m[2].toLowerCase()])
+  r.periode = typeof pm2 === 'string' ? pm2 : pm2 ? `${pm2[3]}-${pad(MONTHS[pm2[2].toLowerCase()])}` : ''
   return r
 }
 
@@ -148,6 +156,48 @@ async function pdfLines(file) {
   return lines
 }
 
+// OCR untuk scan/foto. Mesin + data bahasa dilayani dari /ocr (lihat scripts/copy-ocr.mjs), dimuat hanya saat dibutuhkan.
+async function ocrLines(src, onProgress) {
+  const { createWorker } = await import('tesseract.js')
+  const w = await createWorker('eng', 1, {
+    workerPath: '/ocr/worker.min.js', corePath: '/ocr', langPath: '/ocr', workerBlobURL: false,
+    logger: (m) => onProgress?.(m.status, m.progress),
+  })
+  try {
+    await w.setParameters({ preserve_interword_spaces: '1' })
+    const { data } = await w.recognize(src)
+    return data.text.split('\n')
+  } finally { await w.terminate() }
+}
+// Hitam-putih + buang garis tabel panjang. Tanpa ini OCR melewatkan isi kotak tabel (diuji pada invoice ID Express asli).
+function cleanForOcr(c) {
+  const ctx = c.getContext('2d'), W = c.width, H = c.height, img = ctx.getImageData(0, 0, W, H), p = img.data
+  const dark = new Uint8Array(W * H)
+  for (let i = 0; i < W * H; i++) dark[i] = p[i * 4] * 0.299 + p[i * 4 + 1] * 0.587 + p[i * 4 + 2] * 0.114 < 160 ? 1 : 0
+  const line = new Uint8Array(W * H), L = Math.max(60, Math.round(W / 30))
+  for (let y = 0; y < H; y++) for (let x = 0; x < W;) { if (!dark[y * W + x]) { x++; continue } const s = x; while (x < W && dark[y * W + x]) x++; if (x - s >= L) line.fill(1, y * W + s, y * W + x) }
+  for (let x = 0; x < W; x++) for (let y = 0; y < H;) { if (!dark[y * W + x]) { y++; continue } const s = y; while (y < H && dark[y * W + x]) y++; if (y - s >= L) for (let k = s; k < y; k++) line[k * W + x] = 1 }
+  for (let i = 0; i < W * H; i++) { const v = dark[i] && !line[i] ? 0 : 255; p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; p[i * 4 + 3] = 255 }
+  ctx.putImageData(img, 0, 0)
+  return c
+}
+async function imageCanvas(file) {
+  const bm = await createImageBitmap(file)
+  const k = Math.min(3, Math.max(1, 2400 / Math.max(bm.width, bm.height))) // foto kecil diperbesar supaya huruf cukup besar
+  const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k)
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(bm, 0, 0, c.width, c.height)
+  return c
+}
+async function pdfCanvas(file) {
+  const pdfjs = await import('pdfjs-dist')
+  pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise
+  const page = await doc.getPage(1), vp = page.getViewport({ scale: 300 / 72 }) // 300 dpi: resolusi scan biasa; lebih kecil membuat OCR kehilangan isi tabel
+  const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height
+  await page.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: vp }).promise
+  return c
+}
+
 async function sheetLines(file) {
   if (/\.csv$/i.test(file.name)) return (await file.text()).split(/\r?\n/).map((l) => l.split(/[;,\t]/).join('  '))
   const { readSheet } = await import('read-excel-file/universal-single-thread')
@@ -156,11 +206,16 @@ async function sheetLines(file) {
   return rows.slice(0, 400).map((r) => r.map(fmt).filter((x) => x.trim()).join('  '))
 }
 
-// Kembalikan { kind: 'pdf'|'excel'|'image'|'other', lines, text }.
-export async function readInvoiceFile(file) {
+// Kembalikan { kind: 'pdf'|'excel'|'scan'|'image'|'other', lines, text }. 'scan' dan 'image' = dibaca lewat OCR.
+export async function readInvoiceFile(file, onProgress) {
   const n = file.name.toLowerCase()
-  if (n.endsWith('.pdf') || file.type === 'application/pdf') { const lines = await pdfLines(file); return { kind: 'pdf', lines, text: lines.join('\n') } }
-  if (/\.(xlsx|csv)$/.test(n)) { const lines = await sheetLines(file); return { kind: 'excel', lines, text: lines.join('\n') } }
-  if (file.type.startsWith('image/')) return { kind: 'image', lines: [], text: '' }
-  return { kind: 'other', lines: [], text: '' }
+  const res = (kind, lines) => ({ kind, lines, text: lines.join('\n') })
+  if (n.endsWith('.pdf') || file.type === 'application/pdf') {
+    const lines = await pdfLines(file)
+    if (lines.join('').replace(/\s/g, '').length >= 20) return res('pdf', lines)
+    return res('scan', await ocrLines(cleanForOcr(await pdfCanvas(file)), onProgress))
+  }
+  if (/\.(xlsx|csv)$/.test(n)) return res('excel', await sheetLines(file))
+  if (file.type.startsWith('image/')) return res('image', await ocrLines(cleanForOcr(await imageCanvas(file)), onProgress))
+  return res('other', [])
 }
