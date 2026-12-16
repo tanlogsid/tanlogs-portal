@@ -1,0 +1,22 @@
+# Sinkron status ID Express (get-tracking) tiap 2 jam sebagai cadangan webhook.
+# Jadwal dinyalakan setelah integrasi diuji; sementara hanya manual.
+name: idx-sync
+on:
+  workflow_dispatch:
+#  schedule:
+#    - cron: '15 */2 * * *'
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Panggil idx-sync
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          TOKEN: ${{ secrets.IDX_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          base="$(printf '%s' "$URL" | sed -e 's#/rest/v1/*$##' -e 's#/$##')"
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" "$base/functions/v1/idx-sync"
