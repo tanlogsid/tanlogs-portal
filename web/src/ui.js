@@ -48,11 +48,14 @@ const sn = (id) => cn(id).replace(/^(PT|CV)\.? /, '')
 export const sk = () => S.U.role === 'm' || S.U.cls.length > 1
 export const tkNo = (t) => 'TKT-' + String(t.id).slice(0, 6).toUpperCase()
 
+// Kolom yang ada di database (receiver_address baru ada setelah SQL 0038).
+export const SHIPCOL = { addr: false }
 export const mapShip = (r) => {
+  if ('receiver_address' in r) SHIPCOL.addr = true
   const d = {
     cl: r.client_id, awb: r.awb, ext: r.external_no || '', date: pdt(r.ship_date), ymd: r.ship_date, vendor: r.vendor, svc: r.service || '',
     dst: r.destination || '', pv: r.province || '', w: Number(r.weight_kg) || 0, cost: Number(r.client_price) || 0, cp: Number(r.client_price) || 0,
-    nv: Number(r.goods_value) || 0, ins: !!r.insured, insf: Number(r.insurance_fee) || 0, pkf: Number(r.packing_fee) || 0, st: r.status, rcv: r.receiver || '', issue: r.issue || null,
+    nv: Number(r.goods_value) || 0, ins: !!r.insured, insf: Number(r.insurance_fee) || 0, pkf: Number(r.packing_fee) || 0, st: r.status, rcv: r.receiver || '', addr: r.receiver_address || '', issue: r.issue || null,
     pod: safeUrl(r.pod), sla: Number(r.sla_days) || 0, dlv: r.delivered_at || null,
   }
   if (X.enrich) X.enrich(d, r)
@@ -84,7 +87,7 @@ export const tst = (t) => {
   el.textContent = t; el.style.display = 'block'; clearTimeout(el.t); el.t = setTimeout(() => (el.style.display = 'none'), 4000)
 }
 const xr = (l) => l.map((d) => ({
-  Resi: d.awb, 'No Eksternal': d.ext || '', ...(sk() ? { Klien: cn(d.cl) } : {}), Tanggal: fd(d.date), Vendor: d.vendor, Layanan: d.svc, Tujuan: d.dst,
+  Resi: d.awb, 'No Referensi': d.ext || '', ...(sk() ? { Klien: cn(d.cl) } : {}), 'Nama Penerima': d.rcv || '', 'Alamat Penerima': d.addr || '', Tanggal: fd(d.date), Vendor: d.vendor, Layanan: d.svc, Tujuan: d.dst,
   'Berat (kg)': d.w, 'Harga klien': d.cost, ...X.xr(d), Asuransi: d.ins ? 'Ya' : 'Tidak', 'Nilai Barang': d.nv, Biaya: d.cost, Status: ST[d.st], 'Bukti POD': d.pod || '',
 }))
 const toRows = (objs) => { const h = Object.keys(objs[0] || { Resi: '' }); return [h, ...objs.map((o) => h.map((k) => o[k] ?? ''))] }
@@ -101,8 +104,8 @@ const bx = (g, n) => {
 }
 
 // ---------- tabel & grafik -----------------------------------------------------------
-export const TH = () => `<tr><th>Resi</th><th>No Eksternal</th>${sk() ? '<th>Klien</th>' : ''}<th>Tanggal</th><th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Berat</th><th>Harga klien</th>${X.th()}<th>Asuransi</th><th>Status</th><th>Bukti POD</th></tr>`
-export const rows = (l) => l.map((d) => `<tr class="r" data-a="${e(d.awb)}"><td><b>${e(d.awb)}</b></td><td>${e(d.ext) || '–'}</td>${sk() ? `<td>${e(cn(d.cl))}</td>` : ''}<td>${fd(d.date)}</td><td>${e(d.vendor)}</td><td>${e(d.svc)}</td><td>${e(d.dst)}</td><td>${d.w} kg</td><td>${rp(d.cost)}</td>${X.row(d)}<td>${d.ins ? '<span class="b in">🛡 Dilindungi</span>' : '<span style="color:var(--mu)">–</span>'}</td><td><span class="b ${bd(d.st)}">${ST[d.st]}</span></td><td>${d.pod ? `<a href="${e(d.pod)}" target="_blank" rel="noopener" data-stop>Lihat POD</a>` : '<span style="color:var(--mu)">–</span>'}</td></tr>`).join('')
+export const TH = () => `<tr><th>Resi</th><th>No Referensi</th>${sk() ? '<th>Klien</th>' : ''}<th>Penerima</th><th>Alamat penerima</th><th>Tanggal</th><th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Berat</th><th>Harga klien</th>${X.th()}<th>Asuransi</th><th>Status</th><th>Bukti POD</th></tr>`
+export const rows = (l) => l.map((d) => `<tr class="r" data-a="${e(d.awb)}"><td><b>${e(d.awb)}</b></td><td>${e(d.ext) || '–'}</td>${sk() ? `<td>${e(cn(d.cl))}</td>` : ''}<td>${e(d.rcv) || '–'}</td><td style="white-space:normal;min-width:180px;max-width:280px">${e(d.addr) || '–'}</td><td>${fd(d.date)}</td><td>${e(d.vendor)}</td><td>${e(d.svc)}</td><td>${e(d.dst)}</td><td>${d.w} kg</td><td>${rp(d.cost)}</td>${X.row(d)}<td>${d.ins ? '<span class="b in">🛡 Dilindungi</span>' : '<span style="color:var(--mu)">–</span>'}</td><td><span class="b ${bd(d.st)}">${ST[d.st]}</span></td><td>${d.pod ? `<a href="${e(d.pod)}" target="_blank" rel="noopener" data-stop>Lihat POD</a>` : '<span style="color:var(--mu)">–</span>'}</td></tr>`).join('')
 export const cnt = (k, f) => { const o = {}; S.D.forEach((d) => { const v = f ? f(d) : d[k]; o[v] = (o[v] || 0) + 1 }); return Object.entries(o).sort((a, b) => b[1] - a[1]) }
 export const bars = (a, n = 6) => { if (!a.length) return '<p style="color:var(--mu)">Belum ada data</p>'; const mx = a[0][1] || 1; return a.slice(0, n).map((x) => `<div class="bar"><span>${e(x[0] || '–')}</span><span><i style="width:${(x[1] / mx) * 100}%"></i></span><span>${x[1]}</span></div>`).join('') }
 export const ag = (f) => { const o = {}; S.D.forEach((d) => (o[sn(d.cl)] = (o[sn(d.cl)] || 0) + f(d))); return o }
@@ -332,8 +335,75 @@ I.rb = () => {
   }
 }
 
-V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / tujuan…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}</select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button>${sk() ? `<select id="fc"><option value="">Semua akun</option>${[...new Set(S.D.map((d) => d.cl))].sort((a, b) => cn(a).localeCompare(cn(b))).map((c) => `<option value="${e(c)}">${e(cn(c))}</option>`).join('')}</select>` : ''}<span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button></div><div id="pgs"></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
+V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / No Ref / penerima / alamat…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}</select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button>${sk() ? `<select id="fc"><option value="">Semua akun</option>${[...new Set(S.D.map((d) => d.cl))].sort((a, b) => cn(a).localeCompare(cn(b))).map((c) => `<option value="${e(c)}">${e(cn(c))}</option>`).join('')}</select>` : ''}<span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button>${canRcv() ? '<button class="btn s" id="rcv-t" title="Template Excel: Resi, No Referensi, Nama Penerima, Alamat Penerima">⬇ Template data penerima</button><button class="btn s" id="rcv-u">⬆ Upload data penerima</button><input type="file" id="rcv-f" accept=".xlsx" hidden>' : ''}</div><div id="rcv-msg"></div><div id="pgs"></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
 let FL = []
+
+// ---------- data penerima + No Referensi (perintah Bos 2026-12-16) -----------------------------
+// Admin dan staf mengisi; klien hanya melihat. Kolom kosong di upload tidak menghapus data lama.
+export const canRcv = () => S.U?.role === 'm'
+const RCVF = [['ext', 'external_no', 'No Referensi', 100], ['rcv', 'receiver', 'Nama Penerima', 300], ['addr', 'receiver_address', 'Alamat Penerima', 500]]
+const rcvErr = (m) => (/receiver_address/.test(m) ? 'Kolom alamat penerima belum ada: jalankan SQL 0038 dulu.' : m)
+async function saveRcv(d, patch) {
+  const db = {}; RCVF.forEach(([k, col]) => { if (k in patch) db[col] = patch[k] || null })
+  const { error } = await S.sb.from('shipments').update({ ...db, updated_at: new Date().toISOString() }).eq('awb', d.awb)
+  if (error) return rcvErr(error.message)
+  RCVF.forEach(([k]) => { if (k in patch) d[k] = patch[k] || '' })
+  return null
+}
+function rcvBox(d) {
+  const box = document.createElement('div'); box.className = 'c'; box.style.margin = '14px 0'
+  box.innerHTML = `<h3>Data penerima &amp; No Referensi</h3><p class="mu" style="margin-top:0">Tercatat di Audit Log.</p>${RCVF.map(([k, , h, mx]) => `<label class="mu" style="display:block;margin-bottom:6px">${h}${k === 'addr' ? `<textarea id="rc-${k}" maxlength="${mx}" rows="3">${e(d[k])}</textarea>` : `<input id="rc-${k}" maxlength="${mx}" value="${e(d[k])}" style="width:100%">`}</label>`).join('')}<button class="btn s" id="rc-go">Simpan</button>`
+  $('#dr').querySelector('h3').nextElementSibling.after(box)
+  $('#rc-go').onclick = async () => {
+    const patch = {}, before = {}
+    RCVF.forEach(([k]) => { const v = $('#rc-' + k).value.trim(); if (v !== (d[k] || '')) { patch[k] = v; before[k] = d[k] || '' } })
+    if (!Object.keys(patch).length) return tst('Tidak ada perubahan')
+    $('#rc-go').disabled = true
+    const err = await saveRcv(d, patch)
+    $('#rc-go').disabled = false
+    if (err) return tst('Gagal: ' + err)
+    logEv('shipment.receiver_edit', d.awb, { sebelum: before, sesudah: patch })
+    tst('Data penerima tersimpan'); $('#dr').classList.remove('o'); again()
+  }
+}
+const RCVH = { awb: ['resi', 'no resi', 'nomor resi', 'awb', 'no awb', 'stt', 'no stt', 'nomor stt', 'waybill', 'nomor waybill'], ext: ['no referensi', 'no. referensi', 'no ref', 'no. ref', 'referensi', 'no eksternal', 'external number', 'no do', 'nomor order', 'no order'], rcv: ['nama penerima', 'penerima', 'receiver', 'receiver name', 'nama'], addr: ['alamat penerima', 'alamat', 'alamat lengkap', 'address', 'receiver address'] }
+const rcvTpl = () => writeExcelFile([['Resi', 'No Referensi', 'Nama Penerima', 'Alamat Penerima'], ...FL.slice(0, 5000).map((d) => [d.awb, d.ext || '', d.rcv || '', d.addr || ''])], { columns: [{ width: 22 }, { width: 20 }, { width: 28 }, { width: 60 }] }).toFile(`data-penerima-${today()}.xlsx`)
+async function rcvUpload(f) {
+  const out = $('#rcv-msg')
+  let raw; try { raw = await readSheet(f) } catch { return tst('File tidak bisa dibaca. Simpan sebagai .xlsx.') }
+  const norm = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/\s*\*$/, '')
+  let hi = -1, col = {}
+  for (let i = 0; i < Math.min(10, raw.length) && hi < 0; i++) {
+    const h = (raw[i] || []).map(norm), c = {}
+    for (const [k, syn] of Object.entries(RCVH)) { const j = syn.map((x) => h.indexOf(x)).find((j) => j >= 0); if (j != null) c[k] = j }
+    if (c.awb != null && (c.ext != null || c.rcv != null || c.addr != null)) { hi = i; col = c }
+  }
+  if (hi < 0) return (out.innerHTML = '<p class="err">Kolom tidak dikenali. Pakai template: Resi, No Referensi, Nama Penerima, Alamat Penerima.</p>')
+  const by = new Map(S.D.map((d) => [d.awb.toUpperCase(), d])), todo = [], miss = []
+  let same = 0
+  for (const r of raw.slice(hi + 1)) {
+    const awb = String(r[col.awb] ?? '').trim(); if (!awb) continue
+    const d = by.get(awb.toUpperCase()); if (!d) { miss.push(awb); continue }
+    const patch = {}
+    RCVF.forEach(([k, , , mx]) => { if (col[k] == null) return; const v = String(r[col[k]] ?? '').trim().slice(0, mx); if (v && v !== d[k]) patch[k] = v })
+    if (Object.keys(patch).length) todo.push([d, patch]); else same++
+  }
+  out.innerHTML = `<div class="note"><b>${todo.length}</b> resi akan diperbarui${same ? `, ${same} sudah sama` : ''}${miss.length ? `, <b class="err">${miss.length} resi tidak ditemukan</b> (${miss.slice(0, 15).map(e).join(', ')}${miss.length > 15 ? ', …' : ''})` : ''}. Sel kosong di file tidak menghapus data lama. ${todo.length ? '<button class="btn s" id="rcv-go">Simpan</button> <button class="btn s" id="rcv-no">Batal</button>' : ''}</div>`
+  if (!todo.length) return
+  $('#rcv-no').onclick = () => (out.innerHTML = '')
+  $('#rcv-go').onclick = async () => {
+    $('#rcv-go').disabled = true
+    let ok = 0, fail = []
+    for (let i = 0; i < todo.length; i += 8) {
+      const res = await Promise.all(todo.slice(i, i + 8).map(([d, p]) => saveRcv(d, p).then((err) => [d, err])))
+      res.forEach(([d, err]) => (err ? fail.push(d.awb + ': ' + err) : ok++))
+      out.innerHTML = `<div class="note">Menyimpan… ${ok + fail.length}/${todo.length}</div>`
+    }
+    logEv('shipment.receiver_bulk', f.name, { diperbarui: ok, gagal: fail.length, tidak_ditemukan: miss.length })
+    again()
+    $('#rcv-msg').innerHTML = `<div class="note"><b>${ok}</b> resi diperbarui.${fail.length ? `<br><b class="err">${fail.length} gagal:</b> ${fail.slice(0, 10).map(e).join('<br>')}` : ''}${miss.length ? `<br>${miss.length} resi tidak ditemukan.` : ''}</div>`
+  }
+}
 // ---------- ringkasan mengikuti filter + per akun --------------------------------
 const agg = (l) => ({ n: l.length, w: l.reduce((a, d) => a + (d.w || 0), 0), ong: l.reduce((a, d) => a + d.cost, 0), ins: l.reduce((a, d) => a + (d.insf || 0), 0), pk: l.reduce((a, d) => a + (d.pkf || 0), 0), pod: l.filter((d) => d.st === 5).length, is: l.filter((d) => d.issue).length })
 const kgf = (w) => (Math.round(w * 10) / 10).toLocaleString('id-ID')
@@ -347,7 +417,7 @@ const pgSum = (l) => {
 I.pg = () => {
   const f = () => {
     const q = $('#q').value.toLowerCase(), s = $('#fs').value, v = $('#fv').value, a = $('#d1').value, b = $('#d2').value, c = $('#fc')?.value || ''
-    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv).toLowerCase().includes(q)) && (s === '' || d.st == s) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
+    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv + d.addr).toLowerCase().includes(q)) && (s === '' || d.st == s) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
     $('#pgs').innerHTML = pgSum(FL)
     $('#tb').innerHTML = rows(FL.slice(0, 1000))
     $('#cn').textContent = FL.length + ' resi' + (FL.length > 1000 ? ' (1.000 teratas tampil; ekspor untuk semua)' : '')
@@ -355,10 +425,11 @@ I.pg = () => {
   ;['#q', '#fs', '#fv', '#d1', '#d2', '#fc'].forEach((x) => { if ($(x)) $(x).oninput = f })
   $('#dr0').onclick = () => { $('#d1').value = ''; $('#d2').value = ''; f() }
   f()
+  if ($('#rcv-u')) { $('#rcv-t').onclick = () => rcvTpl().then(() => logEv('export.template_penerima', 'Pengiriman', { baris: Math.min(FL.length, 5000) })); $('#rcv-u').onclick = () => $('#rcv-f').click(); $('#rcv-f').onchange = (ev) => { const x = ev.target.files[0]; ev.target.value = ''; if (x) rcvUpload(x) } }
   bx(() => FL, () => 'pengiriman' + ($('#d1').value || $('#d2').value ? '-' + ($('#d1').value || 'awal') + '-sd-' + ($('#d2').value || 'akhir') : '-semua'))
 }
 
-V.cr = () => `<div class="c"><div class="tools"><input id="cq" placeholder="No Resi / AWB / STT / No Eksternal" style="min-width:260px"><button class="btn" id="cb">Cek</button></div><div id="cx"><p style="color:var(--mu)">Contoh: ${S.D[0] ? e(S.D[0].awb) : ''}</p></div></div>`
+V.cr = () => `<div class="c"><div class="tools"><input id="cq" placeholder="No Resi / AWB / STT / No Referensi" style="min-width:260px"><button class="btn" id="cb">Cek</button></div><div id="cx"><p style="color:var(--mu)">Contoh: ${S.D[0] ? e(S.D[0].awb) : ''}</p></div></div>`
 I.cr = () => {
   const f = () => {
     const q = $('#cq').value.trim().toUpperCase(), d = S.D.find((x) => x.awb.toUpperCase() === q || (x.ext && x.ext.toUpperCase() === q)), vm = VM[d?.vendor] || STD
@@ -804,7 +875,7 @@ const drawer = (html) => { const dr = $('#dr'); dr.innerHTML = '<button class="x
 const trackUrl = (awb) => `${location.origin}/lacak.html?r=${encodeURIComponent(awb)}`
 const logoOf = (cl) => (S.CL.find((c) => c.id === cl) || {}).logo
 async function openShip(d) {
-  drawer(`<h3>${e(d.awb)}</h3><p>${e(d.vendor)} · ${e(d.svc)} · ${d.w} kg<br>Tujuan: ${e(d.dst)} · Penerima: ${e(d.rcv || '–')}${sk() ? `<br>Klien: ${e(cn(d.cl))}` : ''}${d.ext ? `<br>No Eksternal: ${e(d.ext)}` : ''}${d.sla ? `<br>SLA: ${d.sla} hari${d.dlv ? ` · diterima ${fd(new Date(d.dlv))}` : ''} · ${slaBadge(d)}` : ''}${d.pod ? `<br>Bukti POD: <a href="${e(d.pod)}" target="_blank" rel="noopener">Lihat foto POD</a>` : ''}</p>${d.ins ? `<p><span class="b in">🛡 Asuransi aktif</span> Nilai barang ${rp(d.nv)} · Premi ${rp(d.insf || d.nv * INS)}</p>` : '<p style="color:var(--mu)">Tanpa asuransi</p>'}${d.issue ? `<p><span class="b er">${e(d.issue)}</span></p>` : ''}<ul class="tl" id="tl">${ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')}</ul>${mapSvg(d)}${d.st === 5 ? `<div class="note">📸 POD diterima oleh ${e(d.rcv || 'penerima')}.${d.pod ? ' Foto dan tanda tangan tersedia.' : ''}</div>` : ''}<h3 style="margin-top:14px">Laporkan kendala</h3><textarea id="dk" placeholder="Jelaskan kendala resi ini"></textarea><button class="btn s" id="dkb" style="margin-top:6px">Buat tiket</button>`)
+  drawer(`<h3>${e(d.awb)}</h3><p>${e(d.vendor)} · ${e(d.svc)} · ${d.w} kg<br>Tujuan: ${e(d.dst)} · Penerima: ${e(d.rcv || '–')}${d.addr ? `<br>Alamat penerima: ${e(d.addr)}` : ''}${sk() ? `<br>Klien: ${e(cn(d.cl))}` : ''}${d.ext ? `<br>No Referensi: ${e(d.ext)}` : ''}${d.sla ? `<br>SLA: ${d.sla} hari${d.dlv ? ` · diterima ${fd(new Date(d.dlv))}` : ''} · ${slaBadge(d)}` : ''}${d.pod ? `<br>Bukti POD: <a href="${e(d.pod)}" target="_blank" rel="noopener">Lihat foto POD</a>` : ''}</p>${d.ins ? `<p><span class="b in">🛡 Asuransi aktif</span> Nilai barang ${rp(d.nv)} · Premi ${rp(d.insf || d.nv * INS)}</p>` : '<p style="color:var(--mu)">Tanpa asuransi</p>'}${d.issue ? `<p><span class="b er">${e(d.issue)}</span></p>` : ''}<ul class="tl" id="tl">${ST.map((s, i) => `<li class="${i <= d.st ? 'd' : ''}"><b>${s}</b><small>${i <= d.st ? 'Selesai' : 'Menunggu'}</small></li>`).join('')}</ul>${mapSvg(d)}${d.st === 5 ? `<div class="note">📸 POD diterima.${d.pod ? ' Foto dan tanda tangan tersedia.' : ''}</div>` : ''}<h3 style="margin-top:14px">Laporkan kendala</h3><textarea id="dk" placeholder="Jelaskan kendala resi ini"></textarea><button class="btn s" id="dkb" style="margin-top:6px">Buat tiket</button>`)
   $('#dkb').onclick = async () => { const t = $('#dk').value.trim(); if (!t) return tst('Isi penjelasan kendala dulu'); await newTicket(d, t.slice(0, 120), t) }
   // Link lacak bermerek untuk pembeli (perintah Bos 2026-12-15): logo klien + TANLOGSID, data minimal, nama penerima disamarkan.
   const tl = $('#tl'); if (tl) tl.insertAdjacentHTML('afterend', `<div class="c" style="margin-top:12px;padding:10px"><b>Link lacak untuk pembeli</b><br><small class="mu">Bagikan ke pembeli Anda: tampil logo Anda + TANLOGSID, tanpa harga dan alamat, nama penerima disamarkan.</small><div class="tools" style="margin-top:6px"><input id="lk-u" readonly value="${e(trackUrl(d.awb))}" style="flex:1;min-width:180px"><button class="btn s" id="lk-c">Salin</button><a class="btn s" href="${e(trackUrl(d.awb))}" target="_blank" rel="noopener">Buka</a></div><small><a href="#" id="lk-logo">${logoOf(d.cl) ? 'Ganti' : 'Pasang'} logo ${e(cn(d.cl))}</a></small><input type="file" id="lk-f" accept="image/png,image/jpeg,image/webp" hidden></div>`)
@@ -821,6 +892,7 @@ async function openShip(d) {
       tst('Logo tersimpan'); $('#lk-logo').textContent = 'Ganti logo ' + cn(d.cl)
     }
   }
+  if (canRcv()) rcvBox(d)
   if (X.shipAdmin) X.shipAdmin(d, $('#dr'))
   const { data: ev } = await S.sb.from('shipment_events').select('at,status,location,note').eq('awb', d.awb).order('at')
   if (!ev?.length || !$('#tl')) return

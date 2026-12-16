@@ -5,7 +5,7 @@ import { readSheet } from 'read-excel-file/universal-single-thread'
 import IDXA from './idx-areas.json'
 import writeExcelFile from 'write-excel-file/browser'
 import { nDst, kgUp, lionTariff, sicepatTariff, vendorTariff, tariffDests, LION_SVC } from './tariff.js'
-import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, mapInv, bd, estBook, svcKey, quoteTariff, bkKg, areaForm, bindArea, termsHtml, areaRowsFor } from './ui.js'
+import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, SHIPCOL, mapInv, bd, estBook, svcKey, quoteTariff, bkKg, areaForm, bindArea, termsHtml, areaRowsFor } from './ui.js'
 import { publishQuotes, tolKg, idxSla } from './rates.js'
 import { paidOf, syncInvoicePaid } from './paystatus.js'
 
@@ -748,6 +748,53 @@ export async function backfillSla(opt = {}) {
   if (n) logEv('import.sla_backfill', 'otomatis', { resi: n })
   return { n }
 }
+// Isi data penerima + No Referensi untuk resi lama dari laporan vendor yang tersimpan (perintah Bos 2026-12-16:
+// "data itu bisa diambil data laporan vendor dan otomatis terisi"). Otomatis saat admin dibuka, maks. sekali per 6 jam.
+// Hanya mengisi yang kosong; penerima yang ternyata nama penerima POD diganti nama penerima tujuan.
+export async function backfillRcv(opt = {}) {
+  if (isStaff() || !SHIPCOL.addr) return { n: 0 }
+  // Putaran pertama juga memeriksa semua resi Lion yang sudah ada penerimanya (dulu terisi nama penerima POD).
+  const full = !localStorage.getItem('tanlogs_rcv_full1')
+  const need = S.ALL.filter((d) => !d.addr || !d.rcv || !d.ext || (full && d.vendor === 'Lion Parcel'))
+  if (!need.length) return { n: 0 }
+  const key = 'tanlogs_rcv_fill1', last = Number(localStorage.getItem(key) || 0)
+  if (!opt.force && Date.now() - last < 6 * 3600e3) return { n: 0, skip: true }
+  localStorage.setItem(key, String(Date.now()))
+  const byAwb = new Map(need.map((d) => [d.awb, d])), found = new Map()
+  const days = await S.sb.storage.from('vendor-reports').list('', { limit: 1000 })
+  for (const dir of days.data || []) {
+    const fl = await S.sb.storage.from('vendor-reports').list(dir.name, { limit: 1000 })
+    for (const f of fl.data || []) {
+      if (!/\.xlsx$/i.test(f.name)) continue
+      const dl = await S.sb.storage.from('vendor-reports').download(`${dir.name}/${f.name}`); if (dl.error) continue
+      let raw; try { raw = await readSheet(dl.data) } catch { continue }
+      const h = dupH((raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()))
+      const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null; if (!kind) continue
+      for (const r0 of raw.slice(1)) {
+        const r = Object.fromEntries(h.map((k, i) => [k, r0[i] ?? undefined])), x = { ...ROWS[kind](r), ...RCV[kind](r) }
+        if (!x.awb || !byAwb.has(x.awb)) continue
+        const o = found.get(x.awb) || {}
+        for (const k of ['rcv', 'rcvPod', 'addr', 'ext']) if (!o[k] && x[k]) o[k] = x[k]
+        found.set(x.awb, o)
+      }
+    }
+  }
+  let n = 0
+  for (const d of need) {
+    const o = found.get(d.awb); if (!o) continue
+    const patch = {}
+    if (o.rcv && o.rcv !== d.rcv && (!d.rcv || (o.rcvPod && d.rcv === o.rcvPod && o.rcv !== o.rcvPod))) patch.receiver = o.rcv
+    if (o.addr && !d.addr) patch.receiver_address = o.addr.slice(0, 500)
+    if (o.ext && !d.ext) patch.external_no = o.ext
+    if (!Object.keys(patch).length) continue
+    const r = await S.sb.from('shipments').update(patch).eq('awb', d.awb); if (r.error) { if (/receiver_address/.test(r.error.message)) return { n, error: r.error }; continue }
+    if (patch.receiver) d.rcv = patch.receiver; if (patch.receiver_address) d.addr = patch.receiver_address; if (patch.external_no) d.ext = patch.external_no
+    n++
+  }
+  localStorage.setItem('tanlogs_rcv_full1', '1')
+  if (n) logEv('import.receiver_backfill', 'otomatis', { resi: n })
+  return { n }
+}
 V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div><div id="vinbox"></div>`
 let VRX = null
 I.vd = () => {
@@ -776,7 +823,7 @@ I.vd = () => {
       await new Promise((r) => setTimeout(r, 0))
       let raw
       try { raw = await readSheet(f) } catch { info.push({ f, note: 'File tidak bisa dibaca. Simpan ulang sebagai .xlsx.', bad: 1 }); continue }
-      const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase())
+      const h = dupH((raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()))
       const j = raw.slice(1).filter((r) => r.some((v) => v !== null && v !== '')).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] instanceof Date ? r[i].toISOString().slice(0, 10) : r[i] ?? undefined])))
       const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null
       const label = kind === 'Lion Parcel' ? 'Lion Daily Report (shipper, foto POD)' : kind === 'Lion Parcel (portal)' ? (h.includes('total biaya kirim') ? 'Lion report STT: biaya' : 'Lion report STT: detail') : kind === 'ID Express' ? 'ID Express (file order)' : 'Tidak dikenali'
@@ -785,7 +832,7 @@ I.vd = () => {
       const miss = NEED[kind].filter((n) => !h.includes(n))
       if (miss.length) { info.push({ f, label, n: j.length, note: 'Kolom tidak ditemukan: ' + miss.join(', '), bad: 1 }); continue }
       const prio = label.endsWith('biaya') ? 0 : label.endsWith('detail') ? 1 : kind === 'ID Express' ? 2 : 3
-      parsed.push({ kind, prio, f, rows: j.map((r) => ({ ...ROWS[kind](r), kind })) })
+      parsed.push({ kind, prio, f, rows: j.map((r) => ({ ...ROWS[kind](r), ...RCV[kind](r), kind })) })
       if (kind === 'Lion Parcel') daily = (daily || []).concat(j)
       info.push({ f, label, n: j.length, note: 'OK' })
     }
@@ -909,6 +956,15 @@ const ROWS = {
   // + asuransi + biaya penanganan/lainnya. Asuransi ID Express ikut di harga dan biaya vendor (titipan murni), bukan baris asuransi terpisah.
   'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: tagCol(r), ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + oth, insf: ins, pkf: 0, nv, sla: null, dlv: dlvCol(r), okec: String(r['lokasi pick up'] ?? '').trim(), dkec: String(r['lokasi tujuan'] ?? '').trim(), last, map: idxStatus(last, r) } },
 }
+// Data penerima + No Referensi dari laporan vendor (perintah Bos 2026-12-16).
+// rcv = penerima TUJUAN (consignee); rcvPod = nama orang yang menerima paket saat POD (dulu disimpan sebagai penerima).
+const txt = (v) => String(v ?? '').trim() || null
+const dupH = (h) => h.map((k, i) => { const n = h.slice(0, i).filter((x) => x === k).length; return n ? `${k} #${n + 1}` : k })
+const RCV = {
+  'Lion Parcel': (r) => ({ rcv: txt(r['consignee name']) || txt(r['receiver name']), rcvPod: txt(r['receiver name']), addr: txt(r['consignee address']) }),
+  'Lion Parcel (portal)': (r) => ({ rcv: txt(r['nama penerima']), rcvPod: txt(r['nama penerima #2']), addr: txt(r['alamat penerima']) }),
+  'ID Express': (r) => ({ rcv: txt(r['penerima']), addr: txt(r['alamat penerima']) }),
+}
 const NEED = {
   'Lion Parcel': ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status', 'shipper name'],
   'Lion Parcel (portal)': ['nomor stt', 'tanggal booking', 'kota tujuan', 'berat kena biaya', 'status terakhir'],
@@ -1004,7 +1060,9 @@ function importPreview(j, kinds, pickCl) {
       if (r.pkf > 0 && r.pkf !== (old.pkf || 0)) { patch.packing_fee = r.pkf; extra.push('packing kayu ' + rp(r.pkf)) }
       if (r.ext && !old.ext) { patch.external_no = r.ext; extra.push('no eksternal ' + r.ext) }
       if (r.pod && !old.pod) { patch.pod = r.pod; extra.push('foto POD') }
-      if (r.rcv && !old.rcv) { patch.receiver = r.rcv; extra.push('penerima ' + r.rcv) }
+      // Penerima: isi bila kosong, atau ganti bila yang tersimpan ternyata nama penerima POD (bukan penerima tujuan). Isian manual tidak ditimpa.
+      if (r.rcv && r.rcv !== old.rcv && (!old.rcv || (r.rcvPod && old.rcv === r.rcvPod && r.rcv !== r.rcvPod))) { patch.receiver = r.rcv; extra.push('penerima ' + r.rcv) }
+      if (r.addr && !old.addr && SHIPCOL.addr) { patch.receiver_address = r.addr.slice(0, 500); extra.push('alamat penerima') }
       if (r.sla && r.sla !== old.sla) { patch.sla_days = r.sla; extra.push('SLA ' + r.sla + ' hari') }
       if (r.dlv && !old.dlv && (ns === 5 || old.st === 5)) { patch.delivered_at = r.dlv; extra.push('tgl diterima') }
       if (OWN[awb] && OWN[awb] !== old.cl) {
@@ -1029,7 +1087,7 @@ function importPreview(j, kinds, pickCl) {
     if (m.how === 'mirip' && shipper) fuzzy[shipper] = client_id
     const { vc, insf, pkf } = r
     all.push({ awb, shipper: r.shipper, last, ai: add.length })
-    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, sla: r.sla || null, dlv: r.dlv || null, vc, rk: r.rk || 0, fw: r.fw || 0, std: r.std || 0, ins: r.ins || 0, oth: r.oth || 0, nv: r.nv || 0, svc: r.svc || '', w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
+    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, addr: r.addr || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, sla: r.sla || null, dlv: r.dlv || null, vc, rk: r.rk || 0, fw: r.fw || 0, std: r.std || 0, ins: r.ins || 0, oth: r.oth || 0, nv: r.nv || 0, svc: r.svc || '', w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
     { const a = add[add.length - 1], q = priceFor(client_id, { ...a, vc, dst: a.destination }); a.price = q.price; a.how = q.how }
   }
   // Urutan tampilan: resi baru yang perlu diisi (klien/harga kosong) dulu, lalu resi baru lain, lalu yang berubah, lalu yang tidak berubah.
@@ -1071,7 +1129,7 @@ async function saveVendor() {
   }
   try {
     for (const part of chunk(add, 500)) {
-      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, service: a.svc || null, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, insured: a.insf > 0 || a.ins > 0, goods_value: a.nv || 0, insurance_fee: vIns(a), packing_fee: a.pkf || 0, ...(a.sla ? { sla_days: a.sla } : {}), ...(a.dlv && a.status === 5 ? { delivered_at: a.dlv } : {}) })))
+      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, service: a.svc || null, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, ...(SHIPCOL.addr && a.addr ? { receiver_address: a.addr.slice(0, 500) } : {}), insured: a.insf > 0 || a.ins > 0, goods_value: a.nv || 0, insurance_fee: vIns(a), packing_fee: a.pkf || 0, ...(a.sla ? { sla_days: a.sla } : {}), ...(a.dlv && a.status === 5 ? { delivered_at: a.dlv } : {}) })))
       if (r.error) throw r.error
       r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, ...costRow(a.client_id, { ...a, dst: a.destination }, a.price), insurance_cost: a.insf || 0 })))
       if (r.error) throw r.error
