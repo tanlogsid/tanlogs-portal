@@ -5,7 +5,7 @@ if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
 import { S as UI, logEv, startUI, stopUI, mapShip, mapInv, scope, X, tst, again } from './ui.js'
-import { M, rebuildQuoteFactors, backfillSla, inboxImport } from './master.js'
+import { M, rebuildQuoteFactors, backfillSla, backfillRcv, inboxImport } from './master.js'
 import './lion-api.js'
 
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
@@ -137,7 +137,7 @@ async function start() {
   // Akun STAF (SQL 0037, perintah Bos 2026-12-16): operasional saja. Tanpa CRM, dan tidak menjalankan
   // hitungan harga otomatis (butuh aturan harga dan biaya vendor yang memang ditolak database untuk staf).
   if (UI.me.staff) { $('#crm-link').hidden = true; return }
-  autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {}).then(() => inboxImport()).catch(() => {})
+  autoQuoteFactors().then(() => backfillSla()).then((r) => { if (r?.n) { tst(`Performa SLA: ${r.n} resi terisi dari data yang ada`); again() } }).catch(() => {}).then(() => backfillRcv()).then((r) => { if (r?.n) { tst(`Data penerima: ${r.n} resi terisi dari laporan vendor`); again() } }).catch(() => {}).then(() => inboxImport()).catch(() => {})
 }
 // Faktor harga Cek Ongkir diperbarui otomatis (tanpa menekan tombol) bila ada klien yang belum punya
 // faktor atau faktornya lebih tua dari 12 jam. Aturan harga tetap dari Master Klien.
