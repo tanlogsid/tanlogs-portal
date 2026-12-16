@@ -1,5 +1,7 @@
 -- Pemeriksaan hanya-baca.
 begin read only;
-select received_at at time zone 'Asia/Jakarta' wib, file_name, status, processed_at at time zone 'Asia/Jakarta' diproses, left(note,160) from public.report_inbox order by received_at desc limit 4;
-select ship_date, count(*) from public.shipments where vendor='Lion Parcel' and ship_date>='2026-12-12' group by 1 order by 1;
+\set L '''19LP1797331575806'',''19LP1797331672516'',''19LP1797331435129'',''19LP1797331888923'''
+select awb, client_id, ship_date from public.shipments where awb in (:L);
+select id, client_id, awb, status, lion_state, receiver_name, city from public.bookings where awb in (:L);
+select stt_no, kind, at, left(payload::text, 600) from public.lion_api_log where stt_no in (:L) order by at desc limit 4;
 commit;
