@@ -4,7 +4,14 @@
 set -e
 HOST=103-52-115-130.sslip.io
 apt-get update -y
-apt-get install -y caddy openssl
+apt-get install -y curl gnupg openssl debian-keyring debian-archive-keyring apt-transport-https
+# Ubuntu 22.04 belum punya paket caddy: pakai repo resmi Caddy.
+if ! apt-cache show caddy >/dev/null 2>&1; then
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update -y
+fi
+apt-get install -y caddy
 T=$(openssl rand -hex 24)
 cat > /etc/caddy/Caddyfile <<CADDY
 $HOST {
