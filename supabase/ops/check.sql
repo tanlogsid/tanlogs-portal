@@ -1,19 +1,8 @@
--- Pemeriksaan hanya-baca: baris yang masih menunjuk ke akun login demo (sebelum demo_remove.sql), 2026-12-16.
+-- Pemeriksaan hanya-baca: peran staf (SQL 0037) sudah terpasang, 2026-12-16.
 begin read only;
-do $$
-declare r record; n bigint; demo uuid;
-begin
-  select id into demo from public.profiles where client_id = 'KTDEMO01' limit 1;
-  raise notice 'akun demo: %', demo;
-  for r in select c.conrelid::regclass as tbl, a.attname as col
-             from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
-            where c.contype = 'f' and c.confrelid = 'auth.users'::regclass
-              and c.conrelid::regclass::text not like 'auth.%'
-  loop
-    execute format('select count(*) from %s where %I = %L', r.tbl, r.col, demo) into n;
-    raise notice '% . % : %', r.tbl, r.col, n;
-  end loop;
-end $$;
-select count(*) as booking_demo_oleh_akun_lain from public.bookings where client_id = 'KTDEMO01' and created_by not in (select id from public.profiles where client_id = 'KTDEMO01');
-select count(*) as kolom_staff_sudah_ada from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'staff';
+select count(*) as kolom_staff from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'staff';
+select proname from pg_proc where proname in ('is_staff', 'is_internal', 'client_service_charges') order by 1;
+select count(*) as policy_staf from pg_policies where policyname like 'staff%' or policyname = 'storage_staff_ops';
+select email, staff, active from public.profiles where role = 'master' order by created_at, id;
+select count(*) as resi_demo from public.shipments where client_id = 'KTDEMO01';
 commit;
