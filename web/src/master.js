@@ -697,7 +697,7 @@ export async function backfillSla(opt = {}) {
       const dl = await S.sb.storage.from('vendor-reports').download(`${dir.name}/${f.name}`); if (dl.error) continue
       let raw; try { raw = await readSheet(dl.data) } catch { continue }
       const h = (raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase())
-      const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null; if (!kind) continue
+      const kind = kindOf(h); if (!kind) continue
       for (const r0 of raw.slice(1)) {
         const r = Object.fromEntries(h.map((k, i) => [k, r0[i] instanceof Date ? r0[i].toISOString().slice(0, 10) : r0[i] ?? undefined])), x = ROWS[kind](r)
         if (!x.awb || !byAwb.has(x.awb)) continue
@@ -769,7 +769,7 @@ export async function backfillRcv(opt = {}) {
       const dl = await S.sb.storage.from('vendor-reports').download(`${dir.name}/${f.name}`); if (dl.error) continue
       let raw; try { raw = await readSheet(dl.data) } catch { continue }
       const h = dupH((raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()))
-      const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null; if (!kind) continue
+      const kind = kindOf(h); if (!kind) continue
       for (const r0 of raw.slice(1)) {
         const r = Object.fromEntries(h.map((k, i) => [k, r0[i] ?? undefined])), x = { ...ROWS[kind](r), ...rcvOf(kind, r) }
         if (!x.awb || !byAwb.has(x.awb)) continue
@@ -795,7 +795,7 @@ export async function backfillRcv(opt = {}) {
   if (n) logEv('import.receiver_backfill', 'otomatis', { resi: n })
   return { n }
 }
-V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) juga bisa ikut. Format Sicepat masih sementara sampai laporan aslinya kami terima.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div><div id="vinbox"></div>`
+V.vd = () => `<div class="note">Seret semua file laporan vendor (.xlsx) sekaligus ke kotak di bawah. Untuk Lion Parcel: report_stt detail, report_stt biaya (TRILIONCGK), dan Daily Report digabung otomatis per nomor STT (harga, detail, shipper/klien, dan foto POD). ID Express (file order) dan Sicepat (Report Shipment) juga bisa ikut.</div><div class="c"><div id="vdrop" style="border:2px dashed var(--pr);border-radius:12px;padding:26px;text-align:center;background:var(--pl);cursor:pointer"><b>Tarik & lepas file laporan vendor di sini</b><br><small style="color:var(--mu)">atau klik untuk memilih (bisa beberapa file sekaligus)</small><input type="file" id="vf" accept=".xlsx" multiple hidden></div><div class="tools" style="margin-top:10px"><label style="color:var(--mu)">Lihat pemetaan kolom: <select id="vs">${VN.map((v) => `<option>${v}</option>`).join('')}</select></label></div><div id="vr"></div></div><div id="vimp"></div><div id="vinbox"></div>`
 let VRX = null
 I.vd = () => {
   // Riwayat laporan dari email (report_inbox), 10 terakhir.
@@ -824,15 +824,18 @@ I.vd = () => {
       let raw
       try { raw = await readSheet(f) } catch { info.push({ f, note: 'File tidak bisa dibaca. Simpan ulang sebagai .xlsx.', bad: 1 }); continue }
       const h = dupH((raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()))
-      const j = raw.slice(1).filter((r) => r.some((v) => v !== null && v !== '')).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] instanceof Date ? r[i].toISOString().slice(0, 10) : r[i] ?? undefined])))
-      const kind = h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : null
-      const label = kind === 'Lion Parcel' ? 'Lion Daily Report (shipper, foto POD)' : kind === 'Lion Parcel (portal)' ? (h.includes('total biaya kirim') ? 'Lion report STT: biaya' : 'Lion report STT: detail') : kind === 'ID Express' ? 'ID Express (file order)' : 'Tidak dikenali'
+      const j = raw.slice(1).filter((r) => r.some((v) => v !== null && v !== '')).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] instanceof Date ? r[i].toISOString().slice(0, k === 'tanggal_terima' ? 16 : 10) : r[i] ?? undefined])))
+      const kind = kindOf(h)
+      const label = kind === 'Lion Parcel' ? 'Lion Daily Report (shipper, foto POD)' : kind === 'Lion Parcel (portal)' ? (h.includes('total biaya kirim') ? 'Lion report STT: biaya' : 'Lion report STT: detail') : kind === 'ID Express' ? 'ID Express (file order)' : kind === 'Sicepat' ? 'Sicepat Report Shipment' : 'Tidak dikenali'
       if (!kind) { info.push({ f, label, n: j.length, note: 'Format belum dikenali, file dilewati.', bad: 1 }); continue }
       if (!j.length) { info.push({ f, label, n: 0, note: 'File tidak berisi data resi, dilewati.', bad: 1 }); continue }
       const miss = NEED[kind].filter((n) => !h.includes(n))
       if (miss.length) { info.push({ f, label, n: j.length, note: 'Kolom tidak ditemukan: ' + miss.join(', '), bad: 1 }); continue }
       const prio = label.endsWith('biaya') ? 0 : label.endsWith('detail') ? 1 : kind === 'ID Express' ? 2 : 3
-      parsed.push({ kind, prio, f, rows: j.map((r) => ({ ...ROWS[kind](r), ...rcvOf(kind, r), kind })) })
+      const pr = j.map((r) => ({ ...ROWS[kind](r), ...rcvOf(kind, r), kind }))
+      // Laporan Sicepat bisa memuat resi yang sama dua kali (status lama dan baru): baris dengan status paling maju dipakai dulu.
+      if (kind === 'Sicepat') pr.sort((a, b) => (b.map?.[0] ?? -1) - (a.map?.[0] ?? -1))
+      parsed.push({ kind, prio, f, rows: pr })
       if (kind === 'Lion Parcel') daily = (daily || []).concat(j)
       info.push({ f, label, n: j.length, note: 'OK' })
     }
@@ -949,12 +952,38 @@ const tagCol = (r) => { for (const k of TAGCOL) { const v = String(r[k] ?? '').t
 const wibTs = (v) => { if (v instanceof Date) return v.toISOString(); const m = String(v ?? '').trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/) || null; if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4] || '12'}:${m[5] || '00'}:${m[6] || '00'}+07:00`; const d = toDate(v); return d ? d + 'T12:00:00+07:00' : null }
 const slaCol = (r) => { const v = n0(r['sla'] ?? r['sla (hari)']); return v > 0 && v < 60 ? v : null }
 const dlvCol = (r) => wibTs(r['pod date'] ?? r['tanggal pod'] ?? r['tanggal diterima'] ?? r['tanggal tiba di tujuan'])
+// Jenis file laporan vendor dari baris judul (huruf kecil).
+const kindOf = (h) => (h.includes('no stt') ? 'Lion Parcel' : h.includes('nomor stt') ? 'Lion Parcel (portal)' : h.includes('nomor waybill') ? 'ID Express' : h.includes('no_resi') && h.includes('total_price') ? 'Sicepat' : null)
+// Status Sicepat (kolom KODE, cadangan STATUS_AKHIR) -> status standar. Contoh laporan Bos 2026-12-16:
+// OUT_FIRSTMILE / IN_HUB / OUT_HUB / OUT_LINEHAUL = dalam perjalanan, IN_BRANCH = di cabang tujuan, DLV = Delivered, RTS = dikembalikan.
+const scStatus = (kode, akhir) => {
+  const k = String(kode ?? '').trim().toUpperCase(), a = String(akhir ?? '').trim().toLowerCase()
+  if (k === 'DLV' || /deliver|diterima/.test(a)) return [5]
+  if (/^(RTS|RTN|RTA|RTD|RTR)|RETUR/.test(k) || /return|retur|kembali/.test(a)) return [4, 'Paket dikembalikan']
+  if (/^(CANCEL|CNC|BATAL)/.test(k) || /cancel|batal/.test(a)) return [null, 'Dibatalkan']
+  if (/^(LOST|HILANG)/.test(k)) return [null, 'Paket hilang']
+  if (/^(BROKE|RUSAK)/.test(k)) return [null, 'Paket rusak']
+  if (/^(ANT|OUT_DELIVERY|DELIVERY|WITH_COURIER)/.test(k)) return [4]
+  if (/^(NTH|BA|CODA|CODB|AU|MR|CU|THP|PENDING|HOLD|OSD|NA|CNA)$/.test(k)) return [4, 'Gagal antar, diulang']
+  if (/^(IN_BRANCH|IN_DESTINATION|IN_DC)/.test(k)) return [3]
+  if (/^(OUT_|IN_|TRANSIT|LINEHAUL)/.test(k)) return [2]
+  if (/^(PICK|PICKREQ|PICKUP|MANIFEST|DROP|SORT|RECEIVED)/.test(k)) return [1]
+  if (/^(ENTRY|CREATED|BOOKED|BOOK)/.test(k)) return [0]
+  return null
+}
+// Akun Sicepat atas nama TANLOGSID sendiri (dipakai banyak klien), jadi bukan penanda klien.
+const OWNACC = /trilion\s*amanah/i
+const scShipper = (r) => { for (const k of ['inisial', 'klien', 'nama klien', 'pemilik', 'reseller', 'pengirim']) { const v = String(r[k] ?? '').trim(); if (v && !OWNACC.test(v)) return v } return null }
+const scAwb = (v) => (typeof v === 'number' ? v.toFixed(0) : String(v ?? '').trim().replace(/\.0+$/, ''))
 const ROWS = {
   'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], svc: String(r['product'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['forward rate']), pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), sla: slaCol(r), dlv: dlvCol(r), last, map: LION[last] } },
   'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: tagCol(r), svc: String(r['nama produk'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, sla: slaCol(r), dlv: dlvCol(r), last, map: LION[last] } },
   // ID Express (rumus dashboard asli): biaya vendor = Biaya Pengiriman Standar setelah diskon PKS (iDtruck 15%, Reguler 30%)
   // + asuransi + biaya penanganan/lainnya. Asuransi ID Express ikut di harga dan biaya vendor (titipan murni), bukan baris asuransi terpisah.
   'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: tagCol(r), ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + oth, insf: ins, pkf: 0, nv, sla: null, dlv: dlvCol(r), okec: String(r['lokasi pick up'] ?? '').trim(), dkec: String(r['lokasi tujuan'] ?? '').trim(), last, map: idxStatus(last, r) } },
+  // Sicepat "Report Shipment" (contoh Bos 2026-12-16): TOTAL_BIAYA = tarif publish, TOTAL_PRICE = biaya setelah diskon PKS (biaya vendor).
+  // Tidak ada kolom asuransi, alamat penerima, dan forward. NO_KONFIRMASI = No Referensi.
+  Sicepat: (r) => { const kode = String(r['kode'] ?? '').trim().toUpperCase(), akhir = String(r['status_akhir'] ?? '').trim(); return { awb: scAwb(r['no_resi']), shipper: scShipper(r), ext: txt(r['no_konfirmasi']), svc: String(r['layanan'] ?? '').trim().toUpperCase(), date: r['tgl_transaksi'], dst: String(r['tujuan_kota'] ?? '').trim(), dkec: String(r['tujuan_kecamatan'] ?? '').trim(), w: r['berat'], vc: n0(r['total_price']), pubT: n0(r['total_biaya']) || null, insf: numCol(r, INSCOL), pkf: 0, sla: slaCol({ sla: r['sla_maksimal'] }), dlv: wibTs(r['tanggal_terima']), last: [kode, akhir].filter(Boolean).join(' · '), map: scStatus(kode, akhir) } },
 }
 // Data penerima + No Referensi dari laporan vendor (perintah Bos 2026-12-16).
 // rcv = penerima TUJUAN (consignee); rcvPod = nama orang yang menerima paket saat POD (dulu disimpan sebagai penerima).
@@ -964,6 +993,8 @@ const RCV = {
   'Lion Parcel': (r) => ({ rcv: txt(r['consignee name']) || txt(r['receiver name']), rcvPod: txt(r['receiver name']), addr: txt(r['consignee address']) }),
   'Lion Parcel (portal)': (r) => ({ rcv: txt(r['nama penerima']), rcvPod: txt(r['nama penerima #2']), addr: txt(r['alamat penerima']) }),
   'ID Express': (r) => ({ rcv: txt(r['penerima']), addr: txt(r['alamat penerima']) }),
+  // Sicepat: PENERIMA = penerima tujuan, NAMA_PENERIMA = orang yang menerima saat POD. Tidak ada kolom alamat.
+  Sicepat: (r) => ({ rcv: txt(r['penerima']) || txt(r['nama_penerima']), rcvPod: txt(r['nama_penerima']), addr: pick(r, ['alamat_penerima', 'alamat penerima', 'alamat']) }),
 }
 // Berlaku untuk semua vendor (Bos 2026-12-16): format vendor baru (mis. Excel Sicepat nanti) dibaca dengan nama kolom umum.
 const pick = (r, ks) => { for (const k of ks) { const v = txt(r[k]); if (v) return v } return null }
@@ -973,6 +1004,7 @@ const NEED = {
   'Lion Parcel': ['no stt', 'booking date', 'destination city name', 'chargeable weight', 'total amount rate', 'last status', 'shipper name'],
   'Lion Parcel (portal)': ['nomor stt', 'tanggal booking', 'kota tujuan', 'berat kena biaya', 'status terakhir'],
   'ID Express': ['nomor waybill', 'tanggal order dibuat', 'kota tujuan', 'berat (kg)', 'biaya pengiriman standar (rp)', 'status order'],
+  Sicepat: ['no_resi', 'tgl_transaksi', 'tujuan_kota', 'berat', 'total_price', 'kode', 'status_akhir'],
 }
 // Daftar pemilik resi dari Excel (kolom Resi + Kode klien / Klien), mis. hasil "Unduh daftar resi & pemilik" yang sudah diisi.
 let OWN = {}
@@ -991,7 +1023,7 @@ async function readOwners(f) {
   raw.slice(1).forEach((r) => { const awb = String(r[ia] ?? '').trim(); if (!awb) return; const name = ik >= 0 ? r[ik] : null, id = resolveClient(ic >= 0 ? r[ic] : null, name); if (id) out[awb] = id; else if (name && !/^belum ada klien$/i.test(String(name).trim())) bad.push(`${awb} (${name})`) })
   return { out, bad }
 }
-const VEND = { 'Lion Parcel': 'Lion Parcel', 'Lion Parcel (portal)': 'Lion Parcel', 'ID Express': 'ID Express' }
+const VEND = { 'Lion Parcel': 'Lion Parcel', 'Lion Parcel (portal)': 'Lion Parcel', 'ID Express': 'ID Express', Sicepat: 'Sicepat' }
 let VFILES = []
 // Gabungkan baris dari beberapa file per nomor resi. File diurutkan menurut prioritas (biaya, detail, ID Express, Daily Report):
 // nilai yang sudah terisi tidak ditimpa; status (last + map) diambil berpasangan dari file pertama yang statusnya dikenali.
@@ -1037,7 +1069,7 @@ function importPreview(j, kinds, pickCl) {
   const byAwb = Object.fromEntries(S.ALL.map((d) => [d.awb, d]))
   const upd = [], add = [], unmatched = {}, unknownSt = {}, fuzzy = {}, all = []
   for (const r of j) {
-    const { awb, last, map } = r, noDown = r.kind === 'ID Express' // laporan order ID Express sering tertinggal: status tidak boleh mundur
+    const { awb, last, map } = r, noDown = r.kind === 'ID Express' || r.kind === 'Sicepat' // laporan order ID Express sering tertinggal: status tidak boleh mundur
     if (!awb) continue
     if (!map) unknownSt[last] = (unknownSt[last] || 0) + 1
     const old = byAwb[awb]
@@ -1072,7 +1104,7 @@ function importPreview(j, kinds, pickCl) {
       if (OWN[awb] && OWN[awb] !== old.cl) {
         patch.client_id = OWN[awb]; extra.push('pindah klien ke ' + cn(OWN[awb]))
         // Harga klien ikut dihitung ulang untuk pemilik baru (data file bila ada, kalau tidak dari data resi lama).
-        const xx = { ...idxParts(old), vc: r.vc || old.vc, rk: r.rk || old.rk, fw: r.fw || old.fw, std: r.std || idxParts(old).std, ins: r.std ? r.ins : idxParts(old).ins, oth: r.std ? r.oth : 0, svc: r.svc || old.svc, dst: old.dst, w: old.w, vendor: old.vendor, awb }
+        const xx = { ...idxParts(old), vc: r.vc || old.vc, rk: r.rk || old.rk, fw: r.fw || old.fw, std: r.std || idxParts(old).std, ins: r.std ? r.ins : idxParts(old).ins, oth: r.std ? r.oth : 0, svc: r.svc || old.svc, dst: old.dst, w: old.w, vendor: old.vendor, pubT: r.pubT || null, awb }
         const q = priceFor(OWN[awb], xx)
         if (q.price) { patch.client_price = q.price; extra.push('harga ' + rp(q.price)); crow = costRow(OWN[awb], xx, q.price) } else extra.push('harga isi manual di detail resi')
       }
@@ -1091,7 +1123,7 @@ function importPreview(j, kinds, pickCl) {
     if (m.how === 'mirip' && shipper) fuzzy[shipper] = client_id
     const { vc, insf, pkf } = r
     all.push({ awb, shipper: r.shipper, last, ai: add.length })
-    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, addr: r.addr || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, sla: r.sla || null, dlv: r.dlv || null, vc, rk: r.rk || 0, fw: r.fw || 0, std: r.std || 0, ins: r.ins || 0, oth: r.oth || 0, nv: r.nv || 0, svc: r.svc || '', w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
+    add.push({ awb, client_id, shipper, hint: m.how, ext: r.ext || null, ship_date: toDate(r.date) ?? today(), vendor: VEND[r.kind], pod: r.pod || null, rcv: r.rcv || null, addr: r.addr || null, destination: String(r.dst ?? '').trim(), weight_kg: Number(r.w) || null, status: map?.[0] ?? 0, issue: map?.[1] ?? null, sla: r.sla || null, dlv: r.dlv || null, vc, rk: r.rk || 0, fw: r.fw || 0, std: r.std || 0, ins: r.ins || 0, oth: r.oth || 0, nv: r.nv || 0, svc: r.svc || '', kec: r.dkec || '', pubT: r.pubT || null, w: Number(r.w) || 0, price: null, how: '', insf, pkf, last })
     { const a = add[add.length - 1], q = priceFor(client_id, { ...a, vc, dst: a.destination }); a.price = q.price; a.how = q.how }
   }
   // Urutan tampilan: resi baru yang perlu diisi (klien/harga kosong) dulu, lalu resi baru lain, lalu yang berubah, lalu yang tidak berubah.
@@ -1102,9 +1134,10 @@ function importPreview(j, kinds, pickCl) {
   const noShip = j.filter((r) => !r.shipper).length
   const nUn = Object.values(unmatched).reduce((a, b) => a + b, 0), nSt = upd.filter((u) => u.stCh).length, nEx = upd.filter((u) => u.extra.length).length
   return `<div class="c" style="margin-top:14px"><h3>Simpan ke database</h3>
-    ${noShip ? `<div class="note">${noShip} resi tidak punya nama shipper di file (report STT Lion / ID Express tanpa Daily Report). Resi yang sudah ada diperbarui otomatis. Untuk resi baru, pilih kliennya per baris (atau isi semua sekaligus di bawah). Resi tanpa klien dilewati. Tip: sertakan Daily Report Lion agar klien terbaca otomatis.</div>
+    ${noShip ? `<div class="note">${noShip} resi tidak punya nama shipper di file (report STT Lion / ID Express tanpa Daily Report, atau resi akun Sicepat TRILION AMANAH sendiri). Resi yang sudah ada diperbarui otomatis. Untuk resi baru, pilih kliennya per baris (atau isi semua sekaligus di bawah). Resi tanpa klien dilewati. Tip: sertakan Daily Report Lion agar klien terbaca otomatis.</div>
       <p><label>Isi semua resi baru dengan klien: <select id="vcl"><option value="">— pilih klien —</option>${S.CL.map((c) => `<option value="${e(c.id)}"${c.id === pickCl ? ' selected' : ''}>${e(c.nama)} · ${e(c.id)}</option>`).join('')}</select></label></p>` : ''}
     ${kinds.includes('ID Express') ? `<p style="color:var(--mu)">Asuransi (Rp) masuk sebagai asuransi resi. Biaya Penanganan dan Biaya Lainnya ditambahkan ke biaya vendor (bukan packing kayu). Status tidak akan mundur.</p>` : ''}
+    ${kinds.includes('Sicepat') ? `<p style="color:var(--mu)">Sicepat: biaya vendor = TOTAL_PRICE (setelah diskon PKS), tarif publish = TOTAL_BIAYA. Klien dibaca dari kolom RESELLER; resi atas nama akun TRILION AMANAH sendiri dipilih kliennya (kuning). Bila resi muncul dua kali, status paling maju yang dipakai. Status tidak akan mundur.</p>` : ''}
     ${kinds.includes('Lion Parcel (portal)') ? `<p style="color:var(--mu)">Lion: Biaya Asuransi dan Biaya Packing Kayu masuk ke resi. Biaya vendor = Total Biaya Kirim dikurangi asuransi dan packing kayu. Foto POD dan nama penerima diambil dari Daily Report.</p>` : ''}
     ${Object.keys(fuzzy).length ? `<div class="note">Dicocokkan otomatis berdasarkan kemiripan nama (cek sebelum menyimpan): ${Object.entries(fuzzy).map(([k, c]) => `${e(k)} → ${e(cn(c))}`).join(', ')}</div>` : ''}
     <p><span class="b in">${nSt} status berubah</span> ${nEx ? `<span class="b in">${nEx} resi dapat data tambahan</span> ` : ''}<span class="b ok">${add.length} resi baru</span> ${add.filter((a) => !a.client_id).length ? `<span class="b" style="background:#fff3b0;color:#5c4a00">${add.filter((a) => !a.client_id).length} resi belum ada klien</span>` : ''}</p>
@@ -1164,7 +1197,7 @@ async function saveVendor() {
 }
 
 // ---------- Master Klien ------------------------------------------------------------------
-const VR = [['Semua vendor', 'Dasar tarif per klien', 'Diatur di Master Klien kolom W (dasar tarif) dan X sampai Z (markup per vendor: X Lion Parcel, Y ID Express, Z Sicepat): (a) harga PKS / setelah diskon + markup, atau (b) harga publish rate (website). ID Express HKM Grup dan Lintas: Reguler 15%, iDtruck 10%.'], ['Semua vendor', 'Cashback per klien', 'Master Klien kolom U dan V. TITIPAN = diteruskan ke klien, bukan keuntungan. POTONG angka (mis. 5% Jannah, 40% Famed/Damn Inc/Mido) = dikeluarkan dari keuntungan. POTONG "x% dari Harga Jual" = total ditagih harga saya / (1 - x%), selisih = titipan. TIDAK ADA = tanpa cashback. Untuk SEMUA klien, asuransi (dan packing kayu) tidak pernah dihitung dalam cashback/titipan: cashback hanya dari rate.'], ['Semua vendor', 'Service charge 1,1%', 'Toggle per klien (Master Klien kolom Q).'], ['Semua vendor', 'Keuntungan sebenarnya', 'Harga saya - biaya vendor - cashback dari keuntungan. Titipan tidak dihitung karena hanya diteruskan.'], ['Semua vendor', 'Format tanggal dan kode klien', 'Tanggal dd/mm/yyyy tanpa jam dan tanpa +0000. Kode klien KT100101 sampai KT100114 mengikuti Master Klien.'], ['Lion Parcel', 'Biaya vendor (PKS)', 'Rate kirim + forward (kolom rate + FWD laporan Desember; Publish Rate + Forward Rate laporan November).'], ['Lion Parcel', 'Harga website (publish rate)', 'Tarif All Indonesia 1 Oktober 2026 menurut produk, kota asal-tujuan dan berat kena biaya, ditambah forward yang sama.'], ['Lion Parcel', 'Tanggal kirim', 'Tanggal Booking.'], ['Lion Parcel', 'Status', 'BKD dan KONDISPATCH = Di gudang asal. STI, transit, cargo, trucking = Dalam perjalanan. STI-DEST = Di hub tujuan. DEL, DEX, HND = Kurir mengantar. POD = Delivered.'], ['Lion Parcel', 'Aturan khusus HKM Grup (HKM, EPJ, KSP)', 'Harga saya = [rate kirim PKS x 1,1 dibulatkan ke atas Rp100] + [forward PKS x 1,1 dibulatkan ke atas Rp100]. Titipan cashback 20% = [20% x komponen rate kirim, dibulatkan Rp100] + [20% x komponen forward, dibulatkan Rp100]. Total ditagih = harga saya + titipan. Berlaku hanya untuk Lion Parcel; vendor lain mengikuti aturan klien di Master Klien.'], ['ID Express', 'Biaya vendor (PKS)', 'Biaya Pengiriman Standar setelah diskon, ditambah biaya penanganan dan biaya lainnya. Asuransi dicatat terpisah.'], ['ID Express', 'Diskon PKS', 'iDtruck 15%, Reguler 30%.'], ['ID Express', 'Aturan khusus Jannah Firdaus', 'Harga = publish rate / website (Biaya Pengiriman Standar) + asuransi persis seperti di file ID Express (kolom Asuransi, baris terpisah di invoice). Cashback 5% dihitung dari keuntungan rate saja, asuransi tidak ikut dihitung.'], ['Semua vendor', 'Asuransi', 'Biaya asuransi vendor: Lion Parcel 0,27%, ID Express 0,2%, Sicepat 0,25% dari nilai barang (diambil dari file vendor). Dijual ke klien 0,3% dari nilai barang untuk semua vendor, kecuali Jannah Firdaus = asuransi asli vendor. Selisihnya keuntungan. Ditagih sebagai baris Asuransi terpisah di invoice dan tidak pernah dihitung dalam cashback/titipan.'], ['Semua vendor', 'e-Meterai', 'Invoice ≥ Rp5.000.000: klien membayar Rp10.000 (baris BIAYA E-METERAI), biaya sebenarnya Rp12.000.'], ['ID Express', 'Tanggal kirim', 'Tanggal Order Dibuat = tanggal resi dibuat = tanggal pickup.'], ['ID Express', 'Bukti POD', 'Link glink di kolom Bukti Pengiriman tampil sebagai "Lihat POD". Resi yang punya bukti berstatus Delivered. Tidak ada forward.'], ['Sicepat', 'Tarif publish (website)', 'Ratecard Sicepat "Special Rate Reg, BEST & Gokil publish rate": Reguler dan Best = harga per kg per rute kota asal ke kota tujuan (minimal 1 kg). Gokil (kargo) = harga kg pertama + kg berikutnya per kecamatan tujuan, minimal 10 kg.'], ['Sicepat', 'Diskon PKS', 'Reguler 35%, Best 20%, Gokil (kargo) 15% dari publish rate. Harga PKS = publish rate x (1 - diskon).'], ['Sicepat', 'Markup klien', 'Master Klien kolom Z: Reguler 15%, Kargo (Gokil) 10%, Best 10% (HKM Grup dan Lintas). Klien dasar publish memakai harga publish rate.'], ['Sicepat', 'Status data', 'Tarif sudah ada, tetapi belum ada laporan pengiriman Sicepat. Resi Sicepat masuk setelah contoh laporan diterima.']]
+const VR = [['Semua vendor', 'Dasar tarif per klien', 'Diatur di Master Klien kolom W (dasar tarif) dan X sampai Z (markup per vendor: X Lion Parcel, Y ID Express, Z Sicepat): (a) harga PKS / setelah diskon + markup, atau (b) harga publish rate (website). ID Express HKM Grup dan Lintas: Reguler 15%, iDtruck 10%.'], ['Semua vendor', 'Cashback per klien', 'Master Klien kolom U dan V. TITIPAN = diteruskan ke klien, bukan keuntungan. POTONG angka (mis. 5% Jannah, 40% Famed/Damn Inc/Mido) = dikeluarkan dari keuntungan. POTONG "x% dari Harga Jual" = total ditagih harga saya / (1 - x%), selisih = titipan. TIDAK ADA = tanpa cashback. Untuk SEMUA klien, asuransi (dan packing kayu) tidak pernah dihitung dalam cashback/titipan: cashback hanya dari rate.'], ['Semua vendor', 'Service charge 1,1%', 'Toggle per klien (Master Klien kolom Q).'], ['Semua vendor', 'Keuntungan sebenarnya', 'Harga saya - biaya vendor - cashback dari keuntungan. Titipan tidak dihitung karena hanya diteruskan.'], ['Semua vendor', 'Format tanggal dan kode klien', 'Tanggal dd/mm/yyyy tanpa jam dan tanpa +0000. Kode klien KT100101 sampai KT100114 mengikuti Master Klien.'], ['Lion Parcel', 'Biaya vendor (PKS)', 'Rate kirim + forward (kolom rate + FWD laporan Desember; Publish Rate + Forward Rate laporan November).'], ['Lion Parcel', 'Harga website (publish rate)', 'Tarif All Indonesia 1 Oktober 2026 menurut produk, kota asal-tujuan dan berat kena biaya, ditambah forward yang sama.'], ['Lion Parcel', 'Tanggal kirim', 'Tanggal Booking.'], ['Lion Parcel', 'Status', 'BKD dan KONDISPATCH = Di gudang asal. STI, transit, cargo, trucking = Dalam perjalanan. STI-DEST = Di hub tujuan. DEL, DEX, HND = Kurir mengantar. POD = Delivered.'], ['Lion Parcel', 'Aturan khusus HKM Grup (HKM, EPJ, KSP)', 'Harga saya = [rate kirim PKS x 1,1 dibulatkan ke atas Rp100] + [forward PKS x 1,1 dibulatkan ke atas Rp100]. Titipan cashback 20% = [20% x komponen rate kirim, dibulatkan Rp100] + [20% x komponen forward, dibulatkan Rp100]. Total ditagih = harga saya + titipan. Berlaku hanya untuk Lion Parcel; vendor lain mengikuti aturan klien di Master Klien.'], ['ID Express', 'Biaya vendor (PKS)', 'Biaya Pengiriman Standar setelah diskon, ditambah biaya penanganan dan biaya lainnya. Asuransi dicatat terpisah.'], ['ID Express', 'Diskon PKS', 'iDtruck 15%, Reguler 30%.'], ['ID Express', 'Aturan khusus Jannah Firdaus', 'Harga = publish rate / website (Biaya Pengiriman Standar) + asuransi persis seperti di file ID Express (kolom Asuransi, baris terpisah di invoice). Cashback 5% dihitung dari keuntungan rate saja, asuransi tidak ikut dihitung.'], ['Semua vendor', 'Asuransi', 'Biaya asuransi vendor: Lion Parcel 0,27%, ID Express 0,2%, Sicepat 0,25% dari nilai barang (diambil dari file vendor). Dijual ke klien 0,3% dari nilai barang untuk semua vendor, kecuali Jannah Firdaus = asuransi asli vendor. Selisihnya keuntungan. Ditagih sebagai baris Asuransi terpisah di invoice dan tidak pernah dihitung dalam cashback/titipan.'], ['Semua vendor', 'e-Meterai', 'Invoice ≥ Rp5.000.000: klien membayar Rp10.000 (baris BIAYA E-METERAI), biaya sebenarnya Rp12.000.'], ['ID Express', 'Tanggal kirim', 'Tanggal Order Dibuat = tanggal resi dibuat = tanggal pickup.'], ['ID Express', 'Bukti POD', 'Link glink di kolom Bukti Pengiriman tampil sebagai "Lihat POD". Resi yang punya bukti berstatus Delivered. Tidak ada forward.'], ['Sicepat', 'Tarif publish (website)', 'Ratecard Sicepat "Special Rate Reg, BEST & Gokil publish rate": Reguler dan Best = harga per kg per rute kota asal ke kota tujuan (minimal 1 kg). Gokil (kargo) = harga kg pertama + kg berikutnya per kecamatan tujuan, minimal 10 kg.'], ['Sicepat', 'Diskon PKS', 'Reguler 35%, Best 20%, Gokil (kargo) 15% dari publish rate. Harga PKS = publish rate x (1 - diskon).'], ['Sicepat', 'Markup klien', 'Master Klien kolom Z: Reguler 15%, Kargo (Gokil) 10%, Best 10% (HKM Grup dan Lintas). Klien dasar publish memakai harga publish rate.'], ['Sicepat', 'Laporan pengiriman', 'File Report Shipment Sicepat (kolom NO_RESI, TOTAL_BIAYA, TOTAL_PRICE, KODE, STATUS_AKHIR). Biaya vendor = TOTAL_PRICE (setelah diskon PKS). Harga klien publish = TOTAL_BIAYA. Klien dibaca dari kolom RESELLER (mis. PT ENERSINDO PRIMAJAYA); akun TRILION AMANAH sendiri dipilih kliennya per baris (kuning). No Referensi = NO_KONFIRMASI. Penerima = PENERIMA (file tidak memuat alamat).'], ['Sicepat', 'Status', 'OUT_FIRSTMILE, IN_HUB, OUT_HUB, OUT_LINEHAUL = Dalam perjalanan. IN_BRANCH = Di hub tujuan. ANT = Kurir mengantar. DLV = Delivered. RTS = Paket dikembalikan. Status tidak pernah mundur.']]
 const vrules = () => `<div class="c" style="margin-bottom:14px"><h3>Aturan umum setiap vendor</h3><div class="tw"><table><tr><th>Vendor</th><th>Aturan</th><th>Isi</th></tr>${VR.map((a) => `<tr><td><b>${a[0]}</b></td><td>${a[1]}</td><td style="white-space:normal;min-width:420px">${a[2]}</td></tr>`).join('')}</table></div></div>`
 // Pemilik = akun master pertama (sama dengan aturan di database dan fungsi invite-user).
 const owner = () => M.profiles.filter((p) => p.role === 'master').sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)))[0]
