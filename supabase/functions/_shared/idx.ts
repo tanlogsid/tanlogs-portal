@@ -20,25 +20,48 @@ export async function sign(data: string): Promise<string> {
   return encodeHex(new Uint8Array(buf))
 }
 
+// GET dengan body form (seperti koleksi Postman resmi ID Express). fetch() tidak mengizinkan body pada GET,
+// jadi dikirim lewat sambungan TLS mentah.
+async function getWithBody(url: string, body: string, headers: Record<string, string>) {
+  const u = new URL(url)
+  const conn = await Deno.connectTls({ hostname: u.hostname, port: Number(u.port || 443) })
+  try {
+    const h = { Host: u.host, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': String(new TextEncoder().encode(body).length), Connection: 'close', Accept: 'application/json', ...headers }
+    const req = `GET ${u.pathname}${u.search} HTTP/1.1\r\n` + Object.entries(h).map(([k, v]) => `${k}: ${v}`).join('\r\n') + '\r\n\r\n' + body
+    await conn.write(new TextEncoder().encode(req))
+    const chunks: Uint8Array[] = []; const buf = new Uint8Array(16384)
+    for (;;) { const n = await conn.read(buf); if (n === null) break; chunks.push(buf.slice(0, n)) }
+    const raw = new TextDecoder().decode(chunks.reduce((a, c) => { const x = new Uint8Array(a.length + c.length); x.set(a); x.set(c, a.length); return x }, new Uint8Array()))
+    const [head, ...rest] = raw.split('\r\n\r\n'); let text = rest.join('\r\n\r\n')
+    if (/transfer-encoding:\s*chunked/i.test(head)) { let out = '', i = 0; for (;;) { const j = text.indexOf('\r\n', i); const len = parseInt(text.slice(i, j), 16); if (!len) break; out += text.slice(j + 2, j + 2 + len); i = j + 2 + len + 2 } text = out }
+    return { status: Number(head.split(' ')[1]) || 0, text }
+  } finally { try { conn.close() } catch { /* */ } }
+}
+
+// Dicoba beberapa bentuk permintaan (dokumen dan Postman ID Express berbeda); dipakai bentuk pertama yang berhasil.
 export async function idxGetTracking(nos: string[]) {
-  const data = JSON.stringify(nos)
-  const u = new URL(BASE + '/open/v1/waybill/get-tracking')
-  u.searchParams.set('data', data); u.searchParams.set('appId', APP_ID); u.searchParams.set('sign', await sign(data))
-  const r = await fetch(u, { method: 'GET', headers: RH })
-  const t = await r.text()
-  try { return JSON.parse(t) } catch { /* lanjut ke cadangan */ }
-  // Cadangan: sebagian server ID Express hanya menerima form (seperti koleksi Postman resmi).
-  const body = new URLSearchParams({ data, appId: APP_ID, sign: await sign(data) })
-  const r2 = await fetch(BASE + '/open/v1/waybill/get-tracking', { method: 'POST', headers: { ...RH, 'Content-Type': 'application/x-www-form-urlencoded' }, body })
-  const t2 = await r2.text()
-  try { return JSON.parse(t2) } catch {
-    const title = (t2.match(/<title>([^<]*)<\/title>/i) || t.match(/<title>([^<]*)<\/title>/i) || [])[1] || ''
-    const cf = /cloudflare/i.test(t + t2) ? ' (diblokir Cloudflare/firewall ID Express)' : ''
-    // Data diagnosis untuk tim IT ID Express (tidak memuat kunci): Ray ID Cloudflare dan jenis penolakan.
-    const ray = [r.headers.get('cf-ray'), r2.headers.get('cf-ray')].filter(Boolean).join(', ') || (t2.match(/Ray ID:\s*(?:<[^>]*>)*\s*([0-9a-f]+)/i) || [])[1] || ''
-    const mit = r2.headers.get('cf-mitigated') || r.headers.get('cf-mitigated') || ''
-    return { code: -1, desc: `HTTP ${r.status}/${r2.status}: ${title.trim() || t2.slice(0, 120).replace(/\s+/g, ' ')}${cf}`, cf_ray: ray, cf_mitigated: mit, waktu_utc: new Date().toISOString() }
+  const url = BASE + '/open/v1/waybill/get-tracking'
+  const coba: { cara: string; status?: number; desc?: string }[] = []
+  let last: any = null
+  for (const [cara, data] of [['form-array', JSON.stringify(nos)], ['form-teks', nos.join(',')]] as const) {
+    const form = new URLSearchParams({ appId: APP_ID, sign: await sign(data), data }).toString()
+    const tries: [string, () => Promise<{ status: number; text: string }>][] = [
+      ['GET+body ' + cara, () => getWithBody(url, form, RH)],
+      ['GET query ' + cara, async () => { const r = await fetch(url + '?' + form, { headers: RH }); return { status: r.status, text: await r.text() } }],
+      ['POST ' + cara, async () => { const r = await fetch(url, { method: 'POST', headers: { ...RH, 'Content-Type': 'application/x-www-form-urlencoded' }, body: form }); return { status: r.status, text: await r.text() } }],
+    ]
+    for (const [nama, f] of tries) {
+      try {
+        const { status, text } = await f()
+        let j: any = null; try { j = JSON.parse(text) } catch { /* bukan JSON */ }
+        const title = (text.match(/<title>([^<]*)<\/title>/i) || [])[1] || ''
+        coba.push({ cara: nama, status, desc: j ? `${j.code} ${j.desc ?? ''}` : title.trim() || text.slice(0, 80).replace(/\s+/g, ' ') })
+        if (j && (Number(j.code) === 0 || Number(j.code) === 200 || Array.isArray(j.data) || (j.data && typeof j.data === 'object'))) return { ...j, cara: nama, coba }
+        if (j) last = j
+      } catch (e) { coba.push({ cara: nama, desc: 'error ' + String((e as Error)?.message ?? e).slice(0, 80) }) }
+    }
   }
+  return { code: last?.code ?? -1, desc: last?.desc ?? 'Tidak ada bentuk permintaan yang berhasil', coba, waktu_utc: new Date().toISOString() }
 }
 
 // Kode operasi webhook 4.1 → status dashboard (0 Pickup … 5 POD) + kendala.
