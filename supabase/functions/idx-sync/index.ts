@@ -1,11 +1,32 @@
 // Sinkron status ID Express lewat get-tracking untuk resi ID Express yang belum POD (cadangan bila webhook terlewat).
 // Dipanggil terjadwal (GitHub Actions) dengan header Authorization: Bearer <IDX_SYNC_TOKEN> (secret Supabase + GitHub).
-import { admin, idxGetTracking, mapName, applyEvent, idxCall, areaId, cityId, APP_ID, BASE, viaRelay } from '../_shared/idx.ts'
+import { admin, idxGetTracking, mapName, applyEvent, idxCall, areaId, cityId, APP_ID, BASE, viaRelay, phone, expressType } from '../_shared/idx.ts'
 
 Deno.serve(async (req) => {
   const tok = Deno.env.get('IDX_SYNC_TOKEN') ?? ''
   if (!tok || (req.headers.get('Authorization') ?? '') !== 'Bearer ' + tok) return new Response('forbidden', { status: 403 })
   const sb = admin()
+  // Uji order (?mode=order-test): HANYA di server staging. Buat 1 order uji (drop off, asal = tujuan = Data asal),
+  // cek tracking-nya, lalu batalkan. Tidak menulis ke resi/booking dashboard.
+  if (new URL(req.url).searchParams.get('mode') === 'order-test') try {
+    if (!/stg/.test(BASE)) return new Response(JSON.stringify({ error: 'Uji order hanya untuk server staging' }), { status: 400 })
+    const { data: st } = await sb.from('app_settings').select('key, value').in('key', ['company_name', 'idx_sender_phone', 'idx_sender_address', 'idx_origin_province', 'idx_origin_city', 'idx_origin_area'])
+    const S: Record<string, string> = Object.fromEntries((st ?? []).map((x) => [x.key, String(x.value ?? '')]))
+    const org = areaId(S.idx_origin_province, S.idx_origin_city, S.idx_origin_area)
+    if (!org || !S.idx_sender_phone || !S.idx_sender_address) return new Response(JSON.stringify({ error: 'Data asal (pickup) ID Express belum lengkap: provinsi/kota/kecamatan, telepon, alamat' }), { status: 400 })
+    const orderNo = 'TES' + Date.now()
+    const o = { orderNo, orderTime: Math.floor(Date.now() / 1000), expressType: expressType('Reguler'), itemName: 'Dokumen uji API', insured: '0', itemRemarks: 'UJI API TANLOGSID', itemQuantity: 1, itemCategory: '00', weight: '1.00',
+      senderName: S.company_name || 'TANLOGSID', senderCellphone: phone(S.idx_sender_phone), senderProvinceId: org.p, senderCityId: org.c, senderDistrictId: org.d, senderAddress: S.idx_sender_address,
+      recipientName: 'UJI API TANLOGSID', recipientCellphone: phone(S.idx_sender_phone), recipientProvinceId: org.p, recipientCityId: org.c, recipientDistrictId: org.d, recipientAddress: S.idx_sender_address,
+      serviceType: '01', paymentType: '01' }
+    const cr = await idxCall('/open/v1/waybill/create', [o])
+    const row = Array.isArray(cr?.data) ? cr.data[0] : cr?.data
+    const wb = row?.waybillNo || ''
+    await sb.from('idx_api_log').insert({ kind: 'test.order', waybill_no: wb || null, payload: { orderNo, res: cr }, applied: false, note: 'uji staging' })
+    const tr = wb ? await idxGetTracking([wb]).catch((e) => ({ code: -1, desc: String(e) })) : null
+    const cn = wb ? await idxCall('/open/v1/waybill/cancel', { waybillNo: wb }).catch((e) => ({ code: -1, desc: String(e) })) : null
+    return new Response(JSON.stringify({ mode: 'order-test', base: BASE, buat: { code: cr?.code, desc: cr?.desc, orderNo, waybillNo: wb, data: row }, tracking: { code: tr?.code, desc: tr?.desc, cara: tr?.cara }, batal: { code: cn?.code, desc: cn?.desc } }, null, 1), { headers: { 'Content-Type': 'application/json' } })
+  } catch (e) { return new Response(JSON.stringify({ mode: 'order-test', error: String((e as Error)?.message ?? e) }), { status: 500 }) }
   // Mode uji hanya-baca (?mode=test[&awb=A,B]): cek kunci (tracking + tarif standar), tanpa menulis ke resi. Tidak menampilkan kunci.
   const url = new URL(req.url)
   if (url.searchParams.get('mode') === 'test') try {
