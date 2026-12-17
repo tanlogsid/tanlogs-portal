@@ -8,6 +8,9 @@ on:
       langkah:
         description: 'semua | uji'
         default: 'semua'
+      mode:
+        description: 'test (hanya baca) | order-test (buat 1 order uji di staging lalu dibatalkan)'
+        default: 'test'
       awb:
         description: 'Resi untuk uji (pisahkan koma, kosong = 2 resi ID Express terbaru)'
         default: ''
@@ -80,5 +83,5 @@ jobs:
           set -euo pipefail
           test -n "$TOKEN" || { echo "Secret GitHub IDX_SYNC_TOKEN belum diisi"; exit 1; }
           base="$(printf '%s' "$URL" | sed -e 's#/rest/v1/*$##' -e 's#/$##')"
-          curl -sS -X POST -H "Authorization: Bearer $TOKEN" "$base/functions/v1/idx-sync?mode=test&awb=$AWB" | tee /tmp/uji.json
+          curl -sS -X POST -H "Authorization: Bearer $TOKEN" "$base/functions/v1/idx-sync?mode=${{ inputs.mode }}&awb=$AWB" | tee /tmp/uji.json
           echo
