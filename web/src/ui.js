@@ -211,7 +211,7 @@ export async function printInvoice(v, opt = {}) {
   .mt{position:absolute;left:-120px;top:6px;width:105px;height:70px;border:1.5px dashed ${red};color:${red};font-size:10px;text-align:center;padding-top:20px}
   .tax{border:1px solid ${red};background:#fdeeee;padding:8px 10px;margin-top:22px;font-size:11px}.tax b{display:block}
   .dr{position:absolute;top:300px;left:0;right:0;text-align:center;font-size:110px;color:rgba(200,0,0,.12);transform:rotate(-25deg);font-weight:800;pointer-events:none}
-  .att{page-break-before:always}.att table{width:100%}.att th,.att td{border:1px solid #999;padding:3px 5px;font-size:10px}.att th{background:#eee}
+  .lp{page-break-before:always;text-align:center}.lp img{max-width:100%;max-height:270mm;object-fit:contain}.att{page-break-before:always}.att table{width:100%}.att th,.att td{border:1px solid #999;padding:3px 5px;font-size:10px}.att th{background:#eee}
   @media print{.np{display:none}.pg{padding:12mm 14mm}.bar{margin:0 -4mm}}</style></head><body>
   <p class="np" style="background:#fff3cd;padding:8px;font-family:sans-serif">Tekan Ctrl+P lalu pilih "Simpan sebagai PDF" untuk mengunduh. Header/footer browser (tanggal, judul, alamat web) sudah dimatikan; bila masih muncul, hilangkan centang "Header dan footer" di Opsi lainnya. ${meterai ? 'Total ≥ Rp5.000.000: bubuhkan e-Meterai pada PDF sebelum dikirim ke klien.' : ''}</p>
   <div class="pg">${opt.draft ? '<div class="dr">DRAFT</div>' : ''}<div class="bar"></div>
@@ -225,6 +225,7 @@ export async function printInvoice(v, opt = {}) {
   <div class="foot"><div><p>Remarks / Payment Instructions:</p><p>Transfer Bank Account :</p><p>${br(set.invoice_bank)}</p></div><div class="sig">${meterai ? '<div class="mt">e-Meterai<br>Rp10.000</div>' : ''}<img class="st" src="${stamp}" alt="">${set.invoice_signature_img ? `<img class="sg" src="${e(set.invoice_signature_img)}" alt="">` : ''}<span class="nm">${e(set.invoice_signer)}</span></div></div>
   ${set.invoice_tax_note ? `<div class="tax"><b>Keterangan Pajak:</b>${br(set.invoice_tax_note)}</div>` : ''}
   <div class="bar" style="margin-top:28px"></div></div>
+  ${set.invoice_attach_img ? `<div class="pg lp"><img src="${e(set.invoice_attach_img)}" alt="Lampiran"></div>` : ''}
   ${v.attach ? `<div class="pg att"><h3>Lampiran rincian resi · ${e(c.nama)} · ${per}</h3><table><tr><th>No</th><th>Resi</th><th>No Eksternal</th><th>Tanggal</th><th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Berat</th>${nq ? '' : '<th>Qty</th>'}<th>Harga</th><th>Asuransi</th></tr>${lines.map((l, i) => `<tr><td>${i + 1}</td><td>${e(l.awb)}</td><td>${e(l.external_no || '')}</td><td>${l.ship_date ? dmy(pdt(l.ship_date)) : ''}</td><td>${e(l.vendor || '')}</td><td>${e(l.service || '')}</td><td>${e(l.destination || '')}</td><td>${e(l.weight_kg)} kg</td>${nq ? '' : `<td>${l.qty || 1}</td>`}<td style="text-align:right">${idr(l.amount)}</td><td style="text-align:right">${idr(l.insurance_fee)}</td></tr>`).join('')}</table></div>` : ''}
   </body></html>`
   w.document.open(); w.document.write(html); w.document.close()
