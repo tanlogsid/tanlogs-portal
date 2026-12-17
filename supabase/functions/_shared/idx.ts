@@ -43,11 +43,11 @@ export async function idxGetTracking(nos: string[]) {
   const url = BASE + '/open/v1/waybill/get-tracking'
   const coba: { cara: string; status?: number; desc?: string }[] = []
   let last: any = null
-  for (const [cara, data] of [['form-array', JSON.stringify(nos)], ['form-teks', nos.join(',')]] as const) {
+  for (const [cara, data] of [['form-teks', nos.join(',')], ['form-array', JSON.stringify(nos)]] as const) {
     const form = new URLSearchParams({ appId: APP_ID, sign: await sign(data), data }).toString()
     const tries: [string, () => Promise<{ status: number; text: string }>][] = [
-      ['GET+body ' + cara, () => getWithBody(url, form, RH)],
       ['GET query ' + cara, async () => { const r = await fetch(url + '?' + form, { headers: RH }); return { status: r.status, text: await r.text() } }],
+      ['GET+body ' + cara, () => getWithBody(url, form, RH)],
       ['POST ' + cara, async () => { const r = await fetch(url, { method: 'POST', headers: { ...RH, 'Content-Type': 'application/x-www-form-urlencoded' }, body: form }); return { status: r.status, text: await r.text() } }],
     ]
     for (const [nama, f] of tries) {
@@ -165,3 +165,6 @@ export const IDX_ERR: Record<string, string> = {
   '-100001': 'Tanda tangan (sign) salah: cek IDX_APP_ID / IDX_SECURITY_KEY', '-100003': 'Barang diasuransikan, nilai barang wajib diisi', '-100004': 'Parameter tidak valid',
 }
 export const errText = (code: unknown, desc: unknown) => (IDX_ERR[String(code)] ?? '') + (desc ? (IDX_ERR[String(code)] ? ' (' + desc + ')' : String(desc)) : '') || 'Kode ' + code
+
+// Tarif standar v2: data = {all:[...]} (semua layanan) atau {selected:{...}} (satu layanan).
+export function feeRows(d: any): any[] { if (!d) return []; if (Array.isArray(d)) return d; if (Array.isArray(d.all)) return d.all; if (d.selected) return [d.selected]; return [d] }

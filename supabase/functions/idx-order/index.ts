@@ -8,7 +8,7 @@
 //   rebook        {waybills:[], days}                perpanjang masa berlaku nomor cadangan
 //   nearest       {latitude, longitude}              cabang ID Express terdekat
 //   fee           {p, c, d, weight, expressType?}    tarif publish/klien + SLA dari ID Express (pembanding Cek Ongkir)
-import { admin, APP_ID, idxCall, areaId, cityId, phone, expressType, errText } from '../_shared/idx.ts'
+import { admin, APP_ID, idxCall, areaId, cityId, phone, expressType, errText, feeRows } from '../_shared/idx.ts'
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
@@ -163,7 +163,7 @@ Deno.serve(async (req) => {
     if (b.expressType) q.expressType = String(b.expressType)
     const j = await idxCall('/open/v2/waybill/get-standard-fee', q)
     if (j?.code !== 0) return json(400, { error: errText(j?.code, j?.desc) })
-    return json(200, { ok: true, rates: Array.isArray(j.data) ? j.data : j.data ? [j.data] : [] })
+    return json(200, { ok: true, rates: feeRows(j.data) })
   }
 
   return json(400, { error: 'Aksi tidak dikenal' })

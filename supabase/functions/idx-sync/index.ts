@@ -1,6 +1,6 @@
 // Sinkron status ID Express lewat get-tracking untuk resi ID Express yang belum POD (cadangan bila webhook terlewat).
 // Dipanggil terjadwal (GitHub Actions) dengan header Authorization: Bearer <IDX_SYNC_TOKEN> (secret Supabase + GitHub).
-import { admin, idxGetTracking, mapName, applyEvent, idxCall, areaId, cityId, APP_ID, BASE, viaRelay, phone, expressType } from '../_shared/idx.ts'
+import { admin, idxGetTracking, mapName, applyEvent, idxCall, areaId, cityId, APP_ID, BASE, viaRelay, phone, expressType, feeRows } from '../_shared/idx.ts'
 
 Deno.serve(async (req) => {
   const tok = Deno.env.get('IDX_SYNC_TOKEN') ?? ''
@@ -41,7 +41,7 @@ Deno.serve(async (req) => {
     const fee = oc && od ? await idxCall('/open/v2/waybill/get-standard-fee', { senderCityId: oc, recipientDistrictId: od.d, weight: 1 }).catch((e) => ({ code: -1, desc: (e as Error)?.name })) : { code: null, desc: 'Data asal (pickup) ID Express belum diisi di admin' }
     return new Response(JSON.stringify({ mode: 'test', base: BASE, lewat_vps: viaRelay, ip_keluar: viaRelay ? 'IP VPS perantara' : ip, app_id_set: !!APP_ID, security_key_set: !!Deno.env.get('IDX_SECURITY_KEY'),
       tracking: { code: tr?.code, desc: tr?.desc, cara: tr?.cara, coba: tr?.coba, waktu_utc: tr?.waktu_utc, resi: awbs, ditemukan: items.map((it: any) => ({ awb: it.basicInfo?.waybillNo ?? it.waybillNo, riwayat: (it.historys ?? it.history ?? []).length, terakhir: (it.historys ?? it.history ?? []).slice(-1)[0]?.operationType ?? null })) },
-      tarif: { code: fee?.code, desc: fee?.desc, rute: `${S.idx_origin_city ?? '?'} → ${S.idx_origin_area ?? '?'} 1 kg`, hasil: (Array.isArray(fee?.data) ? fee.data : fee?.data ? [fee.data] : []).map((x: any) => ({ layanan: x.expressType ?? x.serviceType, publish: x.publishRate, akun: x.clientRate, sla: `${x.minSla ?? '?'}-${x.maxSla ?? '?'}` })) } }, null, 1), { headers: { 'Content-Type': 'application/json' } })
+      tarif: { code: fee?.code, desc: fee?.desc, rute: `${S.idx_origin_city ?? '?'} → ${S.idx_origin_area ?? '?'} 1 kg`, hasil: feeRows(fee?.data).map((x: any) => ({ layanan: x.expressType ?? x.serviceType, publish: x.publishRate, akun: x.clientRate, sla: `${x.minSla ?? '?'}-${x.maxSla ?? '?'}` })) } }, null, 1), { headers: { 'Content-Type': 'application/json' } })
   } catch (e) { return new Response(JSON.stringify({ mode: 'test', error: (e as Error)?.name ?? 'error' }), { status: 500 }) }
   const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10)
   const { data: open } = await sb.from('shipments').select('awb').eq('vendor', 'ID Express').lt('status', 5).gte('ship_date', since).limit(500)
