@@ -230,7 +230,7 @@ V.tg = () => {
       <div class="frm" style="display:grid;gap:8px">
         <label>Mode <select id="tg-mode"><option value="tes"${live ? '' : ' selected'}>TES (hanya ke email tes)</option><option value="live"${live ? ' selected' : ''}>LIVE (ke klien)</option></select></label>
         <label>Email tes <input id="tg-tes" value="${esc(s.email_tes)}"></label>
-        <label>Jadwal (hari terhadap jatuh tempo, minus = sebelum) <input id="tg-jd" value="${esc((s.jadwal || []).join(', '))}" placeholder="-3, 1, 7"></label>
+        <label>Jadwal (hari terhadap jatuh tempo, minus = sebelum) <input id="tg-jd" value="${esc((s.jadwal || []).join(', '))}" placeholder="-1, 3"></label>
         <label>Setelah tahap terakhir, ulangi tiap (hari, 0 = berhenti) <input id="tg-ul" type="number" min="0" value="${s.ulang_hari}"></label>
         <label>BCC (salinan) <input id="tg-bcc" value="${esc(s.bcc || '')}"></label>
         <div><button class="btn" id="tg-save">Simpan pengaturan</button> <button class="btn s" id="tg-reset" title="Hapus riwayat mode tes supaya tes bisa diulang">Ulang tes</button></div>
@@ -273,7 +273,7 @@ $('#m').addEventListener('click', async (ev) => {
   }
   if (t.id === 'tg-save') {
     const jd = $('#tg-jd').value.split(/[,;\s]+/).filter(Boolean).map(Number)
-    if (!jd.length || jd.some((n) => !Number.isInteger(n) || Math.abs(n) > 365)) return tst('Jadwal harus angka bulat, dipisah koma. Contoh: -3, 1, 7')
+    if (!jd.length || jd.some((n) => !Number.isInteger(n) || Math.abs(n) > 365)) return tst('Jadwal harus angka bulat, dipisah koma. Contoh: -1, 3')
     const mails = (v) => v.split(/[,;\s]+/).filter(Boolean)
     const okMail = (x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)
     const tes = $('#tg-tes').value.trim(), bcc = mails($('#tg-bcc').value)

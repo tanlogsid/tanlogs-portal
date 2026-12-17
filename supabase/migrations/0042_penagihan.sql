@@ -13,8 +13,8 @@ create table if not exists public.fin_tagih_setting (
   id          int primary key default 1 check (id = 1),
   mode        text not null default 'tes' check (mode in ('tes', 'live')),
   email_tes   text not null default 'admfintan@gmail.com',
-  jadwal      int[] not null default '{-3,1,7}',   -- hari relatif ke jatuh tempo (minus = sebelum)
-  ulang_hari  int  not null default 7 check (ulang_hari >= 0),  -- setelah tahap terakhir, ulang tiap N hari (0 = berhenti)
+  jadwal      int[] not null default '{-1,3}',   -- hari relatif ke jatuh tempo (minus = sebelum)
+  ulang_hari  int  not null default 0 check (ulang_hari >= 0),  -- setelah tahap terakhir, ulang tiap N hari (0 = berhenti)
   bcc         text default 'finance@tanlogsid.com',
   updated_at  timestamptz not null default now()
 );
@@ -117,7 +117,7 @@ language plpgsql stable security definer set search_path = public as $$
 declare st public.fin_tagih_setting; bank text; comp text; mx int;
 begin
   select * into st from public.fin_tagih_setting where id = 1;
-  if st is null then st := row(1, 'tes', 'admfintan@gmail.com', '{-3,1,7}', 7, 'finance@tanlogsid.com', now()); end if;
+  if st is null then st := row(1, 'tes', 'admfintan@gmail.com', '{-1,3}', 0, 'finance@tanlogsid.com', now()); end if;
   select value into bank from public.app_settings where key = 'invoice_bank';
   select value into comp from public.app_settings where key = 'company_name';
   select max(x) into mx from unnest(st.jadwal) x;
