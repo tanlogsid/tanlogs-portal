@@ -109,7 +109,7 @@ X.ivTop = () => {
     `<div class="c" style="margin-top:14px"><h3>Bukti bayar menunggu verifikasi (${waiting.length})</h3><div class="tw"><table><tr><th>Tanggal</th><th>Klien</th><th>Invoice</th><th>Jumlah</th><th>Bukti</th><th></th></tr>${waiting.map((p) => `<tr><td>${fd(p.submitted_at)}</td><td>${e(cn(p.client_id))}</td><td>${e(S.INV.find((i) => i.id === p.invoice_id)?.no ?? '')}</td><td>${rp(p.amount)}</td><td><button class="btn s" data-proof="${e(p.id)}">Lihat</button></td><td><button class="btn" data-acc="${e(p.id)}">Terima</button> <button class="btn s" data-rej="${e(p.id)}">Tolak</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--mu)">Tidak ada.</td></tr>'}</table></div></div>` + (isStaff() ? '' : settingsCard())
 }
 const SET_FIELDS = [['company_name', 'Nama perusahaan'], ['company_address', 'Alamat (boleh beberapa baris)', 1], ['company_email', 'Email'], ['company_npwp', 'NPWP'], ['invoice_bank', 'Rekening bank (beberapa baris)', 1], ['invoice_signer', 'Nama penandatangan'], ['invoice_tax_note', 'Keterangan pajak (beberapa baris)', 1], ['invoice_last_number', 'Nomor invoice terakhir yang sudah dipakai (mis. 14)']]
-const settingsCard = () => `<details class="c" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Pengaturan kop dan isi invoice</summary><div class="g k2" style="margin-top:10px">${SET_FIELDS.map(([k, l, ml]) => `<label style="font-size:12px;color:var(--mu)">${l}<br>${ml ? `<textarea data-set="${k}" rows="3">${e(M.settings[k] || '')}</textarea>` : `<input data-set="${k}" value="${e(M.settings[k] || '')}" style="width:100%">`}</label>`).join('')}<div><span style="font-size:12px;color:var(--mu)">Tanda tangan (PNG transparan, maks 200 KB)</span><br>${M.settings.invoice_signature_img ? `<img src="${e(M.settings.invoice_signature_img)}" alt="" style="height:60px;display:block;margin:4px 0">` : '<small style="color:var(--mu)">Belum ada.</small><br>'}<input type="file" id="set-sign" accept="image/png,image/jpeg"></div></div><p><button class="btn" id="set-save">Simpan pengaturan</button></p></details>`
+const settingsCard = () => `<details class="c" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Pengaturan kop dan isi invoice</summary><div class="g k2" style="margin-top:10px">${SET_FIELDS.map(([k, l, ml]) => `<label style="font-size:12px;color:var(--mu)">${l}<br>${ml ? `<textarea data-set="${k}" rows="3">${e(M.settings[k] || '')}</textarea>` : `<input data-set="${k}" value="${e(M.settings[k] || '')}" style="width:100%">`}</label>`).join('')}<div><span style="font-size:12px;color:var(--mu)">Tanda tangan (PNG transparan, maks 200 KB)</span><br>${M.settings.invoice_signature_img ? `<img src="${e(M.settings.invoice_signature_img)}" alt="" style="height:60px;display:block;margin:4px 0">` : '<small style="color:var(--mu)">Belum ada.</small><br>'}<input type="file" id="set-sign" accept="image/png,image/jpeg"></div><div><span style="font-size:12px;color:var(--mu)">Lampiran di setiap invoice (gambar, mis. Surat Keterangan Non-PKP). Dicetak sebagai halaman tambahan setelah halaman invoice.</span><br>${M.settings.invoice_attach_img ? `<img src="${e(M.settings.invoice_attach_img)}" alt="" style="height:90px;display:block;margin:4px 0;border:1px solid #ddd"><label style="font-size:12px"><input type="checkbox" id="set-att-del"> Hapus lampiran</label><br>` : '<small style="color:var(--mu)">Belum ada.</small><br>'}<input type="file" id="set-att" accept="image/png,image/jpeg"></div></div><p><button class="btn" id="set-save">Simpan pengaturan</button></p></details>`
 async function settingsInit() {
   const b = $('#set-save')
   if (!b) return
@@ -121,6 +121,17 @@ async function settingsInit() {
       const url = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f) })
       rows.push({ key: 'invoice_signature_img', value: url })
     }
+    // Lampiran invoice (Bos 2026-12-17): foto/scan dikecilkan ke lebar maks 1400 px (JPEG) supaya ringan disimpan.
+    const fa = $('#set-att')?.files[0]
+    if (fa) {
+      const src = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(fa) })
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src }).catch(() => null)
+      if (!img) return tst('File lampiran bukan gambar yang bisa dibaca')
+      const k = Math.min(1, 1400 / img.naturalWidth), cv = document.createElement('canvas')
+      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k)
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height)
+      rows.push({ key: 'invoice_attach_img', value: cv.toDataURL('image/jpeg', 0.85) })
+    } else if ($('#set-att-del')?.checked) rows.push({ key: 'invoice_attach_img', value: '' })
     const changed = rows.filter((r) => (M.settings[r.key] || '') !== r.value)
     if (!changed.length) return tst('Tidak ada perubahan')
     const { error } = await S.sb.from('app_settings').upsert(changed)
