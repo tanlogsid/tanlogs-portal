@@ -188,7 +188,7 @@ const V = {
   by() {
     const r = S.data.ex, kat = {}; r.forEach((x) => (kat[x.kategori] = (kat[x.kategori] || 0) + +x.jumlah))
     return `<div class="c"><div class="tools"><h3 style="margin:0;flex:1">Biaya operasional (${r.length})</h3>${addBar(['biaya', 'kategori'])}<button class="btn s" data-x="by">Download Excel</button></div>
-      ${table(['Tanggal', 'Kategori', 'Keterangan', 'Jumlah', ''], r.map((x) => [x.tgl, esc(x.kategori), esc(x.keterangan), rp(x.jumlah), rowBtns('biaya', x.id)]), { num: [3] })}</div>
+      ${table(['Tanggal', 'Kategori', 'Keterangan', 'Jumlah', 'Bukti', ''], r.map((x) => [x.tgl, esc(x.kategori), esc(x.keterangan), rp(x.jumlah), fileBtn('finance-docs', x.file_path), rowBtns('biaya', x.id)]), { num: [3] })}</div>
       <div class="g k2" style="margin-top:14px"><div class="c"><h3>Total per kategori</h3>${table(['Kategori', 'Jumlah'], Object.entries(kat).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), rp(v)]), { num: [1] })}</div>
       ${catCard('biaya', 'Daftar kategori biaya')}</div>`
   },
@@ -208,7 +208,8 @@ const cbillOpts = (row) => S.data.cbills.filter((b) => b.sisa > 0 || b.id === ro
 // Kolom ke-5 'b40' = isian yang baru ada setelah SQL 0040; disembunyikan bila SQL itu belum dijalankan.
 const FORMS = {
   biaya: { label: 'Biaya', title: 'biaya operasional', table: 'fin_expenses', list: () => S.data.ex, fields: [
-    ['tgl', 'Tanggal', 'date'], ['kategori', 'Kategori', 'pick', () => catNames('biaya')], ['jumlah', 'Jumlah (Rp)', 'money'], ['keterangan', 'Keterangan', 'text']] },
+    ['tgl', 'Tanggal', 'date'], ['kategori', 'Kategori', 'pick', () => catNames('biaya')], ['jumlah', 'Jumlah (Rp)', 'money'], ['keterangan', 'Keterangan', 'text'],
+    ['file_path', 'Bukti pengeluaran (opsional): foto, PDF atau Excel', 'file']] },
   vendorpay: { label: 'Pembayaran vendor', title: 'pembayaran ke vendor', table: 'fin_vendor_payments', list: () => S.data.vpay, fields: [
     ['tgl', 'Tanggal bayar', 'date'], ['bill_id', 'Untuk invoice vendor (opsional)', 'select', billOpts, 'b40'], ['vendor', 'Vendor', 'pick', () => catNames('vendor')], ['periode', 'Untuk bulan kiriman', 'month'], ['jumlah', 'Jumlah (Rp)', 'money'], ['keterangan', 'Keterangan', 'text']] },
   kasmasuk: { label: 'Kas masuk', title: 'kas masuk', table: 'fin_cash_in', list: () => S.data.ci, fields: [
@@ -231,6 +232,7 @@ function openForm(key, id, pre = {}) {
     const st = 'style="width:100%;margin:4px 0 10px"'
     if (type === 'select') return `<select id="ff-${k}" ${st}><option value="">(kosong)</option>${opts(row).map(([val, t]) => `<option value="${esc(val)}"${String(val) === String(v(k)) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
     if (type === 'pick') return `<input id="ff-${k}" list="ff-${k}-l" value="${esc(v(k))}" placeholder="Pilih atau ketik baru" ${st}><datalist id="ff-${k}-l">${opts().map((o) => `<option value="${esc(o)}">`).join('')}</datalist>`
+    if (type === 'file') return `${v(k) ? `<p style="margin:4px 0">${fileBtn('finance-docs', v(k))} <label class="muted" style="font-size:13px"><input type="checkbox" id="ff-${k}-del"> hapus bukti ini</label></p><small class="muted">Pilih file baru untuk mengganti:</small>` : ''}<input id="ff-${k}" type="file" accept=".pdf,.xlsx,.csv,image/*" ${st}>`
     if (type === 'money') return `<input id="ff-${k}" inputmode="numeric" value="${v(k) ? Number(v(k)).toLocaleString('id-ID') : ''}" placeholder="0" ${st}>`
     return `<input id="ff-${k}" type="${type}" value="${esc(v(k))}" ${st}>`
   }
@@ -248,20 +250,38 @@ function openForm(key, id, pre = {}) {
   dr.querySelector('.x').onclick = () => dr.classList.remove('o')
   $('#ff-go').onclick = async () => {
     const out = { ...(f.fixed || {}) }
+    let upFile = null, dropOld = false
     for (const [k, label, type] of f.fields) {
+      if (type === 'file') {
+        upFile = $('#ff-' + k).files[0] || null
+        dropOld = !!row[k] && (!!upFile || !!$('#ff-' + k + '-del')?.checked)
+        if (upFile && upFile.size > 15 * 1024 * 1024) return ($('#ff-err').textContent = 'File terlalu besar (maks 15 MB).')
+        if (dropOld && !upFile) out[k] = null
+        continue
+      }
       const raw = $('#ff-' + k).value.trim()
       out[k] = type === 'money' ? num(raw) : raw || null
       if (['bill_id', 'client_bill_id'].includes(k) && out[k]) out[k] = Number(out[k])
       if (['tgl', 'periode', 'jumlah', 'kategori', 'vendor', 'nama'].includes(k) && !out[k]) return ($('#ff-err').textContent = `Isi ${label.toLowerCase()}.`)
     }
     $('#ff-go').disabled = true
+    // Bukti pengeluaran: diunggah dulu ke bucket privat finance-docs, lalu path-nya disimpan bersama data.
+    let newPath = null
+    if (upFile) {
+      newPath = `biaya/${out.tgl || today()}/${Date.now()}-${safeName(upFile.name)}`
+      const up = await sb.storage.from('finance-docs').upload(newPath, upFile, { contentType: upFile.type || undefined })
+      if (up.error) { $('#ff-go').disabled = false; return ($('#ff-err').textContent = 'Upload bukti gagal: ' + up.error.message + (/bucket/i.test(up.error.message) ? ' (jalankan SQL 0040 dulu)' : '')) }
+      out.file_path = newPath
+    }
     const q = id ? sb.from(f.table).update(out).eq('id', id) : sb.from(f.table).insert(out)
     const { error } = await q
     $('#ff-go').disabled = false
+    if (error && newPath) await sb.storage.from('finance-docs').remove([newPath])
+    if (!error && dropOld && row.file_path) await sb.storage.from('finance-docs').remove([row.file_path])
     let lun = false
     // Kas masuk untuk invoice: status invoice ikut berubah (Lunas bila sudah penuh), juga invoice lama bila pilihannya diganti.
     if (!error && key === 'kasmasuk') { const ids = [...new Set([out.invoice_id, id ? row.invoice_id : null].filter(Boolean))]; const st = await Promise.all(ids.map((x) => syncInvoicePaid(sb, x))); lun = st.includes('Lunas') }
-    if (error) return ($('#ff-err').textContent = /duplicate|unique/i.test(error.message) ? 'Nama itu sudah ada.' : /fin_categories/.test(error.message) ? 'Jalankan SQL 0032_finance_categories.sql dulu.' : 'Gagal menyimpan: ' + error.message)
+    if (error) return ($('#ff-err').textContent = /file_path/.test(error.message) ? 'Jalankan SQL 0041_finance_expense_receipt.sql dulu supaya bukti bisa disimpan.' : /duplicate|unique/i.test(error.message) ? 'Nama itu sudah ada.' : /fin_categories/.test(error.message) ? 'Jalankan SQL 0032_finance_categories.sql dulu.' : 'Gagal menyimpan: ' + error.message)
     // Kategori/vendor baru yang diketik di formulir ikut disimpan ke daftar supaya muncul lagi berikutnya.
     const nc = key === 'biaya' ? ['biaya', out.kategori] : key === 'vendorpay' ? ['vendor', out.vendor] : null
     if (nc && !S.data.catMissing && !catNames(nc[0]).includes(nc[1])) await sb.from('fin_categories').insert({ jenis: nc[0], nama: nc[1] })
@@ -385,8 +405,10 @@ $('#m').addEventListener('click', async (ev) => {
     const [tb, id] = t.dataset.del.split(':')
     if (!confirm('Hapus catatan ini? Penghapusan tetap tercatat di Audit Log.')) return
     const inv = tb === 'fin_cash_in' ? S.data.ci.find((x) => String(x.id) === String(id))?.invoice_id : null
+    const bukti = tb === 'fin_expenses' ? S.data.ex.find((x) => String(x.id) === String(id))?.file_path : null
     const { error } = await sb.from(tb).delete().eq('id', id)
     if (error) return tst('Gagal menghapus: ' + error.message)
+    if (bukti) await sb.storage.from('finance-docs').remove([bukti])
     if (inv) await syncInvoicePaid(sb, inv)
     tst('Dihapus'); return load()
   }
@@ -400,7 +422,7 @@ const X = {
   hv: () => xlsx('hutang-vendor', ['Bulan', 'Vendor', 'Resi', 'Biaya kirim', 'Asuransi', 'Pajak 1,1%', 'Tagihan', 'Dibayar', 'Sisa'], S.data.vp.map((x) => [x.ym, x.vendor, +x.resi, +x.biaya_kirim, +x.biaya_asuransi, +x.pajak, +x.tagihan, +x.dibayar, +x.sisa])),
   lb: () => { const p = profitByYm(), o = opsByYm(); return xlsx('laba-bulanan', ['Bulan', 'Resi', 'Omzet', 'Laba bersih kiriman', 'Biaya operasional', 'Laba setelah biaya'], [...new Set([...Object.keys(p), ...Object.keys(o)])].sort().map((k) => [k, p[k]?.resi || 0, p[k]?.omzet || 0, p[k]?.net || 0, o[k] || 0, (p[k]?.net || 0) - (o[k] || 0)])) },
   lbk: () => xlsx('laba-per-klien', ['Bulan', 'Kode', 'Klien', 'Resi', 'Omzet', 'Titipan', 'Biaya vendor', 'Laba bersih kiriman'], S.data.pf.map((x) => [x.ym, x.client_id, x.client_name, +x.resi, +x.omzet, +x.titipan, +x.vendor_cost, +x.net_profit])),
-  by: () => xlsx('biaya-operasional', ['Tanggal', 'Kategori', 'Keterangan', 'Jumlah'], S.data.ex.map((x) => [x.tgl, x.kategori, x.keterangan, +x.jumlah])),
+  by: () => xlsx('biaya-operasional', ['Tanggal', 'Kategori', 'Keterangan', 'Jumlah', 'Ada bukti'], S.data.ex.map((x) => [x.tgl, x.kategori, x.keterangan, +x.jumlah, x.file_path ? 'Ya' : 'Tidak'])),
   km: () => xlsx('kas-masuk-lain', ['Tanggal', 'Kode klien', 'Klien', 'Invoice', 'Jumlah', 'Keterangan'], S.data.ci.map((x) => [x.tgl, x.client_id, x.clients?.name, x.invoices?.invoice_no, +x.jumlah, x.keterangan])),
 }
 
