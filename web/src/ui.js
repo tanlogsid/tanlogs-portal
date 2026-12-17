@@ -214,7 +214,7 @@ export async function printInvoice(v, opt = {}) {
   .lp{page-break-before:always;text-align:center}.lp img{max-width:100%;max-height:270mm;object-fit:contain}.att{page-break-before:always}.att table{width:100%}.att th,.att td{border:1px solid #999;padding:3px 5px;font-size:10px}.att th{background:#eee}
   @media print{.np{display:none}.pg{padding:12mm 14mm}.bar{margin:0 -4mm}}</style></head><body>
   <p class="np" style="background:#fff3cd;padding:8px;font-family:sans-serif">Tekan Ctrl+P lalu pilih "Simpan sebagai PDF" untuk mengunduh. Header/footer browser (tanggal, judul, alamat web) sudah dimatikan; bila masih muncul, hilangkan centang "Header dan footer" di Opsi lainnya. ${meterai ? 'Total ≥ Rp5.000.000: bubuhkan e-Meterai pada PDF sebelum dikirim ke klien.' : ''}</p>
-  <div class="pg">${opt.draft ? '<div class="dr">DRAFT</div>' : ''}<div class="bar"></div>
+  <div class="pg"><div class="bar"></div>
   <div class="top"><h1>INVOICE</h1><img class="logo" src="${logo}" alt=""></div>
   <div class="co"><div><p>${e(set.company_name)}</p><p>${br(set.company_address)}</p>${set.company_email ? `<p>${e(set.company_email)}</p>` : ''}${set.company_npwp ? `<p>NPWP : ${e(set.company_npwp)}</p>` : ''}</div><div class="meta"><div>${dmy(issued)}</div><div>${e(opt.draft ? '(nomor diberikan saat terbit)' : v.no)}</div></div></div>
   <div class="bill"><div class="bt"><b>BILL TO</b>${c.pic ? `<p>${e(c.pic)}</p>` : ''}<p>${e(c.nama)}</p><p class="end">${br(c.addr || '')}</p></div><table class="cc" style="height:0"><tr><td>CORP. CODE</td><td>: ${e(c.id)}</td></tr><tr><td>DUE DATE</td><td>: ${dMy(due)}</td></tr></table></div>
@@ -222,7 +222,7 @@ export async function printInvoice(v, opt = {}) {
   ${rows.map((r, i) => `<tr class="${i === rows.length - 1 ? 'last' : ''}"><td>${e(r[0])}</td>${nq ? '' : `<td class="c">${e(r[1])}</td>`}<td class="c">IDR</td><td class="r">${idr(r[2])}</td></tr>`).join('')}
   <tr class="tot"><td style="border:0!important"></td>${nq ? '' : '<td style="border:0!important"></td>'}<td class="c">IDR</td><td class="r">${idr(total)}</td></tr></table>
   <p class="say">${e(terbilang(total))} RUPIAH.</p>
-  <div class="foot"><div><p>Remarks / Payment Instructions:</p><p>Transfer Bank Account :</p><p>${br(set.invoice_bank)}</p></div><div class="sig">${meterai ? '<div class="mt">e-Meterai<br>Rp10.000</div>' : ''}<img class="st" src="${stamp}" alt="">${set.invoice_signature_img ? `<img class="sg" src="${e(set.invoice_signature_img)}" alt="">` : ''}<span class="nm">${e(set.invoice_signer)}</span></div></div>
+  <div class="foot"><div><p>Remarks / Payment Instructions:</p><p>Transfer Bank Account :</p><p>${br(set.invoice_bank)}</p></div><div class="sig"><img class="st" src="${stamp}" alt="">${set.invoice_signature_img ? `<img class="sg" src="${e(set.invoice_signature_img)}" alt="">` : ''}<span class="nm">${e(set.invoice_signer)}</span></div></div>
   ${set.invoice_tax_note ? `<div class="tax"><b>Keterangan Pajak:</b>${br(set.invoice_tax_note)}</div>` : ''}
   <div class="bar" style="margin-top:28px"></div></div>
   ${set.invoice_attach_img ? `<div class="pg lp"><img src="${e(set.invoice_attach_img)}" alt="Lampiran"></div>` : ''}
