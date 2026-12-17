@@ -48,7 +48,7 @@ const kpi = (label, val, color) => `<div class="c kpi"><small>${label}</small><d
 // ---------- state ------------------------------------------------------------
 const thisYm = today().slice(0, 7)
 const S = { me: null, owner: false, from: `${thisYm.slice(0, 4)}-01`, to: thisYm, tab: 'rk', data: null, err: '' }
-const ALL_TABS = [['rk', 'Ringkasan'], ['ak', 'Arus Kas'], ['pi', 'Piutang Klien'], ['hv', 'Hutang Vendor'], ['lb', '🔒 Laba'], ['by', 'Biaya Operasional'], ['km', 'Kas Masuk Lain']]
+const ALL_TABS = [['rk', 'Ringkasan'], ['ak', 'Arus Kas'], ['pi', 'Piutang Klien'], ['hv', 'Hutang Vendor'], ['lb', '🔒 Laba'], ['by', 'Biaya Operasional'], ['km', 'Kas Masuk Lain'], ['tg', 'Penagihan']]
 const tabs = () => ALL_TABS.filter(([k]) => k !== 'lb' || S.owner)
 
 async function load() {
@@ -198,6 +198,99 @@ const V = {
       ${table(['Tanggal', 'Klien', 'Invoice', 'Jumlah', 'Keterangan', ''], S.data.ci.map((x) => [x.tgl, esc(x.clients?.name || '-'), esc(x.invoices?.invoice_no || S.data.cbills.find((b) => b.id === x.client_bill_id)?.invoice_no || '-'), rp(x.jumlah), esc(x.keterangan), rowBtns('kasmasuk', x.id)]), { num: [3] })}</div>`
   },
 }
+
+// ---------- Penagihan otomatis (n8n, SQL 0042, perintah Bos 2026-12-17) ----------------------------
+// n8n mengirim email pengingat dari finance@ setiap pagi. Halaman ini: pengaturan, antrian hari ini, riwayat, jeda per klien, kunci n8n.
+const TG = { st: null, q: [], log: [], keys: [], cl: [], err: '', newKey: '', loading: false, open: null }
+async function loadTagih() {
+  TG.loading = true; TG.err = ''; render()
+  const [st, q, lg, ks, cl] = await Promise.all([
+    sb.from('fin_tagih_setting').select('*').eq('id', 1).maybeSingle(),
+    sb.rpc('fin_tagih_preview', { p_today: null }),
+    sb.from('fin_tagih_log').select('*').order('sent_at', { ascending: false }).limit(200),
+    sb.from('fin_api_keys').select('id, label, created_at, last_used_at, revoked_at').order('created_at', { ascending: false }),
+    sb.from('clients').select('id, name, pic_email, tagih_off').order('name'),
+  ])
+  const e = [st, q, lg, ks, cl].find((r) => r.error)?.error
+  TG.loading = false
+  if (e) TG.err = /fin_tagih|fin_api|tagih_off|does not exist|function/i.test(e.message) ? 'Fitur penagihan belum aktif. Jalankan SQL 0042_penagihan.sql di Supabase dulu.' : e.message
+  else Object.assign(TG, { st: st.data, q: q.data || [], log: lg.data || [], keys: ks.data || [], cl: (cl.data || []).filter((c) => !isDemo(c.id)) })
+  render()
+}
+const tgStatus = { kirim: ['wa', 'Akan dikirim'], sudah: ['ok', 'Sudah dikirim'], tanpa_email: ['er', 'Email PIC kosong'], dijeda: ['in', 'Dijeda'] }
+const tahapTxt = (n) => (n < 0 ? `H${n}` : n === 0 ? 'H0' : `H+${n}`)
+V.tg = () => {
+  if (TG.loading) return '<p class="muted">Memuat penagihan...</p>'
+  if (TG.err) return `<div class="note" style="background:var(--wab);color:var(--wa)">${esc(TG.err)}</div>`
+  if (!TG.st) return '<p class="muted">Memuat penagihan...</p>'
+  const s = TG.st, live = s.mode === 'live'
+  const keyBox = TG.newKey ? `<div class="note" style="background:var(--okb);color:var(--ok)"><b>Kunci baru (hanya tampil sekali, simpan sekarang di n8n):</b><br><code style="word-break:break-all">${esc(TG.newKey)}</code> <button class="btn s" id="tg-cpk">Salin</button></div>` : ''
+  return `<div class="note" style="background:var(--${live ? 'okb' : 'wab'});color:var(--${live ? 'ok' : 'wa'})">${live ? '<b>Mode LIVE:</b> email pengingat dikirim ke Email PIC klien.' : `<b>Mode TES:</b> semua email pengingat hanya dikirim ke ${esc(s.email_tes)}, tidak ke klien.`}</div>
+    <div class="g k2"><div class="c"><h3>Pengaturan</h3>
+      <div class="frm" style="display:grid;gap:8px">
+        <label>Mode <select id="tg-mode"><option value="tes"${live ? '' : ' selected'}>TES (hanya ke email tes)</option><option value="live"${live ? ' selected' : ''}>LIVE (ke klien)</option></select></label>
+        <label>Email tes <input id="tg-tes" value="${esc(s.email_tes)}"></label>
+        <label>Jadwal (hari terhadap jatuh tempo, minus = sebelum) <input id="tg-jd" value="${esc((s.jadwal || []).join(', '))}" placeholder="-1, 3"></label>
+        <label>Setelah tahap terakhir, ulangi tiap (hari, 0 = berhenti) <input id="tg-ul" type="number" min="0" value="${s.ulang_hari}"></label>
+        <label>BCC (salinan) <input id="tg-bcc" value="${esc(s.bcc || '')}"></label>
+        <div><button class="btn" id="tg-save">Simpan pengaturan</button> <button class="btn s" id="tg-reset" title="Hapus riwayat mode tes supaya tes bisa diulang">Ulang tes</button></div>
+      </div>
+      <p class="muted" style="font-size:12px">Invoice yang diingatkan: INVTAN portal berstatus Menunggu Pembayaran / Jatuh Tempo, dan invoice manual di tab Piutang Klien, selama masih ada sisa. Yang sudah unggah bukti bayar (Menunggu Verifikasi) tidak diingatkan. Setiap tahap hanya dikirim sekali per invoice.</p></div>
+      <div class="c"><h3>Kunci n8n</h3><p class="muted" style="margin-top:0">Dipakai n8n untuk membaca daftar tagihan dan mencatat email terkirim. Tidak bisa membuka data lain.</p>${keyBox}
+        <div class="tools"><input id="tg-kl" placeholder="Label, mis. n8n VPS" style="flex:1"><button class="btn s" id="tg-mkk">Buat kunci</button></div>
+        ${table(['Label', 'Dibuat', 'Terakhir dipakai', ''], TG.keys.map((k) => [esc(k.label), k.created_at.slice(0, 10), k.last_used_at ? k.last_used_at.slice(0, 16).replace('T', ' ') : '-', k.revoked_at ? '<span class="b in">Dicabut</span>' : `<button class="btn s" data-tgrv="${k.id}" style="padding:3px 10px">Cabut</button>`]))}</div></div>
+    <div class="c" style="margin-top:14px"><div class="tools"><h3 style="margin:0;flex:1">Antrian hari ini</h3><button class="btn s" id="tg-ref">Muat ulang</button></div>
+      ${table(['Invoice', 'Klien', 'Email PIC', 'Jatuh tempo', 'Tahap', 'Sisa', 'Status', ''], TG.q.map((x, i) => [`${esc(x.invoice_no)}<br><small class="muted">${x.sumber}</small>`, esc(x.client_name), esc(x.email_klien || '-'), x.due_date, tahapTxt(x.tahap), rp(x.sisa), `<span class="b ${tgStatus[x.status]?.[0] || 'in'}">${tgStatus[x.status]?.[1] || x.status}</span>`, `<button class="btn s" data-tgv="${i}" style="padding:3px 10px">Lihat email</button>`]), { num: [5] })}
+      ${TG.open != null && TG.q[TG.open] ? `<div class="c" style="margin-top:10px;background:#faf7f8"><b>${esc(TG.q[TG.open].subjek)}</b><br><small class="muted">Ke: ${esc(TG.q[TG.open].kirim_ke || '(belum ada email)')}${s.bcc ? ' · BCC: ' + esc(s.bcc) : ''}</small><pre style="white-space:pre-wrap;font-family:inherit;font-size:13px">${esc(TG.q[TG.open].isi)}</pre></div>` : ''}</div>
+    <div class="g k2" style="margin-top:14px"><div class="c"><h3>Jeda penagihan per klien</h3><p class="muted" style="margin-top:0">Centang untuk berhenti mengirim pengingat ke klien itu. Email PIC diisi di Dashboard Master &gt; Master Klien.</p>
+      ${table(['Klien', 'Email PIC', 'Jeda'], TG.cl.map((c) => [`${esc(c.name)}<br><small class="muted">${esc(c.id)}</small>`, c.pic_email ? esc(c.pic_email) : '<span class="b er">kosong</span>', `<input type="checkbox" data-tgoff="${esc(c.id)}"${c.tagih_off ? ' checked' : ''}>`]))}</div>
+      <div class="c"><h3>Riwayat email terkirim</h3>
+      ${table(['Waktu', 'Invoice', 'Tahap', 'Mode', 'Ke', 'Sisa'], TG.log.map((l) => [l.sent_at.slice(0, 16).replace('T', ' '), esc(l.invoice_no), tahapTxt(l.tahap), l.mode === 'live' ? 'Live' : 'Tes', esc(l.kirim_ke || '-'), rp(l.sisa)]), { num: [5] })}</div></div>`
+}
+$('#m').addEventListener('click', async (ev) => {
+  const t = ev.target.closest('button'); if (!t || S.tab !== 'tg') return
+  if (t.id === 'tg-ref') return loadTagih()
+  if (t.dataset.tgv != null) { TG.open = TG.open === +t.dataset.tgv ? null : +t.dataset.tgv; return render() }
+  if (t.id === 'tg-cpk') { navigator.clipboard?.writeText(TG.newKey).then(() => tst('Kunci disalin'), () => tst('Salin manual teks kuncinya')); return }
+  if (t.id === 'tg-mkk') {
+    t.disabled = true
+    const { data, error } = await sb.rpc('fin_new_api_key', { p_label: $('#tg-kl').value })
+    t.disabled = false
+    if (error) return tst('Gagal membuat kunci: ' + error.message)
+    TG.newKey = data; return loadTagih()
+  }
+  if (t.dataset.tgrv) {
+    if (!confirm('Cabut kunci ini? n8n yang memakainya langsung berhenti menagih.')) return
+    const { error } = await sb.rpc('fin_revoke_api_key', { p_id: +t.dataset.tgrv })
+    if (error) return tst('Gagal: ' + error.message)
+    tst('Kunci dicabut'); return loadTagih()
+  }
+  if (t.id === 'tg-reset') {
+    if (!confirm('Hapus riwayat email TES? Email tes akan dikirim lagi pada jadwal n8n berikutnya.')) return
+    const { data, error } = await sb.rpc('fin_tagih_reset_tes')
+    if (error) return tst('Gagal: ' + error.message)
+    tst(`${data} riwayat tes dihapus`); return loadTagih()
+  }
+  if (t.id === 'tg-save') {
+    const jd = $('#tg-jd').value.split(/[,;\s]+/).filter(Boolean).map(Number)
+    if (!jd.length || jd.some((n) => !Number.isInteger(n) || Math.abs(n) > 365)) return tst('Jadwal harus angka bulat, dipisah koma. Contoh: -1, 3')
+    const mails = (v) => v.split(/[,;\s]+/).filter(Boolean)
+    const okMail = (x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)
+    const tes = $('#tg-tes').value.trim(), bcc = mails($('#tg-bcc').value)
+    if (!okMail(tes) || bcc.some((x) => !okMail(x))) return tst('Periksa penulisan email tes / BCC.')
+    const mode = $('#tg-mode').value
+    if (mode === 'live' && TG.st.mode !== 'live' && !confirm('Nyalakan mode LIVE? Mulai jadwal n8n berikutnya, email pengingat dikirim ke klien sungguhan.')) return
+    const { error } = await sb.from('fin_tagih_setting').update({ mode, email_tes: tes, jadwal: [...new Set(jd)].sort((a, b) => a - b), ulang_hari: Math.max(0, Math.round(+$('#tg-ul').value) || 0), bcc: bcc.join(', ') || null, updated_at: new Date().toISOString() }).eq('id', 1)
+    if (error) return tst('Gagal menyimpan: ' + error.message)
+    tst('Pengaturan penagihan disimpan'); return loadTagih()
+  }
+})
+$('#m').addEventListener('change', async (ev) => {
+  const id = ev.target.dataset?.tgoff; if (!id) return
+  const { error } = await sb.from('clients').update({ tagih_off: ev.target.checked }).eq('id', id)
+  if (error) { tst('Gagal: ' + error.message); return loadTagih() }
+  tst(ev.target.checked ? 'Penagihan klien ini dijeda' : 'Penagihan klien ini aktif lagi'); return loadTagih()
+})
 
 // ---------- tombol Tambah / Ubah: satu formulir di panel samping untuk setiap jenis data -------------
 const catNames = (j) => S.data.cat.filter((c) => c.jenis === j).map((c) => c.nama)
@@ -427,7 +520,7 @@ const X = {
 }
 
 const num = (s) => Math.round(Number(String(s).replace(/[^\d]/g, '')) || 0)
-$('#nav').onclick = (ev) => { const b = ev.target.closest('[data-t]'); if (!b) return; S.tab = b.dataset.t; render() }
+$('#nav').onclick = (ev) => { const b = ev.target.closest('[data-t]'); if (!b) return; S.tab = b.dataset.t; render(); if (S.tab === 'tg') loadTagih() }
 
 // ---------- login ------------------------------------------------------------------
 $('#f-login').onsubmit = async (e) => {

@@ -1,0 +1,136 @@
+{
+  "name": "Penagihan Piutang TANLOGSID",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "cronExpression", "expression": "0 9 * * 1-6" } ] }
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Tiap pagi 09.00 (Sen-Sab)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {},
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Tes manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://wtamitqdxuucvjjsfdqn.supabase.co/rest/v1/rpc/fin_api_tagih_hari_ini",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Ambil tagihan hari ini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 100]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "kirim",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Perlu kirim?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "fromEmail": "TANLOGSID Finance <finance@tanlogsid.com>",
+        "toEmail": "={{ $json.kirim_ke }}",
+        "subject": "={{ $json.subjek }}",
+        "emailFormat": "text",
+        "text": "={{ $json.isi }}",
+        "options": {
+          "bccEmail": "={{ $json.mode === 'live' ? ($json.bcc || '') : '' }}",
+          "replyTo": "finance@tanlogsid.com",
+          "appendAttribution": false
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Kirim email pengingat",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [720, -100],
+      "webhookId": "a1000000-0000-4000-8000-0000000000aa"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://wtamitqdxuucvjjsfdqn.supabase.co/rest/v1/rpc/fin_api_tagih_catat",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_invoice_no: $('Perlu kirim?').item.json.invoice_no, p_tahap: $('Perlu kirim?').item.json.tahap, p_mode: $('Perlu kirim?').item.json.mode, p_kirim_ke: $('Perlu kirim?').item.json.kirim_ke, p_sumber: $('Perlu kirim?').item.json.sumber, p_client_id: $('Perlu kirim?').item.json.client_id, p_sisa: $('Perlu kirim?').item.json.sisa }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Catat sudah terkirim",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, -100]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.invoice_no);\nif (!rows.length) return [];\nconst rp = n => 'Rp ' + Number(n || 0).toLocaleString('id-ID');\nconst kirim = rows.filter(r => r.status === 'kirim');\nconst kosong = rows.filter(r => r.status === 'tanpa_email');\nconst mode = rows[0].mode === 'live' ? 'LIVE' : 'TES';\nlet t = 'Ringkasan penagihan piutang hari ini (mode ' + mode + ')\\n\\n';\nt += 'Email pengingat dikirim: ' + kirim.length + '\\n';\nfor (const r of kirim) t += '- ' + r.invoice_no + ' | ' + r.client_name + ' | jatuh tempo ' + r.due_date + ' | sisa ' + rp(r.sisa) + ' | ke ' + r.kirim_ke + '\\n';\nif (kosong.length) {\n  t += '\\nTIDAK terkirim karena Email PIC kosong (isi di Master Klien): ' + kosong.length + '\\n';\n  for (const r of kosong) t += '- ' + r.invoice_no + ' | ' + r.client_name + ' | sisa ' + rp(r.sisa) + '\\n';\n}\nt += '\\nTotal sisa piutang di daftar ini: ' + rp(rows.reduce((a, r) => a + Number(r.sisa || 0), 0)) + '\\n\\nSoekarno TanLogsId';\nreturn [{ json: { subjek: 'Ringkasan penagihan ' + new Date().toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' (' + mode + ')', isi: t } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "name": "Buat ringkasan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 240]
+    },
+    {
+      "parameters": {
+        "fromEmail": "Soekarno TanLogsId <laporan@tanlogsid.com>",
+        "toEmail": "finance@tanlogsid.com",
+        "subject": "={{ $json.subjek }}",
+        "emailFormat": "text",
+        "text": "={{ $json.isi }}",
+        "options": { "appendAttribution": false }
+      },
+      "id": "a1000000-0000-4000-8000-000000000008",
+      "name": "Kirim ringkasan ke Bos",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [720, 240],
+      "webhookId": "a1000000-0000-4000-8000-0000000000bb"
+    }
+  ],
+  "connections": {
+    "Tiap pagi 09.00 (Sen-Sab)": { "main": [ [ { "node": "Ambil tagihan hari ini", "type": "main", "index": 0 } ] ] },
+    "Tes manual": { "main": [ [ { "node": "Ambil tagihan hari ini", "type": "main", "index": 0 } ] ] },
+    "Ambil tagihan hari ini": { "main": [ [ { "node": "Perlu kirim?", "type": "main", "index": 0 }, { "node": "Buat ringkasan", "type": "main", "index": 0 } ] ] },
+    "Perlu kirim?": { "main": [ [ { "node": "Kirim email pengingat", "type": "main", "index": 0 } ], [] ] },
+    "Kirim email pengingat": { "main": [ [ { "node": "Catat sudah terkirim", "type": "main", "index": 0 } ] ] },
+    "Buat ringkasan": { "main": [ [ { "node": "Kirim ringkasan ke Bos", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Asia/Jakarta" },
+  "pinData": {}
+}
