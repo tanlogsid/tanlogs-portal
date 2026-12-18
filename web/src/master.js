@@ -962,7 +962,15 @@ export const UNK = 'KT000000'
 let INBOX = null
 export async function inboxImport() {
   if (S.me?.role !== 'master' || INBOX) return
-  const { data, error } = await S.sb.from('report_inbox').select('id, file_name, file_path').eq('status', 'baru').order('received_at').limit(10)
+  let { data, error } = await S.sb.from('report_inbox').select('id, file_name, file_path').eq('status', 'baru').order('received_at').limit(10)
+  let ulang = null
+  // Perintah Bos 2026-12-18: resi yang dulu terlewat karena shipper belum dikenali ikut dimasukkan sebagai BELUM DIKENALI.
+  // Laporan lama yang catatannya "tidak disimpan" dibaca ulang SEKALI (file terbaru saja, isinya sebulan berjalan), mode
+  // tambah saja: resi yang sudah ada tidak diubah (tidak ada resi dobel, status dari API tidak mundur).
+  if (!error && !data?.length && S.CL.some((c) => c.id === UNK)) {
+    const r = await S.sb.from('report_inbox').select('id, file_name, file_path, note').eq('status', 'diimpor').like('note', '%tidak disimpan%').not('note', 'like', '%| ulang%').order('received_at', { ascending: false }).limit(20)
+    if (!r.error && r.data?.length) { ulang = r.data; data = r.data.slice(0, 1) }
+  }
   if (error || !data?.length) return
   const files = [], bad = []
   for (const r of data) {
@@ -971,14 +979,15 @@ export async function inboxImport() {
   }
   if (bad.length) await S.sb.from('report_inbox').update({ status: 'gagal', note: 'File tidak bisa diunduh dari penyimpanan', processed_at: new Date().toISOString() }).in('id', bad)
   if (!files.length) return
-  INBOX = { ids: data.filter((r) => !bad.includes(r.id)).map((r) => r.id), auto: true, n: files.length }
+  INBOX = { ids: data.filter((r) => !bad.includes(r.id)).map((r) => r.id), auto: true, n: files.length, ulang }
   go('vd')
-  tst(`${files.length} laporan dari email sedang diimpor otomatis`)
+  tst(ulang ? 'Laporan email lama dibaca ulang: resi yang dulu terlewat dimasukkan sebagai BELUM DIKENALI' : `${files.length} laporan dari email sedang diimpor otomatis`)
   await new Promise((r) => setTimeout(r, 50))
   if (X.vdHandle) await X.vdHandle(files)
 }
 function inboxAuto() {
   INBOX.auto = false
+  if (INBOX.ulang) VRX.upd = []
   const add = VRX?.add || [], noPrice = add.filter((a) => a.client_id && !(a.price > 0)), noCl = add.filter((a) => !a.client_id)
   const box = document.createElement('div'); box.className = 'note'; box.style.marginTop = '10px'
   if (noPrice.length) {
@@ -991,6 +1000,13 @@ function inboxAuto() {
 }
 async function inboxDone(add, upd) {
   if (!INBOX) return
+  if (INBOX.ulang) {
+    const n = (VRX?.add || []).filter((a) => a.unk).length, tgl = new Date().toLocaleDateString('id-ID')
+    for (const r of INBOX.ulang) await S.sb.from('report_inbox').update({ note: `${r.note} | ulang ${tgl}: ${add} resi terlewat dimasukkan (${n} sebagai BELUM DIKENALI)` }).eq('id', r.id)
+    logEv('import.email_report_ulang', INBOX.ulang.length + ' laporan', { resi_baru: add, belum_dikenali: n })
+    INBOX = null
+    return
+  }
   const skip = (VRX?.add || []).filter((a) => !a.client_id).map((a) => a.awb)
   await S.sb.from('report_inbox').update({ status: 'diimpor', processed_at: new Date().toISOString(), note: `${add} resi baru, ${upd} diperbarui${(VRX?.add || []).some((a) => a.unk) ? `, ${(VRX?.add || []).filter((a) => a.unk).length} masuk sebagai BELUM DIKENALI` : ''}${skip.length ? `, ${skip.length} belum dikenali kliennya (tidak disimpan): ${skip.slice(0, 40).join(', ')}` : ''}` }).in('id', INBOX.ids)
   logEv('import.email_report', INBOX.n + ' file', { resi_baru: add, resi_diperbarui: upd, tanpa_klien: skip.length })
