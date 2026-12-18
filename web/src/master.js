@@ -952,7 +952,7 @@ I.vd = () => {
   }
   X.vdHandle = handle
 }
-// Klien penampung "BELUM DIKENALI" (SQL 0045, perintah Bos 2026-12-18): resi dari email Lion yang shipper-nya belum
+// Klien penampung "BELUM DIKENALI" (SQL 0046, perintah Bos 2026-12-18): resi dari email Lion yang shipper-nya belum
 // dikenali tetap masuk Pengiriman dengan harga 0, lalu dipindah ke klien yang benar lewat detail resi (Pindah klien).
 export const UNK = 'KT000000'
 // Impor otomatis laporan dari email (perintah Bos 2026-12-14): n8n menitipkan lampiran "Daily operasional report" Lion ke
