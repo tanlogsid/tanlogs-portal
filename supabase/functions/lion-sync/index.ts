@@ -30,10 +30,11 @@ Deno.serve(async (req) => {
   }
   const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10)
   // Resi Lion terbuka (belum POD atau masih kendala/retur) + yang tarif finalnya belum tercatat.
-  const { data: open } = await sb.from('shipments').select('awb').eq('vendor', 'Lion Parcel').gte('ship_date', since).or('status.lt.5,issue.not.is.null').limit(400)
+  // Resi demo (KTDEMO01 / DEMO-…) tidak ada di Lion: dilewati supaya waktu sinkron habis untuk resi asli (2026-12-18).
+  const { data: open } = await sb.from('shipments').select('awb').eq('vendor', 'Lion Parcel').neq('client_id', 'KTDEMO01').not('awb', 'like', 'DEMO-%').gte('ship_date', since).or('status.lt.5,issue.not.is.null').limit(400)
   const { data: lt } = await sb.from('lion_tariff').select('awb, account, is_final, updated_at')
   const done = new Set((lt ?? []).filter((x) => x.is_final).map((x) => x.awb)), acc = new Map((lt ?? []).map((x) => [x.awb, x.account]))
-  const { data: pod } = await sb.from('shipments').select('awb').eq('vendor', 'Lion Parcel').eq('status', 5).gte('ship_date', since).limit(1000)
+  const { data: pod } = await sb.from('shipments').select('awb').eq('vendor', 'Lion Parcel').neq('client_id', 'KTDEMO01').not('awb', 'like', 'DEMO-%').eq('status', 5).gte('ship_date', since).limit(1000)
   const todo = [...new Set([...(open ?? []).map((x) => x.awb), ...(pod ?? []).map((x) => x.awb).filter((a) => !done.has(a))])].slice(0, 400)
   // Batas waktu Edge Function (±150 dtk): berhenti di 100 dtk, sisanya diproses di jadwal berikutnya. Resi yang belum
   // punya catatan lion_tariff didahulukan, lalu yang terlama dicek.

@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
     const nama = new Map<string, string>((cl ?? []).map((c: any) => [c.id, c.name]))
 
     // 1) Kiriman: bulan berjalan (untuk SLA + total bulan), kemarin diambil darinya.
-    const bulan = (await all<any>(() => sb.from('shipments').select('awb, client_id, vendor, ship_date, client_price, insurance_fee, status, sla_days, delivered_at').gte('ship_date', awalBulan).lte('ship_date', kemarin).order('awb'))).filter((s) => !demo(s.client_id))
+    const bulan = (await all<any>(() => sb.from('shipments').select('awb, client_id, vendor, ship_date, client_price, insurance_fee, status, sla_days, delivered_at').or('issue.is.null,issue.not.like.Dibatalkan*').gte('ship_date', awalBulan).lte('ship_date', kemarin).order('awb'))).filter((s) => !demo(s.client_id))
     const kmr = bulan.filter((s) => s.ship_date === kemarin)
     const omzet = (l: any[]) => l.reduce((a, s) => a + Number(s.client_price || 0) + Number(s.insurance_fee || 0), 0)
     const perVendor = new Map<string, any[]>()
