@@ -1,0 +1,87 @@
+{
+  "name": "Pengingat Resi Lewat SLA TANLOGSID",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "cronExpression", "expression": "0 8 * * 1-6" } ] }
+      },
+      "id": "b2000000-0000-4000-8000-000000000001",
+      "name": "Tiap pagi 08.00 (Sen-Sab)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {},
+      "id": "b2000000-0000-4000-8000-000000000002",
+      "name": "Tes manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://wtamitqdxuucvjjsfdqn.supabase.co/rest/v1/rpc/sla_api_terlambat",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000003",
+      "name": "Ambil resi lewat SLA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 100]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.jumlah }}",
+              "rightValue": 0,
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000004",
+      "name": "Ada resi lewat SLA?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [480, 100]
+    },
+    {
+      "parameters": {
+        "fromEmail": "Soekarno TanLogsId <laporan@tanlogsid.com>",
+        "toEmail": "admin@tanlogsid.com",
+        "subject": "={{ $json.subjek }}",
+        "emailFormat": "both",
+        "text": "={{ $json.teks }}",
+        "html": "={{ $json.html }}",
+        "options": { "appendAttribution": false }
+      },
+      "id": "b2000000-0000-4000-8000-000000000005",
+      "name": "Kirim ke admin",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [720, 0],
+      "webhookId": "b2000000-0000-4000-8000-0000000000aa"
+    }
+  ],
+  "connections": {
+    "Tiap pagi 08.00 (Sen-Sab)": { "main": [ [ { "node": "Ambil resi lewat SLA", "type": "main", "index": 0 } ] ] },
+    "Tes manual": { "main": [ [ { "node": "Ambil resi lewat SLA", "type": "main", "index": 0 } ] ] },
+    "Ambil resi lewat SLA": { "main": [ [ { "node": "Ada resi lewat SLA?", "type": "main", "index": 0 } ] ] },
+    "Ada resi lewat SLA?": { "main": [ [ { "node": "Kirim ke admin", "type": "main", "index": 0 } ], [] ] }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Asia/Jakarta" },
+  "pinData": {}
+}
