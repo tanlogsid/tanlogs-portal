@@ -823,7 +823,7 @@ export async function backfillIdxStatus(opt = {}) {
   if (isStaff()) return { n: 0 }
   const need = S.ALL.filter((d) => d.vendor === 'ID Express' && d.st !== 5 && !/^Dibatalkan/.test(d.issue || ''))
   if (!need.length) return { n: 0 }
-  const key = 'tanlogs_idx_st1', lastRun = Number(localStorage.getItem(key) || 0)
+  const key = 'tanlogs_idx_st2', lastRun = Number(localStorage.getItem(key) || 0)
   if (!opt.force && Date.now() - lastRun < 6 * 3600e3) return { n: 0, skip: true }
   localStorage.setItem(key, String(Date.now()))
   const byAwb = new Map(need.map((d) => [d.awb, d])), best = new Map()
@@ -1064,7 +1064,8 @@ const numCol = (r, f) => { const k = Object.keys(r).find(f); const n = k ? Math.
 // Status ID Express dari Lokasi Terakhir + Update Terakhir (perintah Bos 2026-12-18): sejak Des 2026 kolom Status Order
 // menulis "Picked Up" untuk semua resi, jadi tidak dipakai lagi kecuali Cancel/retur.
 // Kode lokasi: TH = titik antar (Delivered bila Tanggal Tiba terisi, kalau belum = kurir mengantar),
-// DC = hub/DC tujuan, MH = hub transit, sama dengan Lokasi Pick Up = gudang asal, kosong = Pickup.
+// DC = hub/DC tujuan, MH = hub transit, sama dengan Lokasi Pick Up = gudang asal, kosong = Pickup (atau dalam perjalanan
+// bila Update Terakhir lebih baru dari Tanggal Pick Up).
 const idxStatus = (s, r) => {
   const t = String(s ?? '').toLowerCase()
   if (String(r['paket dikembalikan'] ?? '').toLowerCase().startsWith('y')) return [4, 'Paket dikembalikan']
@@ -1073,7 +1074,8 @@ const idxStatus = (s, r) => {
   if (/delivered|terkirim|diterima|selesai/.test(t)) return [5]
   const lok = String(r['lokasi terakhir'] ?? '').trim().toUpperCase(), pu = String(r['lokasi pick up'] ?? '').trim().toUpperCase()
   const tiba = String(r['tanggal tiba di tujuan'] ?? '').trim()
-  if (!lok) return tiba ? [5] : [0]
+  // Lokasi Terakhir kosong tapi Update Terakhir lebih baru dari Tanggal Pick Up = paket sudah bergerak (dalam perjalanan).
+  if (!lok) { if (tiba) return [5]; const up = String(r['update terakhir'] ?? '').trim(), tp = String(r['tanggal pick up'] ?? '').trim(); return tp && up > tp ? [2] : [0] }
   if (lok === pu) return [1]
   if (/^TH\b/.test(lok)) return tiba ? [5] : [4]
   if (/^DC\b/.test(lok)) return [3]
