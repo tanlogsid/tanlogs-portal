@@ -1,8 +1,7 @@
--- Pemeriksaan hanya-baca: hasil SQL 0043 + 0044 (rapikan Lion), 2026-12-18.
+-- Pemeriksaan hanya-baca: resi Lion CNX yang tampil Pickup, 2026-12-18.
 begin read only;
-select issue, count(*) from public.shipments where vendor = 'Lion Parcel' and issue is not null group by 1 order by 2 desc;
-select service, count(*) from public.shipments where vendor = 'Lion Parcel' group by 1 order by 2 desc;
-select count(*) as kota_huruf_kecil from public.shipments where vendor = 'Lion Parcel' and destination <> upper(destination);
-select count(*) as riwayat_crrnfd from public.shipment_issues where vendor = 'Lion Parcel' and issue = 'Kurir pickup tidak tersedia';
-select count(*) as kendala_terbuka from public.shipment_issues where resolved_at is null;
+select awb, client_id, ship_date, status, issue, updated_at from public.shipments where awb = '19LP1796915067842';
+select issue, opened_at, resolved_at, resolution from public.shipment_issues where awb = '19LP1796915067842' order by opened_at;
+select at, status, note from public.shipment_events where awb = '19LP1796915067842' order by at;
+select status, count(*) from public.shipments where vendor = 'Lion Parcel' and issue like 'Dibatalkan%' group by 1;
 commit;
