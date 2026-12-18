@@ -1,8 +1,44 @@
--- Pemeriksaan hanya-baca: peran staf (SQL 0037) sudah terpasang, 2026-12-16.
+-- Pemeriksaan hanya-baca: kerapian data resi Lion Parcel di Pengiriman, 2026-12-18.
 begin read only;
-select count(*) as kolom_staff from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'staff';
-select proname from pg_proc where proname in ('is_staff', 'is_internal', 'client_service_charges') order by 1;
-select count(*) as policy_staf from pg_policies where policyname like 'staff%' or policyname = 'storage_staff_ops';
-select email, staff, active from public.profiles where role = 'master' order by created_at, id;
-select count(*) as resi_demo from public.shipments where client_id = 'KTDEMO01';
+\echo '== Ejaan vendor yang mirip Lion =='
+select vendor, count(*) from public.shipments where vendor ilike '%lion%' group by 1 order by 2 desc;
+create temp view l as select s.*, c.vendor_cost, c.rate_kirim, c.forward_fee, c.our_price, c.profit, (c.awb is not null) as ada_biaya
+  from public.shipments s left join public.shipment_costs c using (awb) where s.vendor ilike '%lion%';
+\echo '== Ringkasan per bulan =='
+select to_char(ship_date,'YYYY-MM') bulan, count(*) resi, count(*) filter (where status=5) delivered, sum(client_price) harga_klien from l group by 1 order by 1;
+\echo '== Per status =='
+select status, count(*) from l group by 1 order by 1;
+\echo '== Per layanan (ejaan) =='
+select coalesce(service,'(kosong)') layanan, count(*) from l group by 1 order by 2 desc;
+\echo '== Per klien =='
+select client_id, count(*) from l group by 1 order by 2 desc;
+\echo '== Masalah kerapian =='
+select 'harga klien 0' masalah, count(*) from l where coalesce(client_price,0)=0
+union all select 'tanpa baris biaya (shipment_costs)', count(*) from l where not ada_biaya
+union all select 'biaya vendor kosong/0', count(*) from l where coalesce(vendor_cost,0)=0
+union all select 'harga klien < biaya vendor', count(*) from l where client_price < vendor_cost
+union all select 'layanan kosong', count(*) from l where coalesce(trim(service),'')=''
+union all select 'tujuan kosong', count(*) from l where coalesce(trim(destination),'')=''
+union all select 'berat kosong/0', count(*) from l where coalesce(weight_kg,0)=0
+union all select 'nama penerima kosong', count(*) from l where coalesce(trim(receiver),'')=''
+union all select 'alamat penerima kosong', count(*) from l where coalesce(trim(receiver_address),'')=''
+union all select 'No Referensi kosong', count(*) from l where coalesce(trim(external_no),'')=''
+union all select 'delivered tanpa foto POD', count(*) from l where status=5 and coalesce(pod,'')=''
+union all select 'ada POD tapi belum delivered', count(*) from l where status<5 and coalesce(pod,'')<>''
+union all select 'delivered tanpa tanggal terkirim', count(*) from l where status=5 and delivered_at is null
+union all select 'belum delivered > 14 hari', count(*) from l where status<5 and ship_date < current_date-14 and coalesce(issue,'') not ilike '%batal%'
+union all select 'ada catatan kendala/batal', count(*) from l where coalesce(issue,'')<>''
+union all select 'no STT ada spasi/huruf kecil', count(*) from l where awb<>upper(trim(awb))
+union all select 'tanggal kirim di masa depan', count(*) from l where ship_date > current_date;
+\echo '== Resi dobel (No STT sama setelah dirapikan) =='
+select upper(trim(awb)) stt, count(*) from l group by 1 having count(*)>1 limit 20;
+\echo '== No Referensi dipakai lebih dari 1 resi =='
+select external_no, count(*), string_agg(awb, ' ') from l where coalesce(trim(external_no),'')<>'' group by 1 having count(*)>1 order by 2 desc limit 20;
+\echo '== Contoh resi bermasalah (maks 15 per jenis) =='
+select 'harga0' j, awb, client_id, ship_date, status from l where coalesce(client_price,0)=0 limit 15;
+select 'rugi' j, awb, client_id, ship_date, client_price, vendor_cost from l where client_price < vendor_cost limit 15;
+select 'macet' j, awb, client_id, ship_date, status, issue from l where status<5 and ship_date < current_date-14 order by ship_date limit 15;
+select 'podbelum' j, awb, client_id, ship_date, status from l where status<5 and coalesce(pod,'')<>'' limit 15;
+\echo '== Tujuan: ejaan berbeda untuk kota yang sama (contoh) =='
+select upper(regexp_replace(destination,'[^A-Za-z]','','g')) kunci, string_agg(distinct destination, ' | ') ejaan, count(*) from l group by 1 having count(distinct destination)>1 order by 3 desc limit 20;
 commit;
