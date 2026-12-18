@@ -3,6 +3,7 @@
 //   LION_TOKEN_B2B, LION_TOKEN_B2C   token production existing dari Lion, dipakai terpisah sesuai akunnya
 //   LION_WEBHOOK_TOKEN   token buatan kita sendiri; Lion menyertakannya di header Authorization setiap webhook
 import { createClient } from 'jsr:@supabase/supabase-js@2'
+import { lionCode, lionKendala, isLionAutoIssue } from './lion-status.js'
 
 export const BASE = (Deno.env.get('LION_BASE_URL') ?? 'https://api-middleware.lionparcel.com').replace(/\/$/, '')
 export type Acct = 'b2b' | 'b2c'
@@ -38,26 +39,21 @@ export function lionTime(v: unknown): string {
 // - DEX dan STT ADJUSTED bukan status final.
 // - POD dengan stt_journey_type '' / reroute = terkirim. POD dengan return / return-reroute / returnhq / cancel = paket kembali (retur).
 // - RTS / RTSHQ / REROUTE / CNX membuat STT baru yang terhubung lewat root_stt_number.
-export function mapLion(code: string, journey = ''): { st: number | null; issue?: string | null } | null {
-  const c = String(code).toUpperCase().trim(), jt = String(journey || '').toLowerCase()
+// Kendala (aturan Bos 2026-12-18, lihat lion-status.js): hanya DEX, CNX, NON STI, Shortland, Misroute, STT Adjusted/Remove.
+// Status lain = masih dalam perjalanan: issue null = hapus kendala otomatis Lion (kendala isian manual tetap).
+export function mapLion(code: string, journey = ''): { st: number | null; issue: string | null } {
+  const c = lionCode(code), jt = String(journey || '').toLowerCase()
   if (c === 'POD' || c === 'STT ADJUSTED POD') {
     if (!jt || jt === 'reroute') return { st: 5, issue: null }
     return { st: 4, issue: jt === 'returnhq' ? 'Retur ke HQ Lion Parcel (terkirim)' : jt === 'cancel' ? 'Dibatalkan, paket kembali ke pengirim' : 'Retur, paket kembali ke pengirim' }
   }
-  if (/^(SHPCRT|SHPSCD|CRRSRC|CRROTW|CRRPIC|CRRCNC|CRRSCD|DRPCRT|BKD|PUP|CRRDON)$/.test(c)) return { st: 0 }
-  if (/^(STI-SC|KONDISPATCH)$/.test(c)) return { st: 1 }
-  if (/^(STI|IN-HUB|OUT-HUB|BAGGING|TRANSIT|INTHND|INT-STI|OCC|OCC-EXP)$/.test(c) || /^CARGO|TRUCK/.test(c)) return { st: 2 }
-  if (/^(STI-DEST|STI DEST-SC)$/.test(c)) return { st: 3 }
-  if (/^(DEL|HND|STO-SC|STLDISPATCH)$/.test(c)) return { st: 4 }
-  if (c === 'DEX') return { st: 4, issue: 'Gagal antar, diulang' }
-  if (c === 'RTS') return { st: 4, issue: 'Retur ke pengirim' }
-  if (c === 'RTSHQ') return { st: 4, issue: 'Retur ke HQ Lion Parcel' }
-  if (c === 'REROUTE') return { st: null, issue: 'Alamat dikoreksi (reroute), lanjut STT baru' }
-  if (/^(CNX|CSTCNC|ADMCNC)$/.test(c)) return { st: null, issue: 'Dibatalkan' }
-  if (c === 'CRRNFD') return { st: null, issue: 'Kurir pickup tidak tersedia' }
-  const K: Record<string, string> = { HAL: 'Ditahan di hub tujuan', ODA: 'Di luar area antar', MISROUTE: 'Salah kirim kota (misroute)', SHORTLAND: 'Paket belum ditemukan di kota tujuan', MISSING: 'Paket hilang', DAMAGE: 'Paket rusak', 'NOT RECEIVE': 'Paket belum diterima hub', MISBOOKING: 'Data booking salah', 'STT REMOVE': 'Dikeluarkan dari muatan', SCRAP: 'Paket dimusnahkan (scrap)', CLAIM: 'Klaim' }
-  if (K[c]) return { st: null, issue: K[c] }
-  return null // STT ADJUSTED, dll.: dicatat saja
+  const k = lionKendala(c) ?? null
+  if (/^(SHPCRT|SHPSCD|CRRSRC|CRROTW|CRRPIC|CRRCNC|CRRSCD|DRPCRT|BKD|PUP|CRRDON)$/.test(c)) return { st: 0, issue: k }
+  if (/^(STI SC|KONDISPATCH)$/.test(c)) return { st: 1, issue: k }
+  if (/^(STI|IN HUB|OUT HUB|BAGGING|TRANSIT|INTHND|INT STI|OCC|OCC EXP)$/.test(c) || (/^CARGO|^TRUCK/.test(c) && !k)) return { st: 2, issue: k }
+  if (/^(STI DEST|STI DEST SC)$/.test(c)) return { st: 3, issue: k }
+  if (/^(DEL|HND|STO SC|STLDISPATCH|DEX|RTS|RTSHQ)$/.test(c)) return { st: 4, issue: k }
+  return { st: null, issue: k } // CNX, NON STI, SHORTLAND, MISROUTE, STT ADJUSTED/REMOVE, CRRNFD, HAL, dll.
 }
 
 type Ev = { code: string; journey?: string; at: string; reason?: string; receiver?: string; photo?: string; location?: string; stt?: string }
@@ -68,11 +64,11 @@ export async function applyLion(sb: ReturnType<typeof admin>, awb: string, evs: 
   if (!s) return { ok: false, why: 'resi belum ada di dashboard' }
   let st = s.status as number, issue = s.issue as string | null, dlv = s.delivered_at, rcv = s.receiver, pod = s.pod, lastEv: Ev | null = null
   for (const ev of evs) {
-    const m = mapLion(ev.code, ev.journey); if (!m) continue
+    const m = mapLion(ev.code, ev.journey)
     let is = m.issue
     if (is && ev.reason && /Gagal antar/.test(is)) is += ': ' + ev.reason
     if (m.st != null && (m.st > st || m.issue)) { st = m.st; lastEv = ev }
-    if (is !== undefined) issue = is
+    issue = is ?? (isLionAutoIssue(issue) ? null : issue)
     if (m.st === 5) {
       if (!dlv) dlv = ev.at
       if (ev.receiver && !rcv) rcv = ev.receiver

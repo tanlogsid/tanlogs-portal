@@ -56,7 +56,7 @@ export const mapShip = (r) => {
     cl: r.client_id, awb: r.awb, ext: r.external_no || '', date: pdt(r.ship_date), ymd: r.ship_date, vendor: r.vendor, svc: r.service || '',
     dst: r.destination || '', pv: r.province || '', w: Number(r.weight_kg) || 0, cost: Number(r.client_price) || 0, cp: Number(r.client_price) || 0,
     nv: Number(r.goods_value) || 0, ins: !!r.insured, insf: Number(r.insurance_fee) || 0, pkf: Number(r.packing_fee) || 0, st: r.status, rcv: r.receiver || '', addr: r.receiver_address || '', issue: r.issue || null,
-    pod: safeUrl(r.pod), sla: Number(r.sla_days) || 0, dlv: r.delivered_at || null,
+    pod: safeUrl(r.pod), sla: Number(r.sla_days) || 0, dlv: r.delivered_at || null, made: r.created_at || null,
   }
   if (X.enrich) X.enrich(d, r)
   return d
@@ -104,8 +104,11 @@ const bx = (g, n) => {
 }
 
 // ---------- tabel & grafik -----------------------------------------------------------
+// Tanda "Baru" (perintah Bos 2026-12-18): resi yang masuk ke database hari ini (mis. dari impor email Lion pagi ini).
+// Besoknya otomatis tidak dianggap baru lagi.
+export const isNew = (d) => { if (!d.made) return false; const t = new Date(d.made); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}` === today() }
 export const TH = () => `<tr><th>Resi</th><th>No Referensi</th>${sk() ? '<th>Klien</th>' : ''}<th>Penerima</th><th>Alamat penerima</th><th>Tanggal</th><th>Vendor</th><th>Layanan</th><th>Tujuan</th><th>Berat</th><th>Harga klien</th>${X.th()}<th>Asuransi</th><th>Status</th><th>Bukti POD</th></tr>`
-export const rows = (l) => l.map((d) => `<tr class="r" data-a="${e(d.awb)}"><td><b>${e(d.awb)}</b></td><td>${e(d.ext) || '–'}</td>${sk() ? `<td>${e(cn(d.cl))}</td>` : ''}<td>${e(d.rcv) || '–'}</td><td style="white-space:normal;min-width:180px;max-width:280px">${e(d.addr) || '–'}</td><td>${fd(d.date)}</td><td>${e(d.vendor)}</td><td>${e(d.svc)}</td><td>${e(d.dst)}</td><td>${d.w} kg</td><td>${rp(d.cost)}</td>${X.row(d)}<td>${d.ins ? '<span class="b in">🛡 Dilindungi</span>' : '<span style="color:var(--mu)">–</span>'}</td><td><span class="b ${bd(d.st)}">${ST[d.st]}</span></td><td>${d.pod ? `<a href="${e(d.pod)}" target="_blank" rel="noopener" data-stop>Lihat POD</a>` : '<span style="color:var(--mu)">–</span>'}</td></tr>`).join('')
+export const rows = (l) => l.map((d) => `<tr class="r" data-a="${e(d.awb)}"><td><b>${e(d.awb)}</b>${isNew(d) ? ' <span class="b ok" title="Masuk hari ini">Baru</span>' : ''}</td><td>${e(d.ext) || '–'}</td>${sk() ? `<td>${e(cn(d.cl))}</td>` : ''}<td>${e(d.rcv) || '–'}</td><td style="white-space:normal;min-width:180px;max-width:280px">${e(d.addr) || '–'}</td><td>${fd(d.date)}</td><td>${e(d.vendor)}</td><td>${e(d.svc)}</td><td>${e(d.dst)}</td><td>${d.w} kg</td><td>${rp(d.cost)}</td>${X.row(d)}<td>${d.ins ? '<span class="b in">🛡 Dilindungi</span>' : '<span style="color:var(--mu)">–</span>'}</td><td><span class="b ${bd(d.st)}">${ST[d.st]}</span></td><td>${d.pod ? `<a href="${e(d.pod)}" target="_blank" rel="noopener" data-stop>Lihat POD</a>` : '<span style="color:var(--mu)">–</span>'}</td></tr>`).join('')
 export const cnt = (k, f) => { const o = {}; S.D.forEach((d) => { const v = f ? f(d) : d[k]; o[v] = (o[v] || 0) + 1 }); return Object.entries(o).sort((a, b) => b[1] - a[1]) }
 export const bars = (a, n = 6) => { if (!a.length) return '<p style="color:var(--mu)">Belum ada data</p>'; const mx = a[0][1] || 1; return a.slice(0, n).map((x) => `<div class="bar"><span>${e(x[0] || '–')}</span><span><i style="width:${(x[1] / mx) * 100}%"></i></span><span>${x[1]}</span></div>`).join('') }
 export const ag = (f) => { const o = {}; S.D.forEach((d) => (o[sn(d.cl)] = (o[sn(d.cl)] || 0) + f(d))); return o }
@@ -336,7 +339,7 @@ I.rb = () => {
   }
 }
 
-V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / No Ref / penerima / alamat…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}</select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button>${sk() ? `<select id="fc"><option value="">Semua akun</option>${[...new Set(S.D.map((d) => d.cl))].sort((a, b) => cn(a).localeCompare(cn(b))).map((c) => `<option value="${e(c)}">${e(cn(c))}</option>`).join('')}</select>` : ''}<span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button>${canRcv() ? '<button class="btn s" id="rcv-t" title="Template Excel: Resi, No Referensi, Nama Penerima, Alamat Penerima">⬇ Template data penerima</button><button class="btn s" id="rcv-u">⬆ Upload data penerima</button><input type="file" id="rcv-f" accept=".xlsx" hidden>' : ''}</div><div id="rcv-msg"></div><div id="pgs"></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
+V.pg = () => `<div class="note">Klik baris resi untuk melihat jejak lengkap: Pickup sampai POD diterima.</div><div class="c"><div class="tools"><input id="q" placeholder="Cari resi / No Ref / penerima / alamat…"><select id="fs"><option value="">Semua status</option>${ST.map((s, i) => `<option value="${i}">${s}</option>`).join('')}<option value="n">Resi baru hari ini</option></select><select id="fv"><option value="">Semua vendor</option>${VN.map((v) => `<option>${v}</option>`).join('')}</select><label class="mu">Dari <input type="date" id="d1"></label><label class="mu">Sampai <input type="date" id="d2"></label><button class="btn s" id="dr0">Semua tanggal</button>${sk() ? `<select id="fc"><option value="">Semua akun</option>${[...new Set(S.D.map((d) => d.cl))].sort((a, b) => cn(a).localeCompare(cn(b))).map((c) => `<option value="${e(c)}">${e(cn(c))}</option>`).join('')}</select>` : ''}<span id="cn" class="mu"></span><button class="btn s" id="ex">⬇ Ekspor Excel</button><button class="btn s" id="cp">📋 Salin CSV</button>${canRcv() ? '<button class="btn s" id="rcv-t" title="Template Excel: Resi, No Referensi, Nama Penerima, Alamat Penerima">⬇ Template data penerima</button><button class="btn s" id="rcv-u">⬆ Upload data penerima</button><input type="file" id="rcv-f" accept=".xlsx" hidden>' : ''}</div><div id="rcv-msg"></div><div id="pgs"></div><div class="tw"><table>${TH()}<tbody id="tb"></tbody></table></div></div>`
 let FL = []
 
 // ---------- data penerima + No Referensi (perintah Bos 2026-12-16) -----------------------------
@@ -418,7 +421,7 @@ const pgSum = (l) => {
 I.pg = () => {
   const f = () => {
     const q = $('#q').value.toLowerCase(), s = $('#fs').value, v = $('#fv').value, a = $('#d1').value, b = $('#d2').value, c = $('#fc')?.value || ''
-    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv + d.addr).toLowerCase().includes(q)) && (s === '' || d.st == s) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
+    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv + d.addr).toLowerCase().includes(q)) && (s === '' || (s === 'n' ? isNew(d) : d.st == s)) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
     $('#pgs').innerHTML = pgSum(FL)
     $('#tb').innerHTML = rows(FL.slice(0, 1000))
     $('#cn').textContent = FL.length + ' resi' + (FL.length > 1000 ? ' (1.000 teratas tampil; ekspor untuk semua)' : '')
