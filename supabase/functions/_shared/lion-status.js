@@ -1,7 +1,7 @@
 // Kendala Lion Parcel (aturan Bos 2026-12-18). HANYA status berikut yang dihitung kendala:
 //   DEX (gagal antar), CNX (batal), NON STI, Shortland, Misroute, STT Adjusted / STT Remove / Truck STT Remove.
 // Status Lion lain = masih dalam perjalanan: kendala otomatis Lion yang lama dihapus (kendala isian manual tetap).
-// Pengecualian sementara (belum dikonfirmasi Bos): retur, hilang, rusak, klaim, scrap tetap dicatat sebagai kendala.
+// Retur, hilang, rusak, klaim (dan scrap) juga kendala (dikonfirmasi Bos 2026-12-18).
 // Dipakai bersama oleh portal (impor laporan Lion) dan Edge Function Lion (webhook / sinkron).
 const KENDALA = {
   DEX: 'Gagal antar, diulang',
