@@ -961,18 +961,24 @@ const INSCOL = (k) => /asuransi|insurance/.test(k) && !/value|nilai|harga barang
 const PKCOL = (k) => /packing|kayu|wood/.test(k)
 const numCol = (r, f) => { const k = Object.keys(r).find(f); const n = k ? Math.round(Number(String(r[k] ?? '').replace(/[^0-9.-]/g, '')) || 0) : 0; return n > 0 ? n : 0 }
 // Status ID Express -> status standar.
+// Status ID Express dari Lokasi Terakhir + Update Terakhir (perintah Bos 2026-12-18): sejak Des 2026 kolom Status Order
+// menulis "Picked Up" untuk semua resi, jadi tidak dipakai lagi kecuali Cancel/retur.
+// Kode lokasi: TH = titik antar (Delivered bila Tanggal Tiba terisi, kalau belum = kurir mengantar),
+// DC = hub/DC tujuan, MH = hub transit, sama dengan Lokasi Pick Up = gudang asal, kosong = Pickup.
 const idxStatus = (s, r) => {
   const t = String(s ?? '').toLowerCase()
   if (String(r['paket dikembalikan'] ?? '').toLowerCase().startsWith('y')) return [4, 'Paket dikembalikan']
-  if (/delivered|terkirim|diterima|selesai/.test(t)) return [5]
-  if (/out for delivery|delivering|diantar|antar/.test(t)) return [4]
-  if (/arriv|tiba/.test(t)) return [3]
-  if (/transit|perjalanan|shipping|departed|berangkat/.test(t)) return [2]
-  if (/picked|pickup|pick up|dijemput/.test(t)) return [0]
-  if (/created|dibuat|order/.test(t)) return [0]
   if (/cancel|batal/.test(t)) return [null, 'Dibatalkan']
   if (/return|retur|kembali/.test(t)) return [4, 'Paket dikembalikan']
-  return null
+  if (/delivered|terkirim|diterima|selesai/.test(t)) return [5]
+  const lok = String(r['lokasi terakhir'] ?? '').trim().toUpperCase(), pu = String(r['lokasi pick up'] ?? '').trim().toUpperCase()
+  const tiba = String(r['tanggal tiba di tujuan'] ?? '').trim()
+  if (!lok) return tiba ? [5] : [0]
+  if (lok === pu) return [1]
+  if (/^TH\b/.test(lok)) return tiba ? [5] : [4]
+  if (/^DC\b/.test(lok)) return [3]
+  if (/^MH\b/.test(lok)) return [2]
+  return tiba ? [5] : [2]
 }
 const n0 = (v) => Math.round(Number(String(v ?? '').replace(/[^0-9.-]/g, '')) || 0)
 // Ubah baris file vendor ke bentuk standar.
@@ -1011,7 +1017,7 @@ const ROWS = {
   'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: tagCol(r), svc: String(r['nama produk'] ?? '').trim().toUpperCase(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, '').trim().toUpperCase(), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, sla: slaCol(r), dlv: dlvCol(r), last, map: lionMap(last) } },
   // ID Express (rumus dashboard asli): biaya vendor = Biaya Pengiriman Standar setelah diskon PKS (iDtruck 15%, Reguler 30%)
   // + asuransi + biaya penanganan/lainnya. Asuransi ID Express ikut di harga dan biaya vendor (titipan murni), bukan baris asuransi terpisah.
-  'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: tagCol(r), ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + oth, insf: ins, pkf: 0, nv, sla: null, dlv: dlvCol(r), okec: String(r['lokasi pick up'] ?? '').trim(), dkec: String(r['lokasi tujuan'] ?? '').trim(), last, map: idxStatus(last, r) } },
+  'ID Express': (r) => { const last = [String(r['lokasi terakhir'] ?? '').trim(), String(r['update terakhir'] ?? '').trim()].filter(Boolean).join(' · ') || String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: tagCol(r), ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + oth, insf: ins, pkf: 0, nv, sla: null, dlv: dlvCol(r), okec: String(r['lokasi pick up'] ?? '').trim(), dkec: String(r['lokasi tujuan'] ?? '').trim(), last, map: idxStatus(r['status order'], r) } },
   // Sicepat "Report Shipment" (contoh Bos 2026-12-16): TOTAL_BIAYA = tarif publish, TOTAL_PRICE = biaya setelah diskon PKS (biaya vendor).
   // Tidak ada kolom asuransi, alamat penerima, dan forward. NO_KONFIRMASI = No Referensi.
   Sicepat: (r) => { const kode = String(r['kode'] ?? '').trim().toUpperCase(), akhir = String(r['status_akhir'] ?? '').trim(); return { awb: scAwb(r['no_resi']), shipper: scShipper(r), ext: txt(r['no_konfirmasi']), svc: String(r['layanan'] ?? '').trim().toUpperCase(), date: r['tgl_transaksi'], dst: String(r['tujuan_kota'] ?? '').trim(), dkec: String(r['tujuan_kecamatan'] ?? '').trim(), w: r['berat'], vc: n0(r['total_price']), pubT: n0(r['total_biaya']) || null, insf: numCol(r, INSCOL), pkf: 0, sla: slaCol({ sla: r['sla_maksimal'] }), dlv: wibTs(r['tanggal_terima']), last: [kode, akhir].filter(Boolean).join(' · '), map: scStatus(kode, akhir) } },
