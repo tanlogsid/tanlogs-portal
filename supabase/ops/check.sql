@@ -40,4 +40,14 @@ select 'macet' j, awb, client_id, ship_date, status, issue from :L where status<
 select 'podbelum' j, awb, client_id, ship_date, status from :L where status<5 and coalesce(pod,'')<>'' limit 15;
 \echo '== Tujuan: ejaan berbeda untuk kota yang sama (contoh) =='
 select upper(regexp_replace(destination,'[^A-Za-z]','','g')) kunci, string_agg(distinct destination, ' | ') ejaan, count(*) from :L group by 1 having count(distinct destination)>1 order by 3 desc limit 20;
+\echo '== Kendala per isi =='
+select issue, status, count(*) from :L where coalesce(issue,'')<>'' group by 1,2 order by 3 desc;
+\echo '== Layanan kosong =='
+select client_id, to_char(ship_date,'YYYY-MM') bln, count(*) from :L where coalesce(trim(service),'')='' group by 1,2;
+\echo '== Alamat kosong per klien =='
+select client_id, count(*) from :L where coalesce(trim(receiver_address),'')='' group by 1;
+\echo '== Riwayat kendala (shipment_issues) kolom =='
+select column_name from information_schema.columns where table_name='shipment_issues' order by ordinal_position;
+\echo '== report_inbox terakhir =='
+select received_at, file_name, status, left(note,160) note from public.report_inbox order by received_at desc limit 8;
 commit;
