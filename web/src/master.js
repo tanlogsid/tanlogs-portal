@@ -180,9 +180,20 @@ export async function openDraft(id) {
   const { data, error } = await S.sb.from('invoice_lines').select('*, invoice_line_internal(*)').eq('invoice_id', id).order('ship_date').order('awb')
   if (error) return ($('#m').innerHTML = `<div class="c err">Gagal memuat draft: ${e(error.message)}</div>`)
   DR = { v, lines: data.map((l) => { const i = (Array.isArray(l.invoice_line_internal) ? l.invoice_line_internal[0] : l.invoice_line_internal) || {}; return { ...l, original: i.original_price ?? l.amount, titipan: i.titipan ?? 0, orig_amount: l.amount, orig_qty: l.qty, orig_ins: l.insurance_fee, orig_pk: l.packing_fee } }) }
-  const added = v.replaces ? 0 : await addNewResi()
+  const added = v.replaces ? 0 : await addNewResi(), dropped = await dropCnx()
   drawDraft()
-  if (added) $('#dv-msg').textContent = `${added} resi baru di periode ini otomatis ditambahkan ke draft.`
+  if (added || dropped) $('#dv-msg').textContent = [added && `${added} resi baru di periode ini otomatis ditambahkan ke draft.`, dropped && `${dropped} resi batal (CNX) dikeluarkan dari draft.`].filter(Boolean).join(' ')
+}
+// Resi batal (CNX / Dibatalkan) tidak ditagih (perintah Bos 2026-12-18): dikeluarkan dari draft yang sudah ada.
+async function dropCnx() {
+  const cnx = new Set(S.CNX.map((d) => d.awb)), gone = DR.lines.filter((l) => cnx.has(l.awb))
+  if (!gone.length) return 0
+  const { error } = await S.sb.from('invoice_lines').delete().in('id', gone.map((l) => l.id))
+  if (error) { tst('Resi batal gagal dikeluarkan dari draft: ' + error.message); return 0 }
+  DR.lines = DR.lines.filter((l) => !cnx.has(l.awb))
+  await saveDraft(true)
+  logEv('invoice.draft_drop_cnx', DR.v.no, { resi: gone.map((l) => l.awb) })
+  return gone.length
 }
 // Resi baru di periode & klien yang sama otomatis masuk ke draft. Bila draft memakai harga titipan,
 // resi baru ikut memakai perbandingan titipan yang sama (harga tagih / harga asli).
@@ -255,7 +266,18 @@ function drawDraft() {
   $('#dv-back').onclick = () => go('iv')
   $('#dv-save').onclick = async () => { if (await saveDraft()) tst('Draft tersimpan') }
   $('#dv-xl').onclick = async () => {
-    await writeExcelFile([['Resi', 'No Eksternal', 'Tanggal', 'Tujuan', 'Layanan', 'Berat (kg)', 'Qty', 'Harga jual asli', 'Titipan', 'Harga tagih (ubah kolom ini)', 'Asuransi (boleh diubah)', 'Packing kayu (boleh diubah)'], ...lines.map((l) => [l.awb, l.external_no || '', l.ship_date, l.destination || '', l.service || '', Number(l.weight_kg) || 0, Number(l.qty) || 1, Number(l.original), Number(l.titipan) || 0, Number(l.amount), Number(l.insurance_fee), Number(l.packing_fee) || 0])]).toFile(`draft-${v.no}.xlsx`)
+    // Excel draft lengkap (perintah Bos 2026-12-18): data pengiriman + rincian harga per resi, dan sheet Ringkasan
+    // berisi total seperti di invoice. Sheet pertama tetap bisa diunggah kembali (kolom Resi/Qty/Harga tagih/Asuransi/Packing).
+    const by = new Map(S.ALL.map((d) => [d.awb, d])), t = draftTotals(), bold = (x) => ({ value: x, fontWeight: 'bold' })
+    const H = ['No', 'Resi', 'No Referensi', 'Tanggal', 'Vendor', 'Layanan', 'Tujuan', 'Nama Penerima', 'Alamat Penerima', 'Berat (kg)', 'Qty', 'Status', 'Harga jual asli', 'Titipan', 'Harga tagih (ubah kolom ini)', 'Asuransi (boleh diubah)', 'Packing kayu (boleh diubah)', 'Jumlah']
+    const rowsX = lines.map((l, i) => { const d = by.get(l.awb) || {}; return [i + 1, l.awb, l.external_no || d.ext || '', l.ship_date, l.vendor || d.vendor || '', l.service || '', l.destination || '', d.rcv || '', d.addr || '', Number(l.weight_kg) || 0, Number(l.qty) || 1, d.st != null ? ST[d.st] : '', Number(l.original), Number(l.titipan) || 0, Number(l.amount), Number(l.insurance_fee) || 0, Number(l.packing_fee) || 0, (Number(l.amount) || 0) + (Number(l.insurance_fee) || 0) + (Number(l.packing_fee) || 0)] })
+    const sum = (k) => rowsX.reduce((a, r) => a + (Number(r[k]) || 0), 0)
+    const foot = [bold('TOTAL'), null, null, null, null, null, null, null, null, sum(9), sum(10), null, sum(12), sum(13), sum(14), sum(15), sum(16), sum(17)].map((x) => (x && typeof x === 'object') || x == null ? x : bold(x))
+    const R = [['Klien', cn(v.cl) + ' (' + v.cl + ')'], ['Periode', v.ym], ['No draft', v.no], ['Termin', ($('#dv-term')?.value || v.term || 14) + ' hari'], ['Jumlah resi', lines.length], [], ['Harga jual asli (total)', lines.reduce((a, l) => a + Number(l.original || 0), 0)], ['Ongkir ditagih', t.sub], ['Asuransi', t.ins], ['Service charge 1,1%', t.svc], ['Packing kayu', t.pack], ['Wrapping', t.wrap], ['Diskon', t.disc ? -t.disc : 0], ['Biaya e-Meterai', t.mtf], [bold('TOTAL TAGIHAN'), bold(t.total)], [], ['Catatan', 'Resi batal (CNX) tidak ikut ditagih.']]
+    await writeExcelFile([
+      { sheet: 'Draft', data: [H.map(bold), ...rowsX, foot], columns: H.map((h) => ({ width: /Alamat/.test(h) ? 40 : /Resi|Referensi|Penerima|Tujuan|Harga|Asuransi|Packing/.test(h) ? 20 : h === 'No' ? 5 : 12 })) },
+      { sheet: 'Ringkasan', data: R, columns: [{ width: 26 }, { width: 30 }] },
+    ]).toFile(`draft-${v.no}.xlsx`)
     logEv('export.invoice_draft_excel', v.no, { baris: lines.length })
   }
   $('#dv-up').onchange = async (ev) => {
