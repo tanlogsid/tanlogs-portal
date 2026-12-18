@@ -36,8 +36,28 @@ export const bd = (s) => (s == 5 ? 'ok' : s == 4 ? 'in' : 'wa')
 // Resi batal (Lion CNX, dll.) tidak punya tahap status sendiri (status tetap di tahap terakhir, kendala "Dibatalkan"):
 // tampilkan sebagai "Dibatalkan" (perintah Bos 2026-12-18).
 export const isCnx = (d) => d.st < 5 && /^Dibatalkan/.test(d.issue || '')
-export const stTxt = (d) => (isCnx(d) ? 'Dibatalkan' : ST[d.st])
-export const stBadge = (d) => `<span class="b ${isCnx(d) ? 'er' : bd(d.st)}">${stTxt(d)}</span>`
+// Resi pengganti (perintah Bos 2026-12-18): API Lion tidak menautkan STT pengganti untuk CNX (ref_stt_number kosong),
+// jadi dicocokkan di sini: klien sama, dikirim 0–7 hari sesudahnya, tidak batal, dan No Referensi sama (tanda baca
+// diabaikan, mis. "JH…705E-PTHKM" = "JH…705E/PTHKM") atau No Referensi memuat nomor resi batal; cadangan: penerima + alamat sama.
+let REP = null, REPsrc = null
+const nref = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+const repMap = () => {
+  if (REPsrc === S.ALL) return REP
+  REPsrc = S.ALL; REP = { to: {}, from: {} }
+  const live = S.ALL.filter((d) => !isCnx(d)), used = new Set()
+  const pick = (c, f) => live.find((n) => !used.has(n.awb) && n.cl === c.cl && n.vendor === c.vendor && n.awb !== c.awb && n.ymd >= c.ymd && n.ymd <= addDays(c.ymd, 7) && f(n))
+  for (const c of S.ALL.filter(isCnx).sort((a, b) => a.awb.localeCompare(b.awb))) {
+    const k = nref(c.ext)
+    const n = pick(c, (n) => nref(n.ext).includes(nref(c.awb))) || (k && pick(c, (n) => nref(n.ext) === k)) || (c.rcv && pick(c, (n) => n.rcv === c.rcv && (n.addr || '') === (c.addr || '') && (!k || !nref(n.ext))))
+    if (n) { used.add(n.awb); REP.to[c.awb] = n.awb; REP.from[n.awb] = c.awb }
+  }
+  return REP
+}
+const addDays = (ymd, n) => { const t = new Date(ymd + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10) }
+export const replTo = (d) => repMap().to[d.awb] || null
+export const replFrom = (d) => repMap().from[d.awb] || null
+export const stTxt = (d) => (isCnx(d) ? 'Dibatalkan' + (replTo(d) ? ', diganti ' + replTo(d) : '') : ST[d.st] + (replFrom(d) ? ' (pengganti ' + replFrom(d) + ')' : ''))
+export const stBadge = (d) => `<span class="b ${isCnx(d) ? 'er' : bd(d.st)}">${isCnx(d) ? 'Dibatalkan' : ST[d.st]}</span>${replTo(d) ? `<br><small>Diganti <b>${e(replTo(d))}</b></small>` : replFrom(d) ? `<br><small style="color:var(--mu)">Pengganti ${e(replFrom(d))}</small>` : ''}`
 const tkb = (s) => (s === 'Selesai' ? 'ok' : s === 'Baru' ? 'er' : 'wa')
 
 // ---------- state ---------------------------------------------------------------
@@ -427,7 +447,7 @@ const pgSum = (l) => {
 I.pg = () => {
   const f = () => {
     const q = $('#q').value.toLowerCase(), s = $('#fs').value, v = $('#fv').value, a = $('#d1').value, b = $('#d2').value, c = $('#fc')?.value || ''
-    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv + d.addr).toLowerCase().includes(q)) && (s === '' || (s === 'n' ? isNew(d) : s === 'x' ? isCnx(d) : d.st == s && !isCnx(d))) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
+    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv + d.addr + (replTo(d) || '') + (replFrom(d) || '')).toLowerCase().includes(q)) && (s === '' || (s === 'n' ? isNew(d) : s === 'x' ? isCnx(d) : d.st == s && !isCnx(d))) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
     $('#pgs').innerHTML = pgSum(FL)
     $('#tb').innerHTML = rows(FL.slice(0, 1000))
     $('#cn').textContent = FL.length + ' resi' + (FL.length > 1000 ? ' (1.000 teratas tampil; ekspor untuk semua)' : '')
