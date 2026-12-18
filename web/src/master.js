@@ -4,6 +4,7 @@
 import { readSheet } from 'read-excel-file/universal-single-thread'
 import IDXA from './idx-areas.json'
 import writeExcelFile from 'write-excel-file/browser'
+import { lionCode, lionKendala, lionIssueAfter } from '../../supabase/functions/_shared/lion-status.js'
 import { nDst, kgUp, lionTariff, sicepatTariff, vendorTariff, tariffDests, LION_SVC } from './tariff.js'
 import { printInvoice, noQty, live, logEv, $, e, rp, fd, S, X, V, I, VN, ST, IST, VM, STD, INS, go, again, cn, bars, ag, tp5, tst, calc, mo2, months, ymBounds, today, mapShip, SHIPCOL, mapInv, bd, estBook, svcKey, quoteTariff, bkKg, areaForm, bindArea, termsHtml, areaRowsFor } from './ui.js'
 import { publishQuotes, tolKg, idxSla, INDAH } from './rates.js'
@@ -448,9 +449,12 @@ document.addEventListener('click', async (ev) => {
 X.tkAdmin = (t) => `<p><label>Status tiket: <select id="tkst">${['Baru', 'Diproses', 'Selesai'].map((s) => `<option${s === t.status ? ' selected' : ''}>${s}</option>`).join('')}</select></label></p>`
 
 // ---------- Laporan Vendor ---------------------------------------------------------------
-const LPM = { POD: ['Delivered (POD)', 0], 'IN-HUB': ['Dalam perjalanan', 0], DEL: ['Kurir mengantar', 0], 'STI-DEST': ['Di hub tujuan', 0], 'CARGO SHIP': ['Dalam perjalanan', 0], 'CARGO TRUCK': ['Dalam perjalanan', 0], 'CARGO PLANE': ['Dalam perjalanan', 0], TRANSIT: ['Dalam perjalanan', 0], PICKUP_TRUCKING: ['Dalam perjalanan', 0], DROPOFF_TRUCKING: ['Dalam perjalanan', 0], KONDISPATCH: ['Di gudang asal', 1], HND: ['Kurir mengantar', 0], DEX: ['Gagal antar, diulang', 0], CNX: ['Dibatalkan', 0], 'STT REMOVE': ['Dibatalkan / ditolak', 1] }
+const LPMK = (k) => LPM[lionCode(k)] || LPM[k]
+const LPM = { POD: ['Delivered (POD)', 0], 'IN-HUB': ['Dalam perjalanan', 0], DEL: ['Kurir mengantar', 0], 'STI-DEST': ['Di hub tujuan', 0], 'CARGO SHIP': ['Dalam perjalanan', 0], 'CARGO TRUCK': ['Dalam perjalanan', 0], 'CARGO PLANE': ['Dalam perjalanan', 0], TRANSIT: ['Dalam perjalanan', 0], PICKUP_TRUCKING: ['Dalam perjalanan', 0], DROPOFF_TRUCKING: ['Dalam perjalanan', 0], KONDISPATCH: ['Di gudang asal', 1], HND: ['Kurir mengantar', 0], DEX: ['Kendala: gagal antar, diulang', 0], CNX: ['Kendala: dibatalkan', 0], 'NON STI': ['Kendala: belum ter-scan di hub', 0], SHORTLAND: ['Kendala: tidak tiba di kota tujuan', 0], MISROUTE: ['Kendala: salah arah', 0], 'STT ADJUSTED': ['Kendala: STT disesuaikan', 0], 'STT REMOVE': ['Kendala: STT dicabut', 0], 'TRUCK STT REMOVE': ['Kendala: STT dicabut dari truk', 0] }
 // Status Lion Parcel -> status standar (0..5). null = tidak mengubah status.
-const LION = { POD: [5], 'IN-HUB': [2], 'STI-DEST': [3], 'CARGO SHIP': [2], 'CARGO TRUCK': [2], 'CARGO PLANE': [2], TRANSIT: [2], PICKUP_TRUCKING: [2], DROPOFF_TRUCKING: [2], STI: [2], KONDISPATCH: [1], BKD: [0], PUP: [0], HND: [4], DEL: [4], DEX: [4, 'Gagal antar, diulang'], CNX: [null, 'Dibatalkan'], 'STT REMOVE': [null, 'Dibatalkan / ditolak'] }
+// Kendala hanya status di lion-status.js (aturan Bos 2026-12-18); status lain = masih dalam perjalanan.
+const LION0 = { POD: [5], 'IN HUB': [2], 'STI DEST': [3], 'CARGO SHIP': [2], 'CARGO TRUCK': [2], 'CARGO PLANE': [2], TRANSIT: [2], 'PICKUP TRUCKING': [2], 'DROPOFF TRUCKING': [2], STI: [2], KONDISPATCH: [1], BKD: [0], PUP: [0], HND: [4], DEL: [4], DEX: [4] }
+const lionMap = (last) => { const c = lionCode(last), k = lionKendala(c), m = LION0[c]; return m || k ? [m ? m[0] : null, k] : null }
 // Cocokkan nama shipper ke klien: alias persis, lalu versi tanpa tanda baca / kurung (mis. "PT HKM (CPCCKEFA)"),
 // lalu alias yang terkandung di nama (alias pendek harus berupa kata utuh).
 const nrm = (x) => String(x ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -485,7 +489,7 @@ const als = (n) => { const c = matchClient(n)?.id; return c ? e(cn(c)) + ' · ' 
 const lpSum = (j) => {
   const n = (f) => j.filter(f).length, cntk = (k) => { const o = {}; j.forEach((r) => { const v = r[k] ?? '-'; o[v] = (o[v] || 0) + 1 }); return Object.entries(o).sort((a, b) => b[1] - a[1]) }
   const tot = j.reduce((a, r) => a + (+r['total amount rate'] || 0), 0), ls = cntk('last status'), sh = cntk('shipper name').slice(0, 20), kp = (l, v) => `<div class="c kpi"><small>${l}</small><div style="font-size:20px">${v}</div></div>`
-  return `<h3 style="margin-top:18px">Ringkasan laporan Lion Parcel</h3><div class="g k4">${kp('Jumlah STT', j.length)}${kp('Delivered', n((r) => r['status delivery'] === 'Delivered'))}${kp('On process', n((r) => r['status delivery'] === 'ON PROCESS'))}${kp('Failed', n((r) => r['status delivery'] === 'Failed'))}${kp('Late SLA', n((r) => /Late SLA/.test(r['shipment monitoring'] || '')))}${kp('Total biaya vendor', rp(tot))}</div><div class="g k2" style="margin-top:14px"><div class="c"><h3>Pemetaan status Lion Parcel ke status standar</h3><div class="tw"><table style="min-width:420px"><tr><th>Last status</th><th>Jumlah</th><th>Status standar</th><th></th></tr>${ls.map(([k, c]) => { const m = LPM[k]; return `<tr><td>${e(k)}</td><td>${c}</td><td>${m ? m[0] : 'Belum dipetakan'}</td><td>${m && m[1] ? '<span class="b wa">Mohon konfirmasi</span>' : m ? '<span class="b ok">OK</span>' : '<span class="b er">Baru</span>'}</td></tr>` }).join('')}</table></div></div><div class="c"><h3>Pengirim terbanyak (shipper name = kunci klien)</h3><div class="tw"><table style="min-width:320px"><tr><th>Shipper</th><th>STT</th><th>Klien (kode klien)</th></tr>${sh.map(([k, c]) => `<tr><td>${e(k)}</td><td>${c}</td><td>${als(k)}</td></tr>`).join('')}</table></div></div></div>`
+  return `<h3 style="margin-top:18px">Ringkasan laporan Lion Parcel</h3><div class="g k4">${kp('Jumlah STT', j.length)}${kp('Delivered', n((r) => r['status delivery'] === 'Delivered'))}${kp('On process', n((r) => r['status delivery'] === 'ON PROCESS'))}${kp('Failed', n((r) => r['status delivery'] === 'Failed'))}${kp('Late SLA', n((r) => /Late SLA/.test(r['shipment monitoring'] || '')))}${kp('Total biaya vendor', rp(tot))}</div><div class="g k2" style="margin-top:14px"><div class="c"><h3>Pemetaan status Lion Parcel ke status standar</h3><div class="tw"><table style="min-width:420px"><tr><th>Last status</th><th>Jumlah</th><th>Status standar</th><th></th></tr>${ls.map(([k, c]) => { const m = LPMK(k); return `<tr><td>${e(k)}</td><td>${c}</td><td>${m ? m[0] : 'Belum dipetakan'}</td><td>${m && m[1] ? '<span class="b wa">Mohon konfirmasi</span>' : m ? '<span class="b ok">OK</span>' : '<span class="b er">Baru</span>'}</td></tr>` }).join('')}</table></div></div><div class="c"><h3>Pengirim terbanyak (shipper name = kunci klien)</h3><div class="tw"><table style="min-width:320px"><tr><th>Shipper</th><th>STT</th><th>Klien (kode klien)</th></tr>${sh.map(([k, c]) => `<tr><td>${e(k)}</td><td>${c}</td><td>${als(k)}</td></tr>`).join('')}</table></div></div></div>`
 }
 const toDate = (v) => {
   if (v instanceof Date) return v.toISOString().slice(0, 10)
@@ -1003,8 +1007,8 @@ const OWNACC = /trilion\s*amanah/i
 const scShipper = (r) => { for (const k of ['inisial', 'klien', 'nama klien', 'pemilik', 'reseller', 'pengirim']) { const v = String(r[k] ?? '').trim(); if (v && !OWNACC.test(v)) return v } return null }
 const scAwb = (v) => (typeof v === 'number' ? v.toFixed(0) : String(v ?? '').trim().replace(/\.0+$/, ''))
 const ROWS = {
-  'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], svc: String(r['product'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['forward rate']), pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: r['destination city name'], w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), sla: slaCol(r), dlv: dlvCol(r), last, map: LION[last] } },
-  'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: tagCol(r), svc: String(r['nama produk'] ?? '').trim(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, ''), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, sla: slaCol(r), dlv: dlvCol(r), last, map: LION[last] } },
+  'Lion Parcel': (r) => { const last = String(r['last status'] ?? '').trim().toUpperCase(); return { awb: String(r['no stt'] ?? '').trim(), shipper: r['shipper name'], svc: String(r['product'] ?? '').trim().toUpperCase(), rk: n0(r['publish rate']), fw: n0(r['forward rate']), pod: /^https:\/\//.test(String(r['photo pod'] ?? '')) ? String(r['photo pod']).trim() : null, rcv: String(r['receiver name'] ?? '').trim() || null, ext: String(r['external number'] ?? '').trim() || null, date: r['booking date'], dst: String(r['destination city name'] ?? '').trim().toUpperCase(), w: r['chargeable weight'], vc: n0(r['total amount rate']), insf: numCol(r, INSCOL), pkf: numCol(r, PKCOL), sla: slaCol(r), dlv: dlvCol(r), last, map: lionMap(last) } },
+  'Lion Parcel (portal)': (r) => { const last = String(r['status terakhir'] ?? '').trim().toUpperCase(), insf = n0(r['biaya asuransi']), pkf = n0(r['biaya packing kayu']), tb = 'total biaya kirim' in r ? n0(r['total biaya kirim']) : 0; return { awb: String(r['nomor stt'] ?? '').trim(), shipper: tagCol(r), svc: String(r['nama produk'] ?? '').trim().toUpperCase(), rk: n0(r['publish rate']), fw: n0(r['origin forward rate']) + n0(r['destination forward rate']), ext: String(r['nomor referensi eksternal'] ?? '').trim() || null, date: r['tanggal booking'], dst: String(r['kota tujuan'] ?? '').replace(/^[A-Z]{3}-/, '').trim().toUpperCase(), w: r['berat kena biaya'], vc: Math.max(0, tb - insf - pkf), insf, pkf, sla: slaCol(r), dlv: dlvCol(r), last, map: lionMap(last) } },
   // ID Express (rumus dashboard asli): biaya vendor = Biaya Pengiriman Standar setelah diskon PKS (iDtruck 15%, Reguler 30%)
   // + asuransi + biaya penanganan/lainnya. Asuransi ID Express ikut di harga dan biaya vendor (titipan murni), bukan baris asuransi terpisah.
   'ID Express': (r) => { const last = String(r['status order'] ?? '').trim(), svc = String(r['tipe ekspress'] ?? '').trim(), std = n0(r['biaya pengiriman standar (rp)']), ins = n0(r['asuransi (rp)']), nv = n0(r['nilai barang (rp)']), oth = n0(r['biaya penanganan (rp)']) + n0(r['biaya lainnya (rp)']), disc = /truck/i.test(svc) ? 0.15 : 0.3; return { awb: String(r['nomor waybill'] ?? '').trim(), shipper: tagCol(r), ext: String(r['nomor order'] ?? '').trim() || null, svc, std, ins, oth, date: r['tanggal order dibuat'], dst: r['kota tujuan'], w: r['berat (kg)'], vc: Math.round(std * (1 - disc)) + oth, insf: ins, pkf: 0, nv, sla: null, dlv: dlvCol(r), okec: String(r['lokasi pick up'] ?? '').trim(), dkec: String(r['lokasi tujuan'] ?? '').trim(), last, map: idxStatus(last, r) } },
@@ -1106,11 +1110,15 @@ function importPreview(j, kinds, pickCl) {
       if (noDown && ns != null && ns < old.st) ns = null
       const patch = {}, extra = []
       let crow = null
-      const stCh = (ns != null && ns !== old.st) || (map?.[1] && map[1] !== old.issue)
+      // Lion (aturan Bos 2026-12-18): kendala hanya DEX/CNX/NON STI/Shortland/Misroute/STT Adjusted-Remove;
+      // status lain = dalam perjalanan, jadi kendala otomatis Lion yang lama dihapus (kendala isian manual tetap).
+      const isLion = r.kind === 'Lion Parcel' || r.kind === 'Lion Parcel (portal)'
+      const nIssue = isLion && last ? lionIssueAfter(last, old.issue) : (map?.[1] ?? (ns === 5 ? null : old.issue))
+      const stCh = (ns != null && ns !== old.st) || (nIssue || null) !== (old.issue || null)
       // Paket terkirim (POD) => kendala lama otomatis selesai (riwayatnya tetap tersimpan di shipment_issues).
-      const solved = ns === 5 && !map?.[1] && old.issue
-      if (stCh || solved) { patch.status = ns ?? old.st; patch.issue = map?.[1] ?? (ns === 5 ? null : old.issue) }
-      if (solved) extra.push('kendala selesai (POD)')
+      const solved = !nIssue && old.issue
+      if (stCh || solved) { patch.status = ns ?? old.st; patch.issue = nIssue || null }
+      if (solved) extra.push(ns === 5 ? 'kendala selesai (POD)' : 'kendala Lion dihapus (dalam perjalanan)')
       // Asuransi: r.insf = biaya asuransi vendor; ke klien = insSell (0,3% kecuali Jannah).
       const vins = r.insf > 0 ? r.insf : old.insc || 0, newCl = OWN[awb] || old.cl
       let cins = null
@@ -1122,6 +1130,7 @@ function importPreview(j, kinds, pickCl) {
       if (r.nv > 0 && r.insf > 0 && !old.nv) patch.goods_value = r.nv
       if (r.pkf > 0 && r.pkf !== (old.pkf || 0)) { patch.packing_fee = r.pkf; extra.push('packing kayu ' + rp(r.pkf)) }
       if (r.ext && !old.ext) { patch.external_no = r.ext; extra.push('no eksternal ' + r.ext) }
+      if (r.svc && !old.svc) { patch.service = r.svc; extra.push('layanan ' + r.svc) }
       if (r.pod && !old.pod) { patch.pod = r.pod; extra.push('foto POD') }
       // Penerima: isi bila kosong, atau ganti bila yang tersimpan ternyata nama penerima POD (bukan penerima tujuan). Isian manual tidak ditimpa.
       if (r.rcv && r.rcv !== old.rcv && (!old.rcv || (r.rcvPod && old.rcv === r.rcvPod && r.rcv !== r.rcvPod))) { patch.receiver = r.rcv; extra.push('penerima ' + r.rcv) }
