@@ -952,6 +952,9 @@ I.vd = () => {
   }
   X.vdHandle = handle
 }
+// Klien penampung "BELUM DIKENALI" (SQL 0046, perintah Bos 2026-12-18): resi dari email Lion yang shipper-nya belum
+// dikenali tetap masuk Pengiriman dengan harga 0, lalu dipindah ke klien yang benar lewat detail resi (Pindah klien).
+export const UNK = 'KT000000'
 // Impor otomatis laporan dari email (perintah Bos 2026-12-14): n8n menitipkan lampiran "Daily operasional report" Lion ke
 // report_inbox (Edge Function report-inbox). Saat admin master dibuka, file baru dibaca dengan alur Laporan Vendor yang sama,
 // lalu disimpan otomatis bila semua resi baru yang kliennya dikenali sudah punya harga. Resi tanpa klien tidak disimpan
@@ -979,16 +982,17 @@ function inboxAuto() {
   const add = VRX?.add || [], noPrice = add.filter((a) => a.client_id && !(a.price > 0)), noCl = add.filter((a) => !a.client_id)
   const box = document.createElement('div'); box.className = 'note'; box.style.marginTop = '10px'
   if (noPrice.length) {
-    box.innerHTML = `📧 Laporan dari email: <b>${noPrice.length} resi baru belum punya harga klien</b>. Lengkapi harga di tabel di bawah lalu klik Simpan ke database.${noCl.length ? ` ${noCl.length} resi belum dikenali kliennya (kuning): pilih kliennya bila ingin ikut disimpan.` : ''}`
+    box.innerHTML = `📧 Laporan dari email: <b>${noPrice.length} resi baru belum punya harga klien</b>. Lengkapi harga di tabel di bawah lalu klik Simpan ke database.${noCl.length ? ` ${noCl.length} resi belum dikenali kliennya (kuning): pilih kliennya, atau pilih "BELUM DIKENALI" supaya tetap masuk Pengiriman.` : ''}`
     $('#vimp')?.prepend(box); return
   }
-  INBOX.skipped = noCl.map((a) => a.awb)
+  if (S.CL.some((c) => c.id === UNK)) noCl.forEach((a) => { a.client_id = UNK; a.price = 0; a.unk = true })
+  INBOX.skipped = S.CL.some((c) => c.id === UNK) ? [] : noCl.map((a) => a.awb)
   saveVendor()
 }
 async function inboxDone(add, upd) {
   if (!INBOX) return
   const skip = (VRX?.add || []).filter((a) => !a.client_id).map((a) => a.awb)
-  await S.sb.from('report_inbox').update({ status: 'diimpor', processed_at: new Date().toISOString(), note: `${add} resi baru, ${upd} diperbarui${skip.length ? `, ${skip.length} belum dikenali kliennya (tidak disimpan): ${skip.slice(0, 40).join(', ')}` : ''}` }).in('id', INBOX.ids)
+  await S.sb.from('report_inbox').update({ status: 'diimpor', processed_at: new Date().toISOString(), note: `${add} resi baru, ${upd} diperbarui${(VRX?.add || []).some((a) => a.unk) ? `, ${(VRX?.add || []).filter((a) => a.unk).length} masuk sebagai BELUM DIKENALI` : ''}${skip.length ? `, ${skip.length} belum dikenali kliennya (tidak disimpan): ${skip.slice(0, 40).join(', ')}` : ''}` }).in('id', INBOX.ids)
   logEv('import.email_report', INBOX.n + ' file', { resi_baru: add, resi_diperbarui: upd, tanpa_klien: skip.length })
   INBOX = null
 }
@@ -1162,7 +1166,9 @@ function importPreview(j, kinds, pickCl) {
       if (stCh || solved) { patch.status = ns ?? old.st; patch.issue = nIssue || null }
       if (solved) extra.push(ns === 5 ? 'kendala selesai (POD)' : 'kendala Lion dihapus (dalam perjalanan)')
       // Asuransi: r.insf = biaya asuransi vendor; ke klien = insSell (0,3% kecuali Jannah).
-      const vins = r.insf > 0 ? r.insf : old.insc || 0, newCl = OWN[awb] || old.cl
+      // Resi "Belum dikenali" (KT000000) otomatis pindah ke klien bila nama shipper sekarang sudah dikenali (alias baru).
+      const own = OWN[awb] || (old.cl === UNK && r.shipper ? matchClient(r.shipper)?.id : null) || null
+      const vins = r.insf > 0 ? r.insf : old.insc || 0, newCl = own || old.cl
       let cins = null
       if (vins > 0) {
         const sell = insSell(newCl, old.vendor, vins, r.nv || old.nv)
@@ -1179,12 +1185,12 @@ function importPreview(j, kinds, pickCl) {
       if (r.addr && !old.addr && SHIPCOL.addr) { patch.receiver_address = r.addr.slice(0, 500); extra.push('alamat penerima') }
       if (r.sla && r.sla !== old.sla) { patch.sla_days = r.sla; extra.push('SLA ' + r.sla + ' hari') }
       if (r.dlv && !old.dlv && (ns === 5 || old.st === 5)) { patch.delivered_at = r.dlv; extra.push('tgl diterima') }
-      if (OWN[awb] && OWN[awb] !== old.cl) {
-        patch.client_id = OWN[awb]; extra.push('pindah klien ke ' + cn(OWN[awb]))
+      if (own && own !== old.cl) {
+        patch.client_id = own; extra.push('pindah klien ke ' + cn(own))
         // Harga klien ikut dihitung ulang untuk pemilik baru (data file bila ada, kalau tidak dari data resi lama).
         const xx = { ...idxParts(old), vc: r.vc || old.vc, rk: r.rk || old.rk, fw: r.fw || old.fw, std: r.std || idxParts(old).std, ins: r.std ? r.ins : idxParts(old).ins, oth: r.std ? r.oth : 0, svc: r.svc || old.svc, dst: old.dst, w: old.w, vendor: old.vendor, pubT: r.pubT || null, awb }
-        const q = priceFor(OWN[awb], xx)
-        if (q.price) { patch.client_price = q.price; extra.push('harga ' + rp(q.price)); crow = costRow(OWN[awb], xx, q.price) } else extra.push('harga isi manual di detail resi')
+        const q = priceFor(own, xx)
+        if (q.price) { patch.client_price = q.price; extra.push('harga ' + rp(q.price)); crow = costRow(own, xx, q.price) } else extra.push('harga isi manual di detail resi')
       }
       const u = { awb, from: old.st, to: patch.status ?? old.st, issue: patch.issue ?? old.issue, last, stCh, extra, patch, crow, cins }
       if (Object.keys(patch).length || cins != null) upd.push(u)
@@ -1230,10 +1236,10 @@ function importPreview(j, kinds, pickCl) {
 }
 async function saveVendor() {
   const { upd } = VRX
-  for (const i of document.querySelectorAll('[data-pi]')) VRX.add[i.dataset.pi].price = i.value === '' ? null : Math.round(Number(i.value))
-  for (const c of document.querySelectorAll('[data-ci]')) VRX.add[c.dataset.ci].client_id = c.value
+  for (const i of document.querySelectorAll('[data-pi]')) if (!VRX.add[i.dataset.pi].unk) VRX.add[i.dataset.pi].price = i.value === '' ? null : Math.round(Number(i.value))
+  for (const c of document.querySelectorAll('[data-ci]')) if (!VRX.add[c.dataset.ci].unk) VRX.add[c.dataset.ci].client_id = c.value
   const add = VRX.add.filter((a) => a.client_id)
-  const noPrice = add.filter((a) => !(a.price > 0))
+  const noPrice = add.filter((a) => !(a.price > 0) && a.client_id !== UNK)
   if (noPrice.length) return ($('#vs-err').textContent = `Masih ada ${noPrice.length} resi baru tanpa harga klien (ada di bagian atas tabel), mis. ${noPrice.slice(0, 3).map((a) => a.awb).join(', ')}.`)
   const btn = $('#vsave'); btn.disabled = true; btn.textContent = 'Menyimpan...'
   const paths = []
@@ -1244,9 +1250,9 @@ async function saveVendor() {
   }
   try {
     for (const part of chunk(add, 500)) {
-      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.price, service: a.svc || null, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, ...(SHIPCOL.addr && a.addr ? { receiver_address: a.addr.slice(0, 500) } : {}), insured: a.insf > 0 || a.ins > 0, goods_value: a.nv || 0, insurance_fee: vIns(a), packing_fee: a.pkf || 0, ...(a.sla ? { sla_days: a.sla } : {}), ...(a.dlv && a.status === 5 ? { delivered_at: a.dlv } : {}) })))
+      let r = await S.sb.from('shipments').insert(part.map((a) => ({ awb: a.awb, client_id: a.client_id, ship_date: a.ship_date, vendor: a.vendor, destination: a.destination, weight_kg: a.weight_kg, client_price: a.client_id === UNK ? a.price || 0 : a.price, service: a.svc || null, status: a.status, issue: a.issue, external_no: a.ext || null, pod: a.pod || null, receiver: a.rcv || null, ...(SHIPCOL.addr && a.addr ? { receiver_address: a.addr.slice(0, 500) } : {}), insured: a.insf > 0 || a.ins > 0, goods_value: a.nv || 0, insurance_fee: vIns(a), packing_fee: a.pkf || 0, ...(a.sla ? { sla_days: a.sla } : {}), ...(a.dlv && a.status === 5 ? { delivered_at: a.dlv } : {}) })))
       if (r.error) throw r.error
-      r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, ...costRow(a.client_id, { ...a, dst: a.destination }, a.price), insurance_cost: a.insf || 0 })))
+      r = await S.sb.from('shipment_costs').insert(part.map((a) => ({ awb: a.awb, ...costRow(a.client_id, { ...a, dst: a.destination }, a.client_id === UNK ? a.price || 0 : a.price), ...(a.client_id === UNK ? { rate_kirim: a.rk || null, forward_fee: a.fw || null } : {}), insurance_cost: a.insf || 0 })))
       if (r.error) throw r.error
       r = await S.sb.from('shipment_events').insert(part.map((a) => ({ awb: a.awb, status: a.status, note: a.last })))
       if (r.error) throw r.error
