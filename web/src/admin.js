@@ -184,7 +184,7 @@ async function loadAll() {
   // Akun login demo ikut dipisah; akun master (tanpa client) selalu tampil.
   M.profiles = profiles.filter((p) => p.role === 'master' || (p.client_id ? keep(p.client_id) : !demoOn()))
   clients = clients.filter((c) => keep(c.id))
-  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, addr: c.address }))
+  UI.CL = clients.map((c) => ({ id: c.id, nama: c.name, cut: c.billing_cycle, top: c.payment_terms_days, grp: c.group_id, status: c.status, npwp: c.has_npwp, pic: c.pic_name, pe: c.pic_email, addr: c.address }))
   UI.SC = Object.fromEntries(pricing.map((p) => [p.client_id, !!p.service_charge]))
   // Staf tidak bisa membaca aturan harga; saklar service charge (untuk invoice) diambil lewat fungsi server.
   if (UI.me?.staff) { const r = await sb.rpc('client_service_charges'); if (!r.error) UI.SC = Object.fromEntries(r.data.map((p) => [p.client_id, !!p.service_charge])) }
