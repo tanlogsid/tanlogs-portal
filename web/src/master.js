@@ -815,6 +815,50 @@ export async function backfillSla(opt = {}) {
   if (n) logEv('import.sla_backfill', 'otomatis', { resi: n })
   return { n }
 }
+// Status resi ID Express lama (perintah Bos 2026-12-18: "jangan ambil dari status"): dulu dibaca dari kolom Status Order
+// yang sekarang selalu "Picked Up". Baca ulang semua file order ID Express yang tersimpan dengan aturan baru
+// (Lokasi Terakhir + Update Terakhir, lihat idxStatus) dan majukan status yang tertinggal. Status tidak pernah mundur.
+// Otomatis saat admin dibuka, maks. sekali per 6 jam, hanya bila masih ada resi ID Express yang belum Delivered.
+export async function backfillIdxStatus(opt = {}) {
+  if (isStaff()) return { n: 0 }
+  const need = S.ALL.filter((d) => d.vendor === 'ID Express' && d.st !== 5 && !/^Dibatalkan/.test(d.issue || ''))
+  if (!need.length) return { n: 0 }
+  const key = 'tanlogs_idx_st1', lastRun = Number(localStorage.getItem(key) || 0)
+  if (!opt.force && Date.now() - lastRun < 6 * 3600e3) return { n: 0, skip: true }
+  localStorage.setItem(key, String(Date.now()))
+  const byAwb = new Map(need.map((d) => [d.awb, d])), best = new Map()
+  const days = await S.sb.storage.from('vendor-reports').list('', { limit: 1000 })
+  for (const dir of days.data || []) {
+    const fl = await S.sb.storage.from('vendor-reports').list(dir.name, { limit: 1000 })
+    for (const f of fl.data || []) {
+      if (!/\.xlsx$/i.test(f.name)) continue
+      const dl = await S.sb.storage.from('vendor-reports').download(`${dir.name}/${f.name}`); if (dl.error) continue
+      let raw; try { raw = await readSheet(dl.data) } catch { continue }
+      const h = dupH((raw[0] || []).map((x) => String(x ?? '').trim().toLowerCase()))
+      if (kindOf(h) !== 'ID Express') continue
+      for (const r0 of raw.slice(1)) {
+        const r = Object.fromEntries(h.map((k, i) => [k, r0[i] instanceof Date ? r0[i].toISOString().slice(0, 10) : r0[i] ?? undefined])), x = ROWS['ID Express'](r)
+        const ns = x.map?.[0]
+        if (!x.awb || !byAwb.has(x.awb) || ns == null) continue
+        const o = best.get(x.awb)
+        if (!o || ns > o.st) best.set(x.awb, { st: ns, last: x.last, dlv: x.dlv })
+      }
+    }
+  }
+  let n = 0
+  for (const [awb, o] of best) {
+    const d = byAwb.get(awb)
+    if (o.st <= d.st) continue
+    const patch = { status: o.st, updated_at: new Date().toISOString() }
+    if (o.st === 5) { patch.issue = null; if (o.dlv && !d.dlv) patch.delivered_at = o.dlv }
+    const r = await S.sb.from('shipments').update(patch).eq('awb', awb); if (r.error) continue
+    await S.sb.from('shipment_events').insert({ awb, status: o.st, note: o.last })
+    d.st = o.st; if (patch.delivered_at) d.dlv = patch.delivered_at; if (o.st === 5) d.issue = null
+    n++
+  }
+  if (n) logEv('import.idx_status_backfill', 'otomatis', { resi: n })
+  return { n }
+}
 // Isi data penerima + No Referensi untuk resi lama dari laporan vendor yang tersimpan (perintah Bos 2026-12-16:
 // "data itu bisa diambil data laporan vendor dan otomatis terisi"). Otomatis saat admin dibuka, maks. sekali per 6 jam.
 // Hanya mengisi yang kosong; penerima yang ternyata nama penerima POD diganti nama penerima tujuan.
