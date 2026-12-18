@@ -964,11 +964,16 @@ const numCol = (r, f) => { const k = Object.keys(r).find(f); const n = k ? Math.
 const idxStatus = (s, r) => {
   const t = String(s ?? '').toLowerCase()
   if (String(r['paket dikembalikan'] ?? '').toLowerCase().startsWith('y')) return [4, 'Paket dikembalikan']
+  if (/cancel|batal/.test(t)) return [null, 'Dibatalkan']
   if (/delivered|terkirim|diterima|selesai/.test(t)) return [5]
+  // Sejak Des 2026 file order ID Express menulis "Picked Up" untuk semua resi, termasuk yang sudah sampai.
+  // Tanggal Tiba Di Tujuan (+ foto Bukti Pengiriman) = paket sudah diterima.
+  if (String(r['tanggal tiba di tujuan'] ?? '').trim() || /^https?:\/\//.test(String(r['bukti pengiriman'] ?? '').trim())) return [5]
   if (/out for delivery|delivering|diantar|antar/.test(t)) return [4]
   if (/arriv|tiba/.test(t)) return [3]
   if (/transit|perjalanan|shipping|departed|berangkat/.test(t)) return [2]
-  if (/picked|pickup|pick up|dijemput/.test(t)) return [0]
+  // "Picked Up" tapi Lokasi Terakhir sudah pindah dari lokasi pick up = paket dalam perjalanan.
+  if (/picked|pickup|pick up|dijemput/.test(t)) { const lok = String(r['lokasi terakhir'] ?? '').trim().toUpperCase(); return lok && lok !== String(r['lokasi pick up'] ?? '').trim().toUpperCase() ? [2] : [0] }
   if (/created|dibuat|order/.test(t)) return [0]
   if (/cancel|batal/.test(t)) return [null, 'Dibatalkan']
   if (/return|retur|kembali/.test(t)) return [4, 'Paket dikembalikan']
