@@ -1097,7 +1097,7 @@ function vMore(reset) {
   if (left > 0) $('#vmb').onclick = () => vMore(false)
 }
 function importPreview(j, kinds, pickCl) {
-  const byAwb = Object.fromEntries(S.ALL.map((d) => [d.awb, d]))
+  const byAwb = Object.fromEntries(S.ALL.concat(S.CNX).map((d) => [d.awb, d]))
   const upd = [], add = [], unmatched = {}, unknownSt = {}, fuzzy = {}, all = []
   for (const r of j) {
     const { awb, last, map } = r, noDown = r.kind === 'ID Express' || r.kind === 'Sicepat' // laporan order ID Express sering tertinggal: status tidak boleh mundur

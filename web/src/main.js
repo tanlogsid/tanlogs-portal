@@ -6,7 +6,7 @@ if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://
 // memuat data, password, atau kolom internal apa pun.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
-import { S as UI, logEv, startUI, stopUI, mapShip, mapInv } from './ui.js'
+import { S as UI, logEv, startUI, stopUI, mapShip, splitCnx, mapInv } from './ui.js'
 
 // URL proyek saja (https://xxxx.supabase.co); buang /rest/v1 atau garis miring bila ikut tertempel.
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '')
@@ -159,7 +159,7 @@ async function loadAll() {
     sb.from('bookings').select('*').order('created_at', { ascending: false }).limit(500),
   ])
   UI.CL = (c.data ?? []).map((x) => ({ id: x.id, nama: x.name, cut: x.billing_cycle, top: x.payment_terms_days, grp: x.group_id, pic: x.pic_name, addr: x.address, logo: x.logo_url }))
-  UI.ALL = (s.data ?? []).map(mapShip)
+  UI.ALL = splitCnx((s.data ?? []).map(mapShip))
   UI.INV = (i.data ?? []).map(mapInv)
   UI.PAY = p.data ?? []
   UI.TK = t.data ?? []

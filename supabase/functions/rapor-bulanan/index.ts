@@ -46,7 +46,7 @@ Deno.serve(async (req) => {
 
     const { data: cl, error: ce } = await sb.from('clients').select('id, name, group_id, pic_email')
     if (ce) throw new Error(ce.message)
-    const ships = (await all<any>(() => sb.from('shipments').select('awb, client_id, vendor, service, destination, ship_date, weight_kg, client_price, insurance_fee, packing_fee, status, sla_days, delivered_at').gte('ship_date', awal).lte('ship_date', akhir).order('awb'))).filter((s) => !demo(s.client_id))
+    const ships = (await all<any>(() => sb.from('shipments').select('awb, client_id, vendor, service, destination, ship_date, weight_kg, client_price, insurance_fee, packing_fee, status, sla_days, delivered_at').or('issue.is.null,issue.not.like.Dibatalkan*').gte('ship_date', awal).lte('ship_date', akhir).order('awb'))).filter((s) => !demo(s.client_id))
     const issues = await all<any>(() => sb.from('shipment_issues').select('id, client_id, awb, opened_at, resolved_at').gte('opened_at', `${awal}T00:00:00+07:00`).order('id'))
     const factors = await all<any>(() => sb.from('client_quote_factor').select('client_id, vendor, service, factor').order('client_id'))
 

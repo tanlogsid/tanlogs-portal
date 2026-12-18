@@ -45,8 +45,9 @@ const repMap = () => {
   if (REPsrc === S.ALL) return REP
   REPsrc = S.ALL; REP = { to: {}, from: {} }
   const live = S.ALL.filter((d) => !isCnx(d)), used = new Set()
+  const cnx = S.ALL.filter(isCnx).concat(S.CNX)
   const pick = (c, f) => live.find((n) => !used.has(n.awb) && n.cl === c.cl && n.vendor === c.vendor && n.awb !== c.awb && n.ymd >= c.ymd && n.ymd <= addDays(c.ymd, 7) && f(n))
-  for (const c of S.ALL.filter(isCnx).sort((a, b) => a.awb.localeCompare(b.awb))) {
+  for (const c of cnx.sort((a, b) => a.awb.localeCompare(b.awb))) {
     const k = nref(c.ext)
     const n = pick(c, (n) => nref(n.ext).includes(nref(c.awb))) || (k && pick(c, (n) => nref(n.ext) === k)) || (c.rcv && pick(c, (n) => n.rcv === c.rcv && (n.addr || '') === (c.addr || '') && (!k || !nref(n.ext))))
     if (n) { used.add(n.awb); REP.to[c.awb] = n.awb; REP.from[n.awb] = c.awb }
@@ -54,6 +55,9 @@ const repMap = () => {
   return REP
 }
 const addDays = (ymd, n) => { const t = new Date(ymd + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10) }
+// Resi batal disembunyikan dari semua hitungan (omzet, invoice, jumlah kiriman, analitik), tapi tetap tersimpan dan
+// bisa dilihat lewat filter "Dibatalkan" di Pengiriman (pilihan Bos 2026-12-18).
+export const splitCnx = (list) => { S.CNX = list.filter(isCnx); return list.filter((d) => !isCnx(d)) }
 export const replTo = (d) => repMap().to[d.awb] || null
 export const replFrom = (d) => repMap().from[d.awb] || null
 export const stTxt = (d) => (isCnx(d) ? 'Dibatalkan' + (replTo(d) ? ', diganti ' + replTo(d) : '') : ST[d.st] + (replFrom(d) ? ' (pengganti ' + replFrom(d) + ')' : ''))
@@ -62,7 +66,7 @@ const tkb = (s) => (s === 'Selesai' ? 'ok' : s === 'Baru' ? 'er' : 'wa')
 
 // ---------- state ---------------------------------------------------------------
 // U.role: 'm' master, 'c' klien/grup. U.cls: daftar klien yang boleh dipilih. U.cl: klien terpilih.
-export const S = { sb: null, me: null, U: null, ALL: [], D: [], CL: [], INV: [], PAY: [], TK: [], BK: [], ISS: [], QF: [], SC: {}, reload: null }
+export const S = { sb: null, me: null, U: null, ALL: [], D: [], CNX: [], DC: [], CL: [], INV: [], PAY: [], TK: [], BK: [], ISS: [], QF: [], SC: {}, reload: null }
 // Titik sambung untuk master.js. Untuk klien semuanya kosong.
 export const X = {
   enrich: null, th: () => '', row: () => '', xr: () => ({}), tp: () => '', tabs: [],
@@ -447,7 +451,7 @@ const pgSum = (l) => {
 I.pg = () => {
   const f = () => {
     const q = $('#q').value.toLowerCase(), s = $('#fs').value, v = $('#fv').value, a = $('#d1').value, b = $('#d2').value, c = $('#fc')?.value || ''
-    FL = S.D.filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv + d.addr + (replTo(d) || '') + (replFrom(d) || '')).toLowerCase().includes(q)) && (s === '' || (s === 'n' ? isNew(d) : s === 'x' ? isCnx(d) : d.st == s && !isCnx(d))) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
+    FL = (s === 'x' ? S.DC : S.D).filter((d) => (!q || (d.awb + d.dst + d.ext + d.rcv + d.addr + (replTo(d) || '') + (replFrom(d) || '')).toLowerCase().includes(q)) && (s === '' || (s === 'n' ? isNew(d) : s === 'x' ? isCnx(d) : d.st == s && !isCnx(d))) && (!v || d.vendor === v) && (!a || d.ymd >= a) && (!b || d.ymd <= b) && (!c || d.cl === c))
     $('#pgs').innerHTML = pgSum(FL)
     $('#tb').innerHTML = rows(FL.slice(0, 1000))
     $('#cn').textContent = FL.length + ' resi' + (FL.length > 1000 ? ' (1.000 teratas tampil; ekspor untuk semua)' : '')
@@ -1061,12 +1065,12 @@ document.addEventListener('click', async (ev) => {
   if (!r || ev.target.closest('select,input,button')) return
   if (r.dataset.i) return openInvoice(r.dataset.i)
   if (r.dataset.t) return openTicket(r.dataset.t)
-  const d = S.D.find((x) => x.awb === r.dataset.a)
+  const d = S.D.find((x) => x.awb === r.dataset.a) || S.DC.find((x) => x.awb === r.dataset.a)
   if (d) openShip(d)
 })
 
 // ---------- mulai -------------------------------------------------------------------------
-export const scope = (id) => { S.D = id ? S.ALL.filter((d) => [].concat(id).includes(d.cl)) : S.ALL }
+export const scope = (id) => { S.D = id ? S.ALL.filter((d) => [].concat(id).includes(d.cl)) : S.ALL; S.DC = id ? S.CNX.filter((d) => [].concat(id).includes(d.cl)) : S.CNX }
 export function startUI(U, nama) {
   S.U = U
   scope(U.role === 'm' ? '' : U.cls)

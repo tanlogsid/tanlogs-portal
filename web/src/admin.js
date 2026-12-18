@@ -4,7 +4,7 @@ if (location.hostname === 'tanlogs-portal.pages.dev') location.replace('https://
 // Akses data master hanya untuk akun berperan master yang aktif, dijaga oleh RLS.
 import './style.css'
 import { createClient } from '@supabase/supabase-js'
-import { S as UI, logEv, startUI, stopUI, mapShip, mapInv, scope, X, tst, again } from './ui.js'
+import { S as UI, logEv, startUI, stopUI, mapShip, splitCnx, mapInv, scope, X, tst, again } from './ui.js'
 import { M, rebuildQuoteFactors, backfillSla, backfillRcv, inboxImport } from './master.js'
 import './lion-api.js'
 
@@ -188,7 +188,7 @@ async function loadAll() {
   UI.SC = Object.fromEntries(pricing.map((p) => [p.client_id, !!p.service_charge]))
   // Staf tidak bisa membaca aturan harga; saklar service charge (untuk invoice) diambil lewat fungsi server.
   if (UI.me?.staff) { const r = await sb.rpc('client_service_charges'); if (!r.error) UI.SC = Object.fromEntries(r.data.map((p) => [p.client_id, !!p.service_charge])) }
-  UI.ALL = ships.filter((r) => keep(r.client_id)).map(mapShip)
+  UI.ALL = splitCnx(ships.filter((r) => keep(r.client_id)).map(mapShip))
   UI.INV = invoices.filter((r) => keep(r.client_id)).map(mapInv)
   UI.PAY = payments.filter((r) => keep(r.client_id))
   UI.BK = bookings.filter((r) => keep(r.client_id))

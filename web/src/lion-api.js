@@ -107,7 +107,7 @@ async function toShipments(list, account) {
     // Tanpa tombol (perintah Bos 2026-12-14): STT dari API yang belum ada di Pengiriman dimasukkan otomatis saat halaman ini dibuka.
     ;(async () => {
       if (staff()) return
-      const L = S.BK.filter((b) => b.awb && b.lion_state === 'terkirim' && !S.ALL.some((d) => d.awb === b.awb)); if (!L.length) return
+      const L = S.BK.filter((b) => b.awb && b.lion_state === 'terkirim' && !S.ALL.concat(S.CNX).some((d) => d.awb === b.awb)); if (!L.length) return
       const sh = []
       for (const a of [...new Set(L.map((b) => b.lion_account || 'b2b'))]) sh.push(...(await toShipments(L.filter((b) => (b.lion_account || 'b2b') === a), a)))
       const ok = sh.filter((x) => x.ok && !/sudah ada/.test(x.why)), no = sh.filter((x) => !x.ok)
